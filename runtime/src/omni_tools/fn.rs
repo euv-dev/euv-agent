@@ -2029,7 +2029,7 @@ pub(crate) fn clipboard_read() -> Result<String, String> {
     Ok(String::from_utf8_lossy(&output.stdout).to_string())
 }
 
-/// Reads UTF-8 text from the Linux desktop clipboard using `wl-paste` with `xclip` fallback.
+/// Reads UTF-8 text from the Linux desktop clipboard using `wl-paste`, `xclip`, or `xsel` fallback.
 ///
 /// # Returns
 ///
@@ -2041,16 +2041,25 @@ pub(crate) fn clipboard_read() -> Result<String, String> {
     {
         return Ok(String::from_utf8_lossy(&output.stdout).to_string());
     }
-    let output: Output = Command::new(CMD_XCLIP)
+    if let Ok(output) = Command::new(CMD_XCLIP)
         .arg(ARG_XCLIP_SELECTION)
         .arg(ARG_XCLIP_CLIPBOARD)
         .arg(ARG_XCLIP_OUT)
         .stdin(Stdio::null())
         .output()
-        .map_err(|err: io::Error| format!("clipboard read failed (wl-paste/xclip): {err}"))?;
+        && output.status.success()
+    {
+        return Ok(String::from_utf8_lossy(&output.stdout).to_string());
+    }
+    let output: Output = Command::new(CMD_XSEL)
+        .arg(ARG_XSEL_CLIPBOARD)
+        .arg(ARG_XSEL_OUT)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|err: io::Error| format!("clipboard read failed (wl-paste/xclip/xsel): {err}"))?;
     if !output.status.success() {
         let stderr: String = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        return Err(format!("xclip exited with error: {stderr}"));
+        return Err(format!("xsel exited with error: {stderr}"));
     }
     Ok(String::from_utf8_lossy(&output.stdout).to_string())
 }
@@ -2144,26 +2153,43 @@ pub(crate) fn clipboard_write(text: &str) -> Result<(), String> {
             return Ok(());
         }
     }
-    let mut child: Child = Command::new(CMD_XCLIP)
+    if let Ok(mut child) = Command::new(CMD_XCLIP)
         .arg(ARG_XCLIP_SELECTION)
         .arg(ARG_XCLIP_CLIPBOARD)
         .arg(ARG_XCLIP_IN)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    {
+        if let Some(mut stdin) = child.stdin.take() {
+            let _: Result<(), io::Error> = stdin.write_all(text.as_bytes());
+        }
+        if let Ok(status) = child.wait()
+            && status.success()
+        {
+            return Ok(());
+        }
+    }
+    let mut child: Child = Command::new(CMD_XSEL)
+        .arg(ARG_XSEL_CLIPBOARD)
+        .arg(ARG_XSEL_IN)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|err: io::Error| format!("clipboard write failed (wl-copy/xclip): {err}"))?;
+        .map_err(|err: io::Error| format!("clipboard write failed (wl-copy/xclip/xsel): {err}"))?;
     if let Some(mut stdin) = child.stdin.take() {
         stdin
             .write_all(text.as_bytes())
-            .map_err(|err: io::Error| format!("xclip stdin write failed: {err}"))?;
+            .map_err(|err: io::Error| format!("xsel stdin write failed: {err}"))?;
     }
     let output: Output = child
         .wait_with_output()
-        .map_err(|err: io::Error| format!("xclip wait failed: {err}"))?;
+        .map_err(|err: io::Error| format!("xsel wait failed: {err}"))?;
     if !output.status.success() {
         let stderr: String = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        return Err(format!("xclip exited with error: {stderr}"));
+        return Err(format!("xsel exited with error: {stderr}"));
     }
     Ok(())
 }

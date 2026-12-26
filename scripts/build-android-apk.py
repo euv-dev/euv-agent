@@ -32,7 +32,7 @@ HOST_LIB_STEM = "euv_agent_android_host"
 HOST_SO_NAME = f"lib{HOST_LIB_STEM}.so"
 DEFAULT_API_LEVEL = "35"
 DEFAULT_BUILD_TOOLS = "35.0.0"
-MIN_SDK_LEVEL = "30"
+MIN_SDK_LEVEL = "24"
 JAVA_BYTECODE_LEVEL = "11"
 DEFAULT_KEYSTORE_PASS = "android"
 DEFAULT_KEY_ALIAS = "androiddebugkey"
@@ -86,8 +86,6 @@ STYLES_LIGHT_XML = """<?xml version="1.0" encoding="utf-8"?>
         <item name="android:windowBackground">@color/euv_agent_launch_bg</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
-        <item name="android:enforceStatusBarContrast">false</item>
-        <item name="android:enforceNavigationBarContrast">false</item>
     </style>
 </resources>
 """
@@ -95,6 +93,28 @@ STYLES_LIGHT_XML = """<?xml version="1.0" encoding="utf-8"?>
 STYLES_NIGHT_XML = """<?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="euv_agent_launch_bg">#09090B</color>
+    <style name="EuvAgentLaunchTheme" parent="@android:style/Theme.DeviceDefault.NoActionBar">
+        <item name="android:windowBackground">@color/euv_agent_launch_bg</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+</resources>
+"""
+
+STYLES_V29_XML = """<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="EuvAgentLaunchTheme" parent="@android:style/Theme.DeviceDefault.Light.NoActionBar">
+        <item name="android:windowBackground">@color/euv_agent_launch_bg</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:enforceStatusBarContrast">false</item>
+        <item name="android:enforceNavigationBarContrast">false</item>
+    </style>
+</resources>
+"""
+
+STYLES_NIGHT_V29_XML = """<?xml version="1.0" encoding="utf-8"?>
+<resources>
     <style name="EuvAgentLaunchTheme" parent="@android:style/Theme.DeviceDefault.NoActionBar">
         <item name="android:windowBackground">@color/euv_agent_launch_bg</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
@@ -110,6 +130,7 @@ STYLES_V31_XML = """<?xml version="1.0" encoding="utf-8"?>
     <style name="EuvAgentLaunchTheme" parent="@android:style/Theme.DeviceDefault.Light.NoActionBar">
         <item name="android:windowBackground">@color/euv_agent_launch_bg</item>
         <item name="android:windowSplashScreenBackground">@color/euv_agent_launch_bg</item>
+        <item name="android:windowSplashScreenAnimationDuration">0</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:enforceStatusBarContrast">false</item>
@@ -123,6 +144,7 @@ STYLES_NIGHT_V31_XML = """<?xml version="1.0" encoding="utf-8"?>
     <style name="EuvAgentLaunchTheme" parent="@android:style/Theme.DeviceDefault.NoActionBar">
         <item name="android:windowBackground">@color/euv_agent_launch_bg</item>
         <item name="android:windowSplashScreenBackground">@color/euv_agent_launch_bg</item>
+        <item name="android:windowSplashScreenAnimationDuration">0</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:enforceStatusBarContrast">false</item>
@@ -248,8 +270,12 @@ def resolve_ndk_linker(ndk_llvm_bin: Path, clang_prefix: str, api_level: str) ->
                 matches.append((version_sort_key(api), entry))
     if not matches:
         raise FileNotFoundError(f"NDK clang linker for {clang_prefix} not found in {ndk_llvm_bin}")
+    requested = version_sort_key(api_level)
     matches.sort(key=lambda item: item[0])
-    return matches[-1][1]
+    for key, path in matches:
+        if key >= requested:
+            return path
+    return matches[0][1]
 
 
 def replace_exact(source: str, old: str, new: str, label: str) -> str:
@@ -382,6 +408,8 @@ def write_resources(res_dir: Path, euv_root: Path) -> None:
     for subdir, body in (
         ("values", STYLES_LIGHT_XML),
         ("values-night", STYLES_NIGHT_XML),
+        ("values-v29", STYLES_V29_XML),
+        ("values-night-v29", STYLES_NIGHT_V29_XML),
         ("values-v31", STYLES_V31_XML),
         ("values-night-v31", STYLES_NIGHT_V31_XML),
     ):
@@ -490,7 +518,7 @@ public final class EuvBackgroundWorkService extends Service {{
     private void promoteToForeground() {{
         try {{
             NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
-            if (nm != null) {{
+            if (Build.VERSION.SDK_INT >= 26 && nm != null) {{
                 NotificationChannel channel = new NotificationChannel(
                     CHANNEL_ID,
                     "Background Tasks",
@@ -504,7 +532,10 @@ public final class EuvBackgroundWorkService extends Service {{
             launchIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
             int piFlags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
             PendingIntent pendingIntent = PendingIntent.getActivity(this, 0, launchIntent, piFlags);
-            Notification notification = new Notification.Builder(this, CHANNEL_ID)
+            Notification.Builder nb = Build.VERSION.SDK_INT >= 26
+                ? new Notification.Builder(this, CHANNEL_ID)
+                : new Notification.Builder(this);
+            Notification notification = nb
                 .setSmallIcon(android.R.drawable.stat_sys_download)
                 .setContentTitle("{APP_LABEL}")
                 .setContentText("Background task in progress")
@@ -512,11 +543,15 @@ public final class EuvBackgroundWorkService extends Service {{
                 .setOnlyAlertOnce(true)
                 .setContentIntent(pendingIntent)
                 .build();
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-            );
+            if (Build.VERSION.SDK_INT >= 29) {{
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+                );
+            }} else {{
+                startForeground(NOTIFICATION_ID, notification);
+            }}
             running = true;
         }} catch (Throwable t) {{
             Log.w(TAG, "promoteToForeground degraded gracefully: " + t.getMessage());
@@ -638,7 +673,7 @@ public final class EuvScreenCaptureService extends Service {{
     private void promoteToForeground() {{
         try {{
             NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
-            if (nm != null) {{
+            if (Build.VERSION.SDK_INT >= 26 && nm != null) {{
                 NotificationChannel channel = new NotificationChannel(
                     CHANNEL_ID,
                     "Screen Sharing",
@@ -652,7 +687,10 @@ public final class EuvScreenCaptureService extends Service {{
             launchIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
             int piFlags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
             PendingIntent pendingIntent = PendingIntent.getActivity(this, 1, launchIntent, piFlags);
-            Notification notification = new Notification.Builder(this, CHANNEL_ID)
+            Notification.Builder nb = Build.VERSION.SDK_INT >= 26
+                ? new Notification.Builder(this, CHANNEL_ID)
+                : new Notification.Builder(this);
+            Notification notification = nb
                 .setSmallIcon(android.R.drawable.ic_menu_view)
                 .setContentTitle("{APP_LABEL}")
                 .setContentText("Screen sharing active")
@@ -1796,13 +1834,17 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeDecodeQrLum
                 '                        String title = (parts.length > 3 && !parts[3].isEmpty()) ? parts[3] : "Updating";\n'
                 "                        int nid = 40000 + (rawId.hashCode() & 0x0FFF);\n"
                 '                        if ("cancel".equals(state)) { nm.cancel(nid); break; }\n'
-                '                        NotificationChannel ch = new NotificationChannel(DOWNLOAD_CHANNEL_ID, "Downloads & Updates", NotificationManager.IMPORTANCE_LOW);\n'
-                "                        ch.setSound(null, null);\n"
-                "                        ch.enableVibration(false);\n"
-                "                        nm.createNotificationChannel(ch);\n"
+                '                        if (Build.VERSION.SDK_INT >= 26) {\n'
+                '                            NotificationChannel ch = new NotificationChannel(DOWNLOAD_CHANNEL_ID, "Downloads & Updates", NotificationManager.IMPORTANCE_LOW);\n'
+                "                            ch.setSound(null, null);\n"
+                "                            ch.enableVibration(false);\n"
+                "                            nm.createNotificationChannel(ch);\n"
+                "                        }\n"
                 '                        boolean ongoing = "active".equals(state);\n'
                 "                        int icon = ongoing ? android.R.drawable.stat_sys_download : android.R.drawable.stat_sys_download_done;\n"
-                "                        Notification.Builder b = new Notification.Builder(act, DOWNLOAD_CHANNEL_ID)\n"
+                "                        Notification.Builder b = (Build.VERSION.SDK_INT >= 26\n"
+                "                            ? new Notification.Builder(act, DOWNLOAD_CHANNEL_ID)\n"
+                "                            : new Notification.Builder(act))\n"
                 "                            .setSmallIcon(icon).setContentTitle(title).setContentText(a2)\n"
                 "                            .setOnlyAlertOnce(true).setOngoing(ongoing).setAutoCancel(!ongoing);\n"
                 "                        if (ongoing) { b.setProgress(100, pct >= 0 ? Math.min(100, pct) : 0, pct < 0); }\n"
@@ -2000,7 +2042,7 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeDecodeQrLum
             "    private TextToSpeech androidTts = null;\n"
             "    private volatile boolean androidTtsReady = false;\n"
             "    private volatile CountDownLatch androidTtsInitLatch = null;\n"
-            "    private AudioFocusRequest activeAudioFocusRequest = null;\n"
+            "    private Object activeAudioFocusRequest = null;\n"
             "    private AudioDeviceCallback activeAudioDeviceCallback = null;\n"
             "    private final AudioManager.OnAudioFocusChangeListener safeAudioFocusListener = focusChange -> {\n"
             "        try {\n"
@@ -3282,14 +3324,18 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeDecodeQrLum
             "            if (am == null) {\n"
             "                return;\n"
             "            }\n"
-            "            AudioFocusRequest req = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)\n"
-            "                .setAudioAttributes(buildVoiceAudioAttributes())\n"
-            "                .setAcceptsDelayedFocusGain(true)\n"
-            "                .setWillPauseWhenDucked(false)\n"
-            "                .setOnAudioFocusChangeListener(safeAudioFocusListener)\n"
-            "                .build();\n"
-            "            activeAudioFocusRequest = req;\n"
-            "            am.requestAudioFocus(req);\n"
+            "            if (Build.VERSION.SDK_INT >= 26) {\n"
+            "                AudioFocusRequest req = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)\n"
+            "                    .setAudioAttributes(buildVoiceAudioAttributes())\n"
+            "                    .setAcceptsDelayedFocusGain(true)\n"
+            "                    .setWillPauseWhenDucked(false)\n"
+            "                    .setOnAudioFocusChangeListener(safeAudioFocusListener)\n"
+            "                    .build();\n"
+            "                activeAudioFocusRequest = req;\n"
+            "                am.requestAudioFocus(req);\n"
+            "            } else {\n"
+            "                am.requestAudioFocus(safeAudioFocusListener, AudioManager.STREAM_VOICE_CALL, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK);\n"
+            "            }\n"
             "            try { am.setMode(AudioManager.MODE_IN_COMMUNICATION); } catch (Throwable ignored) {}\n"
             "        } catch (Throwable t) {\n"
             '            Log.w("euv-audio", "requestVoiceCallAudioFocus degraded safely: " + t.getMessage());\n'
@@ -3298,8 +3344,12 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeDecodeQrLum
             "    private void abandonVoiceCallAudioFocus() {\n"
             "        try {\n"
             "            AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);\n"
-            "            if (am != null && activeAudioFocusRequest != null) {\n"
-            "                am.abandonAudioFocusRequest(activeAudioFocusRequest);\n"
+            "            if (am != null) {\n"
+            "                if (Build.VERSION.SDK_INT >= 26 && activeAudioFocusRequest instanceof AudioFocusRequest) {\n"
+            "                    am.abandonAudioFocusRequest((AudioFocusRequest) activeAudioFocusRequest);\n"
+            "                } else if (Build.VERSION.SDK_INT < 26) {\n"
+            "                    am.abandonAudioFocus(safeAudioFocusListener);\n"
+            "                }\n"
             "                activeAudioFocusRequest = null;\n"
             "            }\n"
             "            if (am != null) {\n"
@@ -3670,7 +3720,7 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeDecodeQrLum
             "                ParcelFileDescriptor readPfd = null;\n"
             "                ParcelFileDescriptor writePfd = null;\n"
             "                try {\n"
-            "                    if (preferOnDevice && SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) {\n"
+            "                    if (preferOnDevice && Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) {\n"
             "                        recognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(this);\n"
             "                    } else if (SpeechRecognizer.isRecognitionAvailable(this)) {\n"
             "                        recognizer = SpeechRecognizer.createSpeechRecognizer(this);\n"
@@ -5104,7 +5154,7 @@ def main() -> int:
     print(f"[2/6] Compiling Rust native library for {', '.join(abis)}...")
     for abi in abis:
         spec = ABI_SPECS[abi]
-        linker = resolve_ndk_linker(ndk_llvm_bin, spec["clang_prefix"], args.api_level)
+        linker = resolve_ndk_linker(ndk_llvm_bin, spec["clang_prefix"], MIN_SDK_LEVEL)
         cargo_cmd = ["cargo", "build", "--target", spec["rust_triple"]]
         if release:
             cargo_cmd.append("--release")

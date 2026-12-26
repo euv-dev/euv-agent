@@ -1672,7 +1672,7 @@ fn chat_bubble_shrink_wraps_and_sidebar_footer_stays_pinned_outside_scroll() {
         .set_size(1440, 860)
         .set_render(RenderConfig::default());
     let mut app_cfg: AppConfig = AppConfig::default();
-    let _: &mut AppConfig = app_cfg.set_window(window_cfg).set_headless(true);
+    let _: &mut AppConfig = app_cfg.set_window(window_cfg).set_mode(AppMode::Headless);
     let mut app: App = App::new(app_cfg).unwrap();
     let state: AgentClientState = AgentClientState::initialize(
         ws.clone(),

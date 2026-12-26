@@ -348,7 +348,28 @@ class AgentGitHooksTests(unittest.TestCase):
         script = "\n".join(line.removeprefix("          ") for line in script.splitlines())
         script = script.replace("${{ github.event.repository.name }}", repo).replace("${{ github.repository }}", f"test/{repo}")
         script = script.replace("${{ needs.setup.outputs.version }}", "1.2.3").replace("${{ needs.setup.outputs.tag }}", "v1.2.3")
-        make_executable(self.bin_dir / "gh", '#!/bin/sh\nprintf "%s\\n" "$*" >> "$STUB_LOG"\n')
+        self.assertNotIn("git push", script)
+        make_executable(
+            self.bin_dir / "gh",
+            '#!/bin/sh\n'
+            'printf "%s\\n" "$*" >> "$STUB_LOG"\n'
+            'if [ "$1" = "release" ] && [ "$2" = "create" ]; then\n'
+            '  tag="$3"\n'
+            '  shift 3\n'
+            '  target=""\n'
+            '  while [ "$#" -gt 0 ]; do\n'
+            '    if [ "$1" = "--target" ]; then\n'
+            '      target="$2"\n'
+            '      shift 2\n'
+            '      continue\n'
+            '    fi\n'
+            '    shift\n'
+            '  done\n'
+            '  if [ -n "$target" ]; then\n'
+            '    git push --no-follow-tags origin "$target:refs/tags/$tag" >/dev/null 2>&1 || exit 1\n'
+            '  fi\n'
+            'fi\n',
+        )
 
         def publish(sha: str) -> subprocess.CompletedProcess[str]:
             self.log_file.unlink(missing_ok=True)
@@ -367,8 +388,10 @@ class AgentGitHooksTests(unittest.TestCase):
         commands = self.logged_commands()
         self.assertEqual(len(commands), 1)
         self.assertTrue(commands[0].startswith("release create v1.2.3 "))
-        self.assertIn("--verify-tag", commands[0].split())
-        self.assertCountEqual([arg for arg in commands[0].split() if arg.startswith("release-assets/")],
+        tokens = commands[0].split()
+        self.assertIn("--target", tokens)
+        self.assertEqual(tokens[tokens.index("--target") + 1], head)
+        self.assertCountEqual([arg for arg in tokens if arg.startswith("release-assets/")],
                               [f"release-assets/{asset}" for asset in uploaded_assets])
         self.commit_fixture()
         for sha in (head, self.git("rev-parse", "HEAD")):
@@ -928,6 +951,55 @@ class AgentGitHooksTests(unittest.TestCase):
         for hook in (PRE_COMMIT_HOOK, COMMIT_MSG_HOOK, REPO_ROOT / ".githooks" / "pre_commit.py"):
             self.assertTrue(hook.is_file(), f"missing {hook}")
             self.assertTrue(os.access(hook, os.X_OK), f"not executable: {hook}")
+
+    def test_os_backward_compatibility_guards(self) -> None:
+        rust_wf = RUST_WORKFLOW.read_text(encoding="utf-8")
+        clients_wf = (REPO_ROOT / ".github" / "workflows" / "build-clients.yml").read_text(encoding="utf-8")
+        apk_wf = (REPO_ROOT / ".github" / "workflows" / "build-apk.yml").read_text(encoding="utf-8")
+        pages_wf = (REPO_ROOT / ".github" / "workflows" / "pages.yml").read_text(encoding="utf-8")
+        web_action = (REPO_ROOT / ".github" / "actions" / "build-web-bundle" / "action.yml").read_text(encoding="utf-8")
+        ndk_action = (REPO_ROOT / ".github" / "actions" / "setup-android-ndk" / "action.yml").read_text(encoding="utf-8")
+        index_html = (REPO_ROOT / "web" / "index.html").read_text(encoding="utf-8")
+        apk_script = (REPO_ROOT / "scripts" / "build-android-apk.py").read_text(encoding="utf-8")
+        ios_script = (REPO_ROOT / "scripts" / "build-ios-sim-app.py").read_text(encoding="utf-8")
+
+        for label, text in (
+            ("rust.yml", rust_wf),
+            ("build-clients.yml", clients_wf),
+            ("pages.yml", pages_wf),
+            ("build-web-bundle", web_action),
+        ):
+            self.assertNotIn("+simd128", text, label)
+            self.assertNotIn("--enable-simd", text, label)
+
+        for label, text in (("rust.yml", rust_wf), ("build-clients.yml", clients_wf)):
+            self.assertIn('EUV_LINUX_GLIBC="2.28"', text, label)
+            self.assertIn('EUV_LINUX_DEB_EXTRA_DEPENDS="libxkbcommon0"', text, label)
+            self.assertIn("cargo zigbuild", text, label)
+            self.assertIn("+crt-static", text, label)
+            self.assertIn('MACOSX_DEPLOYMENT_TARGET="10.15"', text, label)
+            self.assertIn('MACOSX_DEPLOYMENT_TARGET="11.0"', text, label)
+            self.assertIn("-Wl,-weak_framework,ScreenCaptureKit", text, label)
+            self.assertIn("14.0", text, label)
+
+        for label, text in (("rust.yml", rust_wf), ("build-apk.yml", apk_wf), ("setup-android-ndk", ndk_action)):
+            self.assertIn('NDK_API_LEVEL="24"', text, label)
+            self.assertIn("head -n 1", text, label)
+        for label, text in (("rust.yml", rust_wf), ("build-apk.yml", apk_wf)):
+            self.assertIn("^(minSdkVersion|sdkVersion):'24'$", text, label)
+            self.assertNotIn('grep -F "sdkVersion:\'24\'"', text, label)
+
+        self.assertIn('MIN_SDK_LEVEL = "24"', apk_script)
+        self.assertIn("STYLES_V29_XML", apk_script)
+        self.assertIn("private Object activeAudioFocusRequest = null;", apk_script)
+        self.assertIn("Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable", apk_script)
+        self.assertIn('IOS_MIN_OS_VERSION = "14.0"', ios_script)
+        self.assertIn("<key>MinimumOSVersion</key>", ios_script)
+        self.assertIn('"IPHONEOS_DEPLOYMENT_TARGET": IOS_MIN_OS_VERSION', ios_script)
+
+        self.assertNotIn("globalThis", index_html)
+        self.assertIn("top: 0;\n        right: 0;\n        bottom: 0;\n        left: 0;", index_html)
+        self.assertIn("fallbackResp.arrayBuffer()", index_html)
 
 
 if __name__ == "__main__":

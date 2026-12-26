@@ -577,7 +577,48 @@ pub(crate) fn web_trigger_blob_download(
     Ok(())
 }
 
-/// Writes `text` asynchronously to the browser clipboard via `navigator.clipboard.writeText(...)`.
+/// Copies `text` using a temporary offscreen `<textarea>` and `document.execCommand("copy")` for HTTP LAN contexts and older browsers lacking `navigator.clipboard`.
+///
+/// # Arguments
+///
+/// - `&Window` - Browser window owning the active DOM document.
+/// - `&str` - Sanitized UTF-8 text payload to copy.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+fn web_copy_text_exec_command_fallback(win: &Window, text: &str) {
+    let Some(doc) = win.document() else {
+        return;
+    };
+    let Ok(el) = doc.create_element(WEB_TAG_TEXTAREA) else {
+        return;
+    };
+    let _: Result<(), JsValue> = el.set_attribute(WEB_ATTR_READONLY, "");
+    let _: Result<(), JsValue> = el.set_attribute(WEB_ATTR_STYLE, WEB_STYLE_OFFSCREEN_COPY);
+    let _: Result<bool, JsValue> = Reflect::set(
+        el.as_ref(),
+        &JsValue::from_str(WEB_PROP_VALUE_CHUNK),
+        &JsValue::from_str(text),
+    );
+    let Some(body) = doc.body() else {
+        return;
+    };
+    if body.append_child(&el).is_err() {
+        return;
+    }
+    if let Ok(select_val) = Reflect::get(el.as_ref(), &JsValue::from_str(WEB_METHOD_SELECT))
+        && let Ok(select_fn) = select_val.dyn_into::<Function>()
+    {
+        let _: Result<JsValue, JsValue> = select_fn.call0(el.as_ref());
+    }
+    if let Ok(exec_val) = Reflect::get(doc.as_ref(), &JsValue::from_str(WEB_METHOD_EXEC_COMMAND))
+        && let Ok(exec_fn) = exec_val.dyn_into::<Function>()
+    {
+        let _: Result<JsValue, JsValue> =
+            exec_fn.call1(doc.as_ref(), &JsValue::from_str(WEB_CMD_COPY));
+    }
+    let _: Result<Node, JsValue> = body.remove_child(&el);
+}
+
+/// Writes `text` asynchronously to the browser clipboard via `navigator.clipboard.writeText(...)`, falling back to `document.execCommand("copy")` in non-secure contexts or older browsers.
 ///
 /// # Arguments
 ///
@@ -588,11 +629,26 @@ pub(crate) fn web_copy_text_to_clipboard(text: &str) {
         return;
     };
     let nav: Navigator = win.navigator();
-    let clipboard: Clipboard = nav.clipboard();
-    let promise: Promise = clipboard.write_text(text);
-    spawn_local(async move {
-        let _: Result<JsValue, JsValue> = JsFuture::from(promise).await;
-    });
+    let clip_val: JsValue =
+        Reflect::get(nav.as_ref(), &JsValue::from_str(WEB_PROP_CLIPBOARD)).unwrap_or(JsValue::NULL);
+    if !clip_val.is_null()
+        && !clip_val.is_undefined()
+        && let Ok(write_val) = Reflect::get(&clip_val, &JsValue::from_str(WEB_METHOD_WRITE_TEXT))
+        && let Ok(write_fn) = write_val.dyn_into::<Function>()
+        && let Ok(ret_val) = write_fn.call1(&clip_val, &JsValue::from_str(text))
+        && let Ok(promise) = ret_val.dyn_into::<Promise>()
+    {
+        let fallback_text: String = text.to_string();
+        spawn_local(async move {
+            if JsFuture::from(promise).await.is_err()
+                && let Some(active_win) = window()
+            {
+                web_copy_text_exec_command_fallback(&active_win, &fallback_text);
+            }
+        });
+        return;
+    }
+    web_copy_text_exec_command_fallback(&win, text);
 }
 
 /// Opens a hidden browser `<input type="file">` picker, reads the chosen file via `FileReader`, and stages it onto `pending_attachments`.
@@ -2366,6 +2422,78 @@ fn web_perf_now_ms() -> f64 {
         .unwrap_or(0.0)
 }
 
+/// Constructs a new browser `AudioContext`, falling back to `window.webkitAudioContext` on older Safari builds.
+///
+/// # Returns
+///
+/// - `Result<AudioContext, JsValue>` - Newly instantiated audio context or JavaScript construction error.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+fn web_create_audio_context_compat() -> Result<AudioContext, JsValue> {
+    if let Ok(created) = AudioContext::new() {
+        return Ok(created);
+    }
+    let win: Window = window().ok_or_else(|| JsValue::from_str(ERR_WEB_NO_WINDOW))?;
+    let webkit_val: JsValue = Reflect::get(
+        win.as_ref(),
+        &JsValue::from_str(WEB_PROP_WEBKIT_AUDIO_CONTEXT),
+    )?;
+    let webkit_ctor: Function = webkit_val.dyn_into::<Function>()?;
+    let constructed: JsValue = Reflect::construct(&webkit_ctor, &Array::new())?;
+    constructed.dyn_into::<AudioContext>()
+}
+
+/// Decodes an encoded audio `ArrayBuffer` using callback + promise-compatible `AudioContext.decodeAudioData` so Safari 14 and modern browsers both succeed.
+///
+/// # Arguments
+///
+/// - `&AudioContext` - Active browser audio context.
+/// - `&ArrayBuffer` - Encoded audio byte buffer (MP3/WAV/AAC/Opus).
+///
+/// # Returns
+///
+/// - `Result<AudioBuffer, String>` - Decoded PCM audio buffer or error string.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+async fn web_decode_audio_data_compat(
+    ctx: &AudioContext,
+    array_buf: &ArrayBuffer,
+) -> Result<AudioBuffer, String> {
+    let promise: Promise = Promise::new(&mut |resolve: Function, reject: Function| {
+        let args: Array = Array::of3(array_buf.as_ref(), resolve.as_ref(), reject.as_ref());
+        let method_val: JsValue = Reflect::get(
+            ctx.as_ref(),
+            &JsValue::from_str(WEB_METHOD_DECODE_AUDIO_DATA),
+        )
+        .unwrap_or(JsValue::UNDEFINED);
+        let Ok(method_fn) = method_val.dyn_into::<Function>() else {
+            let _: Result<JsValue, JsValue> = reject.call1(
+                &JsValue::NULL,
+                &JsValue::from_str(WEB_ERR_DECODE_AUDIO_UNSUPPORTED),
+            );
+            return;
+        };
+        match Reflect::apply(&method_fn, ctx.as_ref(), &args) {
+            Ok(ret) => {
+                if !ret.is_null()
+                    && !ret.is_undefined()
+                    && let Ok(then_val) = Reflect::get(&ret, &JsValue::from_str(WEB_METHOD_THEN))
+                    && let Ok(then_fn) = then_val.dyn_into::<Function>()
+                {
+                    let _: Result<JsValue, JsValue> =
+                        then_fn.call2(&ret, resolve.as_ref(), reject.as_ref());
+                }
+            }
+            Err(err) => {
+                let _: Result<JsValue, JsValue> = reject.call1(&JsValue::NULL, &err);
+            }
+        }
+    });
+    let val: JsValue = JsFuture::from(promise)
+        .await
+        .map_err(|err: JsValue| js_error_to_string(&err))?;
+    val.dyn_into::<AudioBuffer>()
+        .map_err(|err: JsValue| js_error_to_string(&err))
+}
+
 /// Creates or resumes the shared browser Web Audio `AudioContext` so audio decoding and microphone analysis run cleanly after a user gesture.
 ///
 /// # Returns
@@ -2382,7 +2510,7 @@ fn web_ensure_audio_context() -> Result<AudioContext, String> {
     let ctx: AudioContext = if let Some(ctx) = existing {
         ctx
     } else {
-        let created: AudioContext = AudioContext::new().map_err(|err: JsValue| {
+        let created: AudioContext = web_create_audio_context_compat().map_err(|err: JsValue| {
             format!(
                 "{} ({})",
                 t(current_ui_locale(), I18N_KEY_WEB_ERR_AUDIO_CTX_UNAVAILABLE),
@@ -3066,17 +3194,8 @@ pub(crate) fn web_tts_speak<F>(
         {
             let _: Result<JsValue, JsValue> = JsFuture::from(resume_promise).await;
         }
-        let decode_res: Result<AudioBuffer, String> = async {
-            let decode_promise: Promise = ctx
-                .decode_audio_data(&array_buf)
-                .map_err(|err: JsValue| js_error_to_string(&err))?;
-            let val: JsValue = JsFuture::from(decode_promise)
-                .await
-                .map_err(|err: JsValue| js_error_to_string(&err))?;
-            val.dyn_into::<AudioBuffer>()
-                .map_err(|err: JsValue| js_error_to_string(&err))
-        }
-        .await;
+        let decode_res: Result<AudioBuffer, String> =
+            web_decode_audio_data_compat(&ctx, &array_buf).await;
         let still_current_after_decode: bool =
             WEB_TTS_STATE.with(|slot: &RefCell<WebTtsRuntimeState>| {
                 slot.try_borrow()

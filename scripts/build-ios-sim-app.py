@@ -23,7 +23,8 @@ HOST_CRATE_NAME = "euv-agent-ios-host"
 HOST_STATICLIB_NAME = "libeuv_agent_ios_host.a"
 RUST_TRIPLE_IOS_SIM = "aarch64-apple-ios-sim"
 XCODE_SDK_IOS_SIM = "iphonesimulator"
-MIN_IOS_SIM_FLAG = "-mios-simulator-version-min=17.0"
+IOS_MIN_OS_VERSION = "14.0"
+MIN_IOS_SIM_FLAG = f"-mios-simulator-version-min={IOS_MIN_OS_VERSION}"
 
 APPLE_IOS_FRAMEWORKS = (
     "AVFoundation",
@@ -151,6 +152,7 @@ def render_info_plist(version: str, build_number: str, bundle_id: str) -> str:
     </array>
     <key>CADisableMinimumFrameDurationOnPhone</key><true/>
     <key>LSRequiresIPhoneOS</key><true/>
+    <key>MinimumOSVersion</key><string>{IOS_MIN_OS_VERSION}</string>
     <key>NSAppTransportSecurity</key>
     <dict>
         <key>NSAllowsArbitraryLoads</key><true/>
@@ -1855,7 +1857,15 @@ def main() -> int:
         cargo_cmd.append("--release")
     if args.offline:
         cargo_cmd.append("--offline")
-    run_checked(cargo_cmd, cwd=build_dir, env={"CARGO_INCREMENTAL": "0", "EUV_BUILD_VERSION": version})
+    run_checked(
+        cargo_cmd,
+        cwd=build_dir,
+        env={
+            "CARGO_INCREMENTAL": "0",
+            "EUV_BUILD_VERSION": version,
+            "IPHONEOS_DEPLOYMENT_TARGET": IOS_MIN_OS_VERSION,
+        },
+    )
 
     profile_dir = "release" if release else "debug"
     static_lib = build_dir / "target" / RUST_TRIPLE_IOS_SIM / profile_dir / HOST_STATICLIB_NAME

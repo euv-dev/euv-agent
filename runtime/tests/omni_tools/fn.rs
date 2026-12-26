@@ -1205,3 +1205,109 @@ fn omni_tools_parity_error_branches_sandbox_denials_and_edge_cases() {
     let _: Result<(), io::Error> = fs::remove_dir_all(&non_git);
     let _: Result<(), io::Error> = fs::remove_dir_all(&repo);
 }
+
+#[cfg(target_os = "linux")]
+fn write_linux_clipboard_stub(dir: &Path, name: &str, script: &str) {
+    fs::create_dir_all(dir).unwrap();
+    let tmp: PathBuf = dir.join(format!(".{name}.tmp"));
+    let target: PathBuf = dir.join(name);
+    fs::write(&tmp, script).unwrap();
+    fs::set_permissions(&tmp, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::rename(&tmp, &target).unwrap();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_clipboard_read_and_write_fallbacks_cover_wl_xclip_xsel_and_errors() {
+    let _guard: MutexGuard<'static, ()> = super::super::voice::r#fn::lock_voice_native_hooks();
+    let root: PathBuf = make_temp_dir("linux-clip-fallbacks");
+    let prev_path: Option<OsString> = env::var_os(VOICE_ENV_PATH);
+    let outcome: Result<(), Box<dyn Any + Send>> = catch_unwind(AssertUnwindSafe(|| {
+        let wl_dir: PathBuf = root.join("case-wl");
+        let wl_capture: PathBuf = root.join("wl-captured.txt");
+        write_linux_clipboard_stub(
+            &wl_dir,
+            CMD_WL_PASTE,
+            "#!/bin/sh\nprintf '%s' 'from-wl-paste'\nexit 0\n",
+        );
+        write_linux_clipboard_stub(
+            &wl_dir,
+            CMD_WL_COPY,
+            &format!(
+                "#!/bin/sh\nIFS= read -r line || true\nprintf '%s' \"$line\" > '{}'\nexit 0\n",
+                wl_capture.display()
+            ),
+        );
+        unsafe {
+            env::set_var(VOICE_ENV_PATH, &wl_dir);
+        }
+        assert_eq!(clipboard_read().unwrap(), "from-wl-paste");
+        clipboard_write("hello-wl").unwrap();
+        assert_eq!(fs::read_to_string(&wl_capture).unwrap(), "hello-wl");
+        let xclip_dir: PathBuf = root.join("case-xclip");
+        let xclip_capture: PathBuf = root.join("xclip-captured.txt");
+        write_linux_clipboard_stub(&xclip_dir, CMD_WL_PASTE, "#!/bin/sh\nexit 1\n");
+        write_linux_clipboard_stub(&xclip_dir, CMD_WL_COPY, "#!/bin/sh\nexit 1\n");
+        write_linux_clipboard_stub(
+            &xclip_dir,
+            CMD_XCLIP,
+            &format!(
+                "#!/bin/sh\nif [ \"$3\" = \"-o\" ]; then\n  printf '%s' 'from-xclip'\n  exit 0\nfi\nIFS= read -r line || true\nprintf '%s' \"$line\" > '{}'\nexit 0\n",
+                xclip_capture.display()
+            ),
+        );
+        unsafe {
+            env::set_var(VOICE_ENV_PATH, &xclip_dir);
+        }
+        assert_eq!(clipboard_read().unwrap(), "from-xclip");
+        clipboard_write("hello-xclip").unwrap();
+        assert_eq!(fs::read_to_string(&xclip_capture).unwrap(), "hello-xclip");
+        let xsel_ok_dir: PathBuf = root.join("case-xsel-ok");
+        let xsel_capture: PathBuf = root.join("xsel-captured.txt");
+        write_linux_clipboard_stub(&xsel_ok_dir, CMD_XCLIP, "#!/bin/sh\nexit 1\n");
+        write_linux_clipboard_stub(
+            &xsel_ok_dir,
+            CMD_XSEL,
+            &format!(
+                "#!/bin/sh\nif [ \"$2\" = \"--output\" ]; then\n  printf '%s' 'from-xsel'\n  exit 0\nfi\nIFS= read -r line || true\nprintf '%s' \"$line\" > '{}'\nexit 0\n",
+                xsel_capture.display()
+            ),
+        );
+        unsafe {
+            env::set_var(VOICE_ENV_PATH, &xsel_ok_dir);
+        }
+        assert_eq!(clipboard_read().unwrap(), "from-xsel");
+        clipboard_write("hello-xsel").unwrap();
+        assert_eq!(fs::read_to_string(&xsel_capture).unwrap(), "hello-xsel");
+        let xsel_err_dir: PathBuf = root.join("case-xsel-err");
+        write_linux_clipboard_stub(
+            &xsel_err_dir,
+            CMD_XSEL,
+            "#!/bin/sh\nIFS= read -r _ || true\nprintf '%s\\n' 'no x11 display' >&2\nexit 1\n",
+        );
+        unsafe {
+            env::set_var(VOICE_ENV_PATH, &xsel_err_dir);
+        }
+        let read_err: String = clipboard_read().unwrap_err();
+        assert!(read_err.contains("xsel exited with error: no x11 display"));
+        let write_err: String = clipboard_write("hello-fail").unwrap_err();
+        assert!(write_err.contains("xsel exited with error: no x11 display"));
+        let empty_dir: PathBuf = root.join("case-empty");
+        fs::create_dir_all(&empty_dir).unwrap();
+        unsafe {
+            env::set_var(VOICE_ENV_PATH, &empty_dir);
+        }
+        let missing_read: String = clipboard_read().unwrap_err();
+        assert!(missing_read.contains("wl-paste/xclip/xsel"));
+        let missing_write: String = clipboard_write("hello-missing").unwrap_err();
+        assert!(missing_write.contains("wl-copy/xclip/xsel"));
+    }));
+    unsafe {
+        match prev_path {
+            Some(val) => env::set_var(VOICE_ENV_PATH, val),
+            None => env::remove_var(VOICE_ENV_PATH),
+        }
+    }
+    let _: Result<(), io::Error> = fs::remove_dir_all(&root);
+    assert!(outcome.is_ok(), "linux clipboard fallback test panicked");
+}

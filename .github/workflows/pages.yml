@@ -48,7 +48,7 @@ jobs:
       - name: Cache Rust dependencies
         uses: ./euv-agent/.github/actions/cache-cargo
         env:
-          RUSTFLAGS: '-C target-feature=+bulk-memory -C target-feature=+simd128 --cfg getrandom_backend="wasm_js"'
+          RUSTFLAGS: '-C target-feature=+bulk-memory --cfg getrandom_backend="wasm_js"'
           CARGO_PROFILE_RELEASE_PANIC: abort
         with:
           lane: pages-web-wasm32-unknown-unknown-release

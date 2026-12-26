@@ -127,7 +127,7 @@ runs:
         mkdir -p "${OUT_DIR}"
 
         EUV_BUILD_VERSION="${WORKSPACE_VERSION}" \
-        RUSTFLAGS='-C target-feature=+bulk-memory -C target-feature=+simd128 --cfg getrandom_backend="wasm_js"' \
+        RUSTFLAGS='-C target-feature=+bulk-memory --cfg getrandom_backend="wasm_js"' \
         CARGO_PROFILE_RELEASE_OPT_LEVEL=z \
         CARGO_PROFILE_RELEASE_PANIC=abort \
           cargo build --locked --release --target wasm32-unknown-unknown --lib -p euv-agent-app
@@ -147,7 +147,6 @@ runs:
 
         if command -v wasm-opt >/dev/null 2>&1; then
           if wasm-opt -Oz \
-            --enable-simd \
             --enable-bulk-memory \
             --enable-nontrapping-float-to-int \
             --enable-sign-ext \

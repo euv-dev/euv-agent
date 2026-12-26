@@ -38,6 +38,9 @@ fn web_dom_key_mapping_covers_navigation_shortcuts_modifiers_and_text() {
     assert_eq!(map_web_dom_key("PageUp", ""), KeyCode::PageUp);
     assert_eq!(map_web_dom_key("PageDown", ""), KeyCode::PageDown);
     assert_eq!(map_web_dom_key("k", "KeyK"), KeyCode::Character('k'));
+    assert_eq!(map_web_dom_key("ƒ", "KeyF"), KeyCode::Character('f'));
+    assert_eq!(map_web_dom_key("®", "KeyR"), KeyCode::Character('r'));
+    assert_eq!(map_web_dom_key("∑", "KeyW"), KeyCode::Character('w'));
     assert_eq!(map_web_dom_key("a", "KeyA"), KeyCode::Character('a'));
     assert_eq!(map_web_dom_key("c", "KeyC"), KeyCode::Character('c'));
     assert_eq!(map_web_dom_key("v", "KeyV"), KeyCode::Character('v'));
@@ -160,4 +163,44 @@ fn web_platform_boot_renders_full_interactive_ui_frame() {
     assert!(stats.get_draw_commands() > 100);
     assert!(stats.get_layout_nodes() > 100);
     assert_ne!(stats.get_frame_hash(), 0);
+}
+
+#[test]
+fn persisted_dark_theme_sets_initial_app_clear_color_before_first_frame() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("boot-clear-color-ws");
+    let home: PathBuf = make_app_temp_dir("boot-clear-color-home");
+    seed_sample_workspace(&ws);
+    ReactiveRuntime::reset();
+    let first_spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::Ios,
+        RenderMode::Software,
+        390,
+        844,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (_first_app, first_state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform_with_home(first_spec, Some(home.clone()))
+            .unwrap();
+    first_state.select_design_scheme(DesignScheme::Linear);
+    first_state.set_theme_mode_preference(ThemeModePreference::Dark, true);
+    let expected_bg: Color = ThemeTokens::resolve(DesignScheme::Linear, ThemeMode::Dark)
+        .get_palette()
+        .get_background();
+    ReactiveRuntime::reset();
+    let second_spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::Ios,
+        RenderMode::Software,
+        390,
+        844,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (second_app, _second_state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform_with_home(second_spec, Some(home.clone()))
+            .unwrap();
+    assert_eq!(second_app.get_config().get_clear_color(), expected_bg);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&home);
 }

@@ -387,15 +387,15 @@ jobs:
         run: |
           set -euo pipefail
           NDK_LLVM_BIN="${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          API_LEVEL="${ANDROID_API_LEVEL:-35}"
+          NDK_API_LEVEL="${ANDROID_NDK_API_LEVEL:-24}"
           for entry in \
             "aarch64-linux-android:aarch64-linux-android:aarch64_linux_android:CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER" \
             "armv7-linux-androideabi:armv7a-linux-androideabi:armv7_linux_androideabi:CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_LINKER" \
             "x86_64-linux-android:x86_64-linux-android:x86_64_linux_android:CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER"; do
             IFS=: read -r target prefix env_triple linker_env <<< "$entry"
-            LINKER="${NDK_LLVM_BIN}/${prefix}${API_LEVEL}-clang"
+            LINKER="${NDK_LLVM_BIN}/${prefix}${NDK_API_LEVEL}-clang"
             if [ ! -x "$LINKER" ]; then
-              LINKER="$(find "${NDK_LLVM_BIN}" -maxdepth 1 -name "${prefix}*-clang" | sort -V | tail -n 1)"
+              LINKER="$(find "${NDK_LLVM_BIN}" -maxdepth 1 -name "${prefix}*-clang" | sort -V | head -n 1)"
             fi
             test -x "$LINKER"
             {
@@ -522,6 +522,7 @@ jobs:
           set -euo pipefail
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           API_LEVEL="35"
+          NDK_API_LEVEL="24"
           BUILD_TOOLS="35.0.0"
           SDKMANAGER=""
           for candidate in \
@@ -551,15 +552,16 @@ jobs:
             NDK_DIR="$(find "${SDK_ROOT}/ndk" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
           fi
           NDK_LLVM_BIN="${NDK_DIR}/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          LINKER="${NDK_LLVM_BIN}/${{ matrix.clang_prefix }}${API_LEVEL}-clang"
+          LINKER="${NDK_LLVM_BIN}/${{ matrix.clang_prefix }}${NDK_API_LEVEL}-clang"
           if [ ! -x "$LINKER" ]; then
-            LINKER="$(find "${NDK_LLVM_BIN}" -maxdepth 1 -name '${{ matrix.clang_prefix }}*-clang' | sort -V | tail -n 1)"
+            LINKER="$(find "${NDK_LLVM_BIN}" -maxdepth 1 -name '${{ matrix.clang_prefix }}*-clang' | sort -V | head -n 1)"
           fi
           {
             echo "ANDROID_HOME=${SDK_ROOT}"
             echo "ANDROID_SDK_ROOT=${SDK_ROOT}"
             echo "ANDROID_NDK_HOME=${NDK_DIR}"
             echo "ANDROID_API_LEVEL=${API_LEVEL}"
+            echo "ANDROID_NDK_API_LEVEL=${NDK_API_LEVEL}"
             echo "ANDROID_BUILD_TOOLS=${BUILD_TOOLS}"
             echo "${{ matrix.linker_env }}=${LINKER}"
             echo "CC_${{ matrix.env_triple }}=${LINKER}"
@@ -592,6 +594,7 @@ jobs:
             --version "${VERSION}" \
             --out-file "${APK_PATH}"
           aapt2 dump badging "${APK_PATH}" | grep -F "versionName='$VERSION'"
+          aapt2 dump badging "${APK_PATH}" | grep -Eq "^(minSdkVersion|sdkVersion):'24'$"
           apksigner verify --print-certs "${APK_PATH}"
           ls -lh dist/release-assets
 
@@ -668,6 +671,12 @@ jobs:
         with:
           token: ${{ secrets.SIBLING_REPO_TOKEN }}
 
+      - name: Setup Python for Linux compatibility tooling
+        if: matrix.platform == 'linux'
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+
       - name: Install Linux accessibility link deps
         if: runner.os == 'Linux'
         run: |
@@ -679,6 +688,15 @@ jobs:
             [ "$i" -lt 3 ] && sleep "$((i * 5))"
           done
           exit 1
+
+      - name: Install cargo-zigbuild for Linux glibc 2.28 compatibility
+        if: matrix.platform == 'linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m pip install --user --break-system-packages cargo-zigbuild || python3 -m pip install --user cargo-zigbuild
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/cargo-zigbuild" --version
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -706,12 +724,35 @@ jobs:
           ASSET_NAME="euv-agent-${VERSION}-${{ matrix.platform }}-${{ matrix.arch }}.${{ matrix.archive_ext }}"
           INSTALLER_NAME="${{ matrix.installer_file_prefix }}-${VERSION}-${{ matrix.platform }}-${{ matrix.installer_arch }}${{ matrix.installer_suffix }}"
           STAGE_DIR="dist/client-${{ matrix.platform }}-${{ matrix.arch }}"
-          cargo build --release --target "${{ matrix.target }}" -p euv-agent-app --bin euv-agent
+          if [ "${{ matrix.platform }}" = "linux" ]; then
+            export EUV_LINUX_GLIBC="2.28"
+            export EUV_LINUX_DEB_EXTRA_DEPENDS="libxkbcommon0"
+            XKB_LINK_DIR="${RUNNER_TEMP}/zig-xkb-lib"
+            mkdir -p "${XKB_LINK_DIR}"
+            XKB_REAL="$(readlink -f /usr/lib/*-linux-gnu/libxkbcommon.so | head -n 1)"
+            test -f "${XKB_REAL}"
+            cp -f "${XKB_REAL}" "${XKB_LINK_DIR}/libxkbcommon.so"
+            ln -sfn "libxkbcommon.so" "${XKB_LINK_DIR}/libxkbcommon.so.0"
+            export RUSTFLAGS="${RUSTFLAGS:+${RUSTFLAGS} }-L native=${XKB_LINK_DIR} -C link-arg=-Wl,--allow-shlib-undefined"
+            cargo zigbuild --release --target "${{ matrix.target }}.${EUV_LINUX_GLIBC}" -p euv-agent-app --bin euv-agent
+          elif [ "${{ matrix.platform }}" = "windows" ]; then
+            export RUSTFLAGS="${RUSTFLAGS:+${RUSTFLAGS} }-C target-feature=+crt-static"
+            cargo build --release --target "${{ matrix.target }}" -p euv-agent-app --bin euv-agent
+          else
+            cargo build --release --target "${{ matrix.target }}" -p euv-agent-app --bin euv-agent
+          fi
           if [ ! -x "../euv/target/cli-fast/euv${{ matrix.ext }}" ]; then
-            cargo build --manifest-path ../euv/Cargo.toml --profile cli-fast -p euv-cli --bin euv
+            RUSTFLAGS="" cargo build --manifest-path ../euv/Cargo.toml --profile cli-fast -p euv-cli --bin euv
           fi
           BIN_PATH="target/${{ matrix.target }}/release/euv-agent${{ matrix.ext }}"
           test -f "${BIN_PATH}"
+          if [ "${{ matrix.platform }}" = "linux" ]; then
+            MAX_GLIBC="$(objdump -T "${BIN_PATH}" | grep -oE 'GLIBC_[0-9]+\.[0-9]+' | sort -Vu | tail -n 1 || true)"
+            echo "Verified Linux max GLIBC symbol: ${MAX_GLIBC:-none}"
+            python3 -c 'import sys; s=sys.argv[1]; v=tuple(int(x) for x in s.removeprefix("GLIBC_").split(".")); assert v <= (2, 28), f"GLIBC too new: {s}"' "${MAX_GLIBC:-GLIBC_2.17}"
+          elif [ "${{ matrix.platform }}" = "windows" ] && command -v objdump >/dev/null 2>&1; then
+            ! objdump -p "${BIN_PATH}" | grep -iE 'DLL Name: VCRUNTIME140|GetDpiForWindow'
+          fi
           if [ "${{ matrix.smoke }}" = "true" ]; then
             "${BIN_PATH}" --headless --software --workspace .
           fi
@@ -729,6 +770,12 @@ jobs:
             --installer "dist/release-assets/${INSTALLER_NAME}"
           test -s "dist/release-assets/${ASSET_NAME}"
           test -s "dist/release-assets/${INSTALLER_NAME}"
+          if [ "${{ matrix.platform }}" = "linux" ] && command -v dpkg-deb >/dev/null 2>&1; then
+            DEB_DEPS="$(dpkg-deb -f "dist/release-assets/${INSTALLER_NAME}" Depends)"
+            echo "Verified Debian Depends: ${DEB_DEPS}"
+            printf '%s' "${DEB_DEPS}" | grep -F 'libc6 (>= 2.28)'
+            printf '%s' "${DEB_DEPS}" | grep -F 'libxkbcommon0'
+          fi
           ls -lh dist/release-assets
 
       - name: Upload ${{ matrix.platform }}-${{ matrix.arch }} release asset
@@ -773,7 +820,7 @@ jobs:
       - name: Cache Rust dependencies
         uses: ./euv-agent/.github/actions/cache-cargo
         env:
-          RUSTFLAGS: '-C target-feature=+bulk-memory -C target-feature=+simd128 --cfg getrandom_backend="wasm_js"'
+          RUSTFLAGS: '-C target-feature=+bulk-memory --cfg getrandom_backend="wasm_js"'
           CARGO_PROFILE_RELEASE_PANIC: abort
         with:
           lane: clients-web-wasm32-unknown-unknown-release
@@ -913,20 +960,29 @@ jobs:
               "arm64:aarch64-apple-darwin:false:true"
             )
           fi
+          BASE_RUSTFLAGS="${RUSTFLAGS:-}"
           for entry in "${MACOS_ENTRIES[@]}"; do
             IFS=':' read -r ARCH TARGET SMOKE CLEAN <<< "${entry}"
+            if [ "${TARGET}" = "x86_64-apple-darwin" ]; then
+              export MACOSX_DEPLOYMENT_TARGET="10.15"
+            else
+              export MACOSX_DEPLOYMENT_TARGET="11.0"
+            fi
+            MACOS_RUSTFLAGS="${BASE_RUSTFLAGS:+${BASE_RUSTFLAGS} }-C link-arg=-Wl,-weak_framework,ScreenCaptureKit"
             ASSET_NAME="euv-agent-${VERSION}-macos-${ARCH}.tar.gz"
             INSTALLER_NAME="EuvAgent-${VERSION}-macos-${ARCH}.dmg"
             STAGE_DIR="dist/client-macos-${ARCH}"
             ASSET_DIR="dist/release-assets-macos-${ARCH}"
-            cargo build --release --target "${TARGET}" -p euv-agent-app --bin euv-agent
+            RUSTFLAGS="${MACOS_RUSTFLAGS}" cargo build --release --target "${TARGET}" -p euv-agent-app --bin euv-agent
             BIN_PATH="target/${TARGET}/release/euv-agent"
             test -f "${BIN_PATH}"
+            otool -l "${BIN_PATH}" | grep -E "minos ${MACOSX_DEPLOYMENT_TARGET}|version ${MACOSX_DEPLOYMENT_TARGET}"
+            ! otool -L "${BIN_PATH}" | grep -F 'ScreenCaptureKit' | grep -v 'weak'
             if [ "${SMOKE}" = "true" ]; then
               "${BIN_PATH}" --headless --software --workspace .
             fi
             mkdir -p "${STAGE_DIR}" "${ASSET_DIR}"
-            ../euv/target/cli-fast/euv build \
+            RUSTFLAGS="${MACOS_RUSTFLAGS}" ../euv/target/cli-fast/euv build \
               --target macos \
               --rust-target "${TARGET}" \
               --package euv-agent-app \
@@ -945,6 +1001,7 @@ jobs:
               rm -rf "target/${TARGET}"
             fi
           done
+          export IPHONEOS_DEPLOYMENT_TARGET="14.0"
           python3 scripts/build-ios-sim-app.py \
             --render hardware \
             --release \
@@ -952,6 +1009,7 @@ jobs:
             --version "${VERSION}" \
             --archive "dist/release-assets/EuvAgent-${VERSION}-ios-sim.tar.gz"
           test "$(tar -xOzf "dist/release-assets/EuvAgent-${VERSION}-ios-sim.tar.gz" EuvAgent.app/Info.plist | plutil -extract CFBundleShortVersionString raw -o - -)" = "$VERSION"
+          test "$(tar -xOzf "dist/release-assets/EuvAgent-${VERSION}-ios-sim.tar.gz" EuvAgent.app/Info.plist | plutil -extract MinimumOSVersion raw -o - -)" = "14.0"
           ls -lh "dist/release-assets/EuvAgent-${VERSION}-ios-sim.tar.gz"
           rm -rf target/mobile-hosts/ios-host target/aarch64-apple-ios-sim
           for entry in \
@@ -1159,10 +1217,10 @@ jobs:
           } > "$NOTES_FILE"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$TAG" = "v$VERSION"
-          git push --no-follow-tags origin "$GITHUB_SHA:refs/tags/$TAG"
+          test -z "$(git ls-remote --tags origin "refs/tags/$TAG")"
           released=false
           for attempt in 1 2 3; do
-            if gh release create "$TAG" --verify-tag --title "$TAG" --notes-file "$NOTES_FILE" --latest "${UPLOAD_PATHS[@]}"; then
+            if gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" --notes-file "$NOTES_FILE" --latest "${UPLOAD_PATHS[@]}"; then
               released=true
               break
             fi

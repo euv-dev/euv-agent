@@ -3176,6 +3176,8 @@ fn mobile_360x800_empty_chat_hero_unclipped_and_light_disabled_send_crisp() {
     let _: bool = state.get_composer_draft().set("Build it".to_string());
     let _: FrameStats = settle_app_animations(&mut app);
     let primary_surf: SurfaceColors = light_pal.surface(SurfaceRole::Primary);
+    let (en_send_id, _): (NodeId, Rect) = find_node_id_and_bounds_by_a11y(&app, "Send")
+        .expect("enabled composer Send button must be mounted");
     let (en_bg, en_border, en_disabled, en_cb): (
         Option<Color>,
         Border,
@@ -3183,13 +3185,13 @@ fn mobile_360x800_empty_chat_hero_unclipped_and_light_disabled_send_crisp() {
         Option<CanvasDrawCallback>,
     ) = app.get_scene().with_read(
         |tree: &SceneTree| -> (Option<Color>, Border, bool, Option<CanvasDrawCallback>) {
-            let btn: &SceneNode = tree.get_node(send_id).expect("send node alive");
+            let btn: &SceneNode = tree.get_node(en_send_id).expect("send node alive");
             let paint: PaintStyle = btn.style_ref().get_paint();
             let is_dis: bool = btn
                 .a11y_props_ref()
                 .is_some_and(|a: &A11yProps| a.get_disabled());
             let cb: Option<CanvasDrawCallback> = tree
-                .children_iter(send_id)
+                .children_iter(en_send_id)
                 .next()
                 .and_then(|cid: NodeId| tree.get_node(cid))
                 .and_then(|cn: &SceneNode| cn.canvas_callback());
