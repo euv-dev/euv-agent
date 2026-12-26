@@ -213,6 +213,22 @@ pub(crate) const ARG_XCLIP_OUT: &str = "-o";
 #[cfg(target_os = "linux")]
 pub(crate) const ARG_XCLIP_IN: &str = "-i";
 
+/// Linux `xsel` X11 clipboard utility fallback binary name.
+#[cfg(target_os = "linux")]
+pub(crate) const CMD_XSEL: &str = "xsel";
+
+/// Linux `xsel` clipboard selection flag.
+#[cfg(target_os = "linux")]
+pub(crate) const ARG_XSEL_CLIPBOARD: &str = "--clipboard";
+
+/// Linux `xsel` output flag.
+#[cfg(target_os = "linux")]
+pub(crate) const ARG_XSEL_OUT: &str = "--output";
+
+/// Linux `xsel` input flag.
+#[cfg(target_os = "linux")]
+pub(crate) const ARG_XSEL_IN: &str = "--input";
+
 /// Linux desktop notification binary name.
 #[cfg(target_os = "linux")]
 pub(crate) const CMD_NOTIFY_SEND: &str = "notify-send";

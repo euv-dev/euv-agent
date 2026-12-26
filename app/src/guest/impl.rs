@@ -993,7 +993,14 @@ impl GuestApp for AgentGuestApp {
         let next_frames: u64 = self.get_frame_count().saturating_add(1);
         let _: &mut Self = self.set_frame_count(next_frames);
         let rendered_dl: Option<DisplayList> = {
-            let Self { app, .. } = self;
+            let Self {
+                app, agent_state, ..
+            } = self;
+            if let (Some(st), Some(real_app)) = (agent_state.as_ref(), app.as_mut()) {
+                let _: &mut AppConfig = real_app
+                    .get_mut_config()
+                    .set_clear_color(resolve_state_initial_clear_color(st));
+            }
             app.as_mut().map(|real_app: &mut Box<App>| {
                 real_app
                     .render_guest_display_list_with_dt(
@@ -1053,9 +1060,16 @@ impl GuestApp for AgentGuestApp {
     fn restore_state(&mut self, envelope: GuestSwapEnvelope) -> Result<(), GuestAbiError> {
         let restored: AgentHotSwapStateV1 = AgentHotSwapStateV1::from_swap_envelope(&envelope)?;
         {
-            let Self { agent_state, .. } = self;
+            let Self {
+                app, agent_state, ..
+            } = self;
             if let Some(st) = agent_state.as_ref() {
                 st.apply_hot_swap_state(&restored);
+            }
+            if let (Some(st), Some(real_app)) = (agent_state.as_ref(), app.as_mut()) {
+                let _: &mut AppConfig = real_app
+                    .get_mut_config()
+                    .set_clear_color(resolve_state_initial_clear_color(st));
             }
         }
         let _: &mut Self = self.set_state(restored).set_dirty(true);

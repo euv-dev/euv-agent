@@ -2185,17 +2185,24 @@ pub(crate) fn pick_native_attachment_file_dialog(
     ))]
     {
         let start_arg: String = format!("--filename={}/", initial_dir.to_string_lossy());
-        let output: Output = Command::new(OS_TOOL_ZENITY)
+        let output: Output = match Command::new(OS_TOOL_ZENITY)
             .arg(OS_ARG_ZENITY_FILE)
             .arg(&start_arg)
             .output()
-            .map_err(|err: io::Error| {
-                let base: &str = t(
-                    current_ui_locale(),
-                    I18N_KEY_STATE_ERR_FILE_PICKER_UNAVAILABLE,
-                );
-                format!("{base}: {err}")
-            })?;
+        {
+            Ok(out) => out,
+            Err(zenity_err) => Command::new(OS_TOOL_KDIALOG)
+                .arg(OS_ARG_KDIALOG_FILE)
+                .arg(initial_dir)
+                .output()
+                .map_err(|kdialog_err: io::Error| {
+                    let base: &str = t(
+                        current_ui_locale(),
+                        I18N_KEY_STATE_ERR_FILE_PICKER_UNAVAILABLE,
+                    );
+                    format!("{base}: zenity={zenity_err}; kdialog={kdialog_err}")
+                })?,
+        };
         if !output.status.success() {
             return Ok(None);
         }

@@ -736,3 +736,53 @@ fn guest_mobile_custom_event_channels_dispatch_attachments_qr_workspace_and_visi
     assert!(guest.get_dirty());
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }
+
+#[test]
+fn guest_app_syncs_clear_color_from_restored_and_live_theme_changes() {
+    let _ui_guard: MutexGuard<'_, ()> = lock_ui_runtime();
+    ReactiveRuntime::reset();
+    let mut init: GuestHostInit = GuestHostInit::default();
+    let _: &mut GuestHostInit = init
+        .set_viewport_width(640.0)
+        .set_viewport_height(480.0)
+        .set_scale_factor(1.0);
+    let mut guest: AgentGuestApp = AgentGuestApp::init(init);
+    let mut dark_state: AgentHotSwapStateV1 = AgentHotSwapStateV1::default();
+    let linear_idx: usize = AgentHotSwapStateV1::scheme_index(DesignScheme::Linear);
+    let _: &mut AgentHotSwapStateV1 = dark_state
+        .set_theme_scheme_idx(linear_idx)
+        .set_theme_mode_pref(AgentHotSwapStateV1::mode_pref_to_u8(
+            ThemeModePreference::Dark,
+        ));
+    let expected_dark_bg: Color = ThemeTokens::resolve(DesignScheme::Linear, ThemeMode::Dark)
+        .get_palette()
+        .get_background();
+    let env: GuestSwapEnvelope = dark_state.to_swap_envelope(env!("CARGO_PKG_VERSION"));
+    assert_eq!(guest.restore_state(env), Ok(()));
+    let mut dl: DisplayList = DisplayList::default();
+    assert!(guest.render(640.0, 480.0, 1.0, &mut dl));
+    assert_eq!(
+        dl.get_commands().first(),
+        Some(&DrawCommand::Clear(expected_dark_bg))
+    );
+    guest.handle_event(GuestHostEvent::Custom {
+        channel: AGENT_GUEST_CHANNEL_TOGGLE_THEME.to_string(),
+        payload: Vec::new(),
+    });
+    let expected_light_bg: Color = ThemeTokens::resolve(DesignScheme::Linear, ThemeMode::Light)
+        .get_palette()
+        .get_background();
+    assert!(guest.render(640.0, 480.0, 1.0, &mut dl));
+    assert_eq!(
+        dl.get_commands().first(),
+        Some(&DrawCommand::Clear(expected_light_bg))
+    );
+    assert_eq!(resolve_agent_app_mode(true), AppMode::Headless);
+    assert_eq!(resolve_agent_app_mode(false), AppMode::Windowed);
+    let mut unmounted: AgentGuestApp = guest;
+    unmounted.app = None;
+    unmounted.agent_state = None;
+    let unmounted_env: GuestSwapEnvelope = dark_state.to_swap_envelope(env!("CARGO_PKG_VERSION"));
+    assert_eq!(unmounted.restore_state(unmounted_env), Ok(()));
+    assert!(unmounted.render(640.0, 480.0, 1.0, &mut dl));
+}

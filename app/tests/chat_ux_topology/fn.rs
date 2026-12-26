@@ -5376,3 +5376,389 @@ fn agent_dropdown_and_popover_lists_scroll_only_within_component_bounds() {
     ReactiveRuntime::reset();
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }
+
+#[test]
+fn chat_code_blocks_fullscreen_explorer_preview_and_diff_viewer_support_ctrl_f_and_attachment_send()
+{
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    ReactiveRuntime::reset();
+    let ws: PathBuf = make_app_temp_dir("agent-ctrl-f-attach-send");
+    seed_sample_workspace(&ws);
+    let (mut app, state): (App, AgentClientState) = create_isolated_topology_app(&ws, 1280);
+    state.set_ui_locale(AppLocale::En);
+    let wid: WindowId = app.get_window_state().get_id();
+    let ctrl_f: KeyEvent = KeyEvent::new(
+        KeyCode::Character('f'),
+        Modifiers::new(false, true, false, false),
+        false,
+    );
+    let enter_key: KeyEvent = KeyEvent::new(KeyCode::Enter, Modifiers::default(), false);
+    let shift_enter: KeyEvent = KeyEvent::new(
+        KeyCode::Enter,
+        Modifiers::new(true, false, false, false),
+        false,
+    );
+    let alt_c: KeyEvent = KeyEvent::new(
+        KeyCode::Character('c'),
+        Modifiers::new(false, false, true, false),
+        false,
+    );
+    let esc_key: KeyEvent = KeyEvent::new(KeyCode::Escape, Modifiers::default(), false);
+    fn find_text_node_id(tree: &SceneTree, needle: &str) -> Option<NodeId> {
+        let mut stack: Vec<NodeId> = vec![tree.get_root()];
+        while let Some(nid) = stack.pop() {
+            if let Some(node) = tree.get_node(nid) {
+                if node.layout_ref().get_display() == Display::None {
+                    continue;
+                }
+                if let NodeKind::Text(ref txt) = *node.get_kind()
+                    && txt.contains(needle)
+                {
+                    return Some(nid);
+                }
+                for child_id in tree.children_iter(nid) {
+                    stack.push(child_id);
+                }
+            }
+        }
+        None
+    }
+    fn find_find_input_id(tree: &SceneTree) -> Option<NodeId> {
+        let mut stack: Vec<NodeId> = vec![tree.get_root()];
+        while let Some(nid) = stack.pop() {
+            if let Some(node) = tree.get_node(nid) {
+                if node.layout_ref().get_display() == Display::None {
+                    continue;
+                }
+                if matches!(node.get_kind(), NodeKind::Input(_))
+                    && node
+                        .a11y_props_ref()
+                        .is_some_and(|a: &A11yProps| a.get_label() == "Find")
+                {
+                    return Some(nid);
+                }
+                for child_id in tree.children_iter(nid) {
+                    stack.push(child_id);
+                }
+            }
+        }
+        None
+    }
+    fn count_visible_bg(tree: &SceneTree, bg: Color) -> usize {
+        let mut count: usize = 0;
+        let mut stack: Vec<NodeId> = vec![tree.get_root()];
+        while let Some(nid) = stack.pop() {
+            if let Some(node) = tree.get_node(nid) {
+                if node.layout_ref().get_display() == Display::None {
+                    continue;
+                }
+                if node.style_ref().get_paint().background_color() == Some(bg) {
+                    count += 1;
+                }
+                for child_id in tree.children_iter(nid) {
+                    stack.push(child_id);
+                }
+            }
+        }
+        count
+    }
+    fn set_find_query(app_ref: &mut App, input_id: NodeId, query: &str) {
+        let handler_opt: Option<EventHandler> = app_ref.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                if let Some(node) = tree.get_node_mut(input_id)
+                    && let NodeKind::Input(st) = node.get_mut_kind()
+                {
+                    let _: &mut InputNodeState = st.set_value(query.to_string());
+                }
+                tree.get_node(input_id).and_then(|n: &SceneNode| {
+                    n.get_handlers()
+                        .handler_for(&EventKind::Change(String::new()))
+                })
+            },
+            None,
+        );
+        if let Some(handler) = handler_opt
+            && let Ok(mut guard) = handler.try_borrow_mut()
+        {
+            let ev: Event = Event::new(input_id, EventKind::Change(query.to_string()));
+            (guard)(&ev);
+        }
+    }
+    fn click_node_id(app_ref: &mut App, node_id: NodeId) {
+        let handler_opt: Option<EventHandler> = app_ref.get_scene().with_read(
+            |tree: &SceneTree| {
+                tree.get_node(node_id).and_then(|n: &SceneNode| {
+                    n.get_handlers()
+                        .handler_for(&EventKind::Click(Point::default()))
+                })
+            },
+            None,
+        );
+        if let Some(handler) = handler_opt
+            && let Ok(mut guard) = handler.try_borrow_mut()
+        {
+            let ev: Event = Event::new(node_id, EventKind::Click(Point::default()));
+            (guard)(&ev);
+        }
+    }
+    let code_md: String = concat!(
+        "Code find probe:\n\n```rust\n",
+        "fn ctrl_f_chat_probe() {\n",
+        "    let alpha = 1;\n",
+        "    let Alpha = alpha + 2;\n",
+        "}\n```"
+    )
+    .to_string();
+    let assist_msg: ChatMessageData = ChatMessageData::new(
+        "msg-ctrl-f-assist".to_string(),
+        ChatRole::Assistant,
+        "Agent".to_string(),
+        "12:40:00".to_string(),
+        code_md,
+    );
+    let _: bool = state.get_chat_messages().set(vec![assist_msg]);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let chat_fs_btns: Vec<(NodeId, Rect)> = app.get_scene().with_read(
+        |tree: &SceneTree| find_visible_button_by_label(tree, "Fullscreen"),
+        Vec::new(),
+    );
+    assert!(!chat_fs_btns.is_empty());
+    let chat_code_node: NodeId = chat_fs_btns[0].0;
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.get_mut_focus().set_hovered(Some(chat_code_node));
+        },
+        (),
+    );
+    app.dispatch_window_event(WindowEvent::KeyDown(wid, ctrl_f));
+    let _: FrameStats = settle_app_animations(&mut app);
+    let chat_find_input: NodeId = app
+        .get_scene()
+        .with_read(find_find_input_id, None)
+        .expect("chat code block Ctrl+F find input");
+    set_find_query(&mut app, chat_find_input, "alpha");
+    let _: FrameStats = settle_app_animations(&mut app);
+    let light_cur: usize = app.get_scene().with_read(
+        |tree: &SceneTree| count_visible_bg(tree, Color::hex(CODE_FIND_LIGHT_MATCH_CURRENT_BG)),
+        0,
+    );
+    let light_other: usize = app.get_scene().with_read(
+        |tree: &SceneTree| count_visible_bg(tree, Color::hex(CODE_FIND_LIGHT_MATCH_OTHER_BG)),
+        0,
+    );
+    assert_eq!(light_cur, 1);
+    assert!(light_other >= 2);
+    assert!(
+        app.get_scene()
+            .with_read(|tree: &SceneTree| find_text_node_id(tree, "1 of 3"), None)
+            .is_some()
+    );
+    app.dispatch_window_event(WindowEvent::KeyDown(wid, enter_key));
+    app.dispatch_window_event(WindowEvent::KeyDown(wid, shift_enter));
+    app.dispatch_window_event(WindowEvent::KeyDown(wid, alt_c));
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(
+        app.get_scene()
+            .with_read(|tree: &SceneTree| find_text_node_id(tree, "1 of 2"), None)
+            .is_some()
+    );
+    assert_zero_ui_anomaly_errors(&mut app, "ctrl-f-chat-light");
+    state.toggle_theme_mode();
+    let _: FrameStats = settle_app_animations(&mut app);
+    let dark_fs_btns: Vec<(NodeId, Rect)> = app.get_scene().with_read(
+        |tree: &SceneTree| find_visible_button_by_label(tree, "Fullscreen"),
+        Vec::new(),
+    );
+    assert!(!dark_fs_btns.is_empty());
+    let dark_code_node: NodeId = dark_fs_btns[0].0;
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.get_mut_focus().set_hovered(Some(dark_code_node));
+        },
+        (),
+    );
+    app.dispatch_window_event(WindowEvent::KeyDown(wid, ctrl_f));
+    let _: FrameStats = settle_app_animations(&mut app);
+    let dark_find_input: NodeId = app
+        .get_scene()
+        .with_read(find_find_input_id, None)
+        .expect("dark chat code block Ctrl+F find input");
+    set_find_query(&mut app, dark_find_input, "alpha");
+    let _: FrameStats = settle_app_animations(&mut app);
+    let dark_cur: usize = app.get_scene().with_read(
+        |tree: &SceneTree| count_visible_bg(tree, Color::hex(CODE_FIND_DARK_MATCH_CURRENT_BG)),
+        0,
+    );
+    let dark_other: usize = app.get_scene().with_read(
+        |tree: &SceneTree| count_visible_bg(tree, Color::hex(CODE_FIND_DARK_MATCH_OTHER_BG)),
+        0,
+    );
+    assert_eq!(dark_cur, 1);
+    assert!(dark_other >= 2);
+    assert_zero_ui_anomaly_errors(&mut app, "ctrl-f-chat-dark");
+    app.dispatch_window_event(WindowEvent::KeyDown(wid, esc_key));
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(
+        app.get_scene()
+            .with_read(find_find_input_id, None)
+            .is_none()
+    );
+    let fs_btns: Vec<(NodeId, Rect)> = app.get_scene().with_read(
+        |tree: &SceneTree| find_visible_button_by_label(tree, "Fullscreen"),
+        Vec::new(),
+    );
+    assert!(!fs_btns.is_empty());
+    click_node_id(&mut app, fs_btns[0].0);
+    let _: FrameStats = settle_app_animations(&mut app);
+    app.dispatch_window_event(WindowEvent::KeyDown(wid, ctrl_f));
+    let _: FrameStats = settle_app_animations(&mut app);
+    let fs_find_input: NodeId = app
+        .get_scene()
+        .with_read(find_find_input_id, None)
+        .expect("fullscreen code block Ctrl+F input");
+    set_find_query(&mut app, fs_find_input, "ctrl_f_chat_probe");
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(
+        app.get_scene().with_read(
+            |tree: &SceneTree| count_visible_bg(tree, Color::hex(CODE_FIND_DARK_MATCH_CURRENT_BG)),
+            0,
+        ) >= 1
+    );
+    assert_zero_ui_anomaly_errors(&mut app, "ctrl-f-fullscreen-dark");
+    app.dispatch_window_event(WindowEvent::KeyDown(wid, esc_key));
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(
+        app.get_scene()
+            .with_read(find_find_input_id, None)
+            .is_none()
+    );
+    app.dispatch_window_event(WindowEvent::KeyDown(wid, esc_key));
+    let _: FrameStats = settle_app_animations(&mut app);
+    let preview_payload: FilePreviewPayload = FilePreviewPayload::new(
+        "ctrl_f_preview.rs".to_string(),
+        "rust".to_string(),
+        "pub fn explorer_find_needle() -> usize {\n    let needle = 7;\n    needle\n}\n"
+            .to_string(),
+        4,
+        74,
+        false,
+    );
+    let _: bool = state.get_file_preview().set(Some(preview_payload));
+    let _: bool = state
+        .get_code_stage_mode()
+        .set_if_changed(CodeStageMode::Preview);
+    state.push_overlay(OverlayLayer::CodeViewer);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let prev_node: NodeId = app
+        .get_scene()
+        .with_read(
+            |tree: &SceneTree| find_text_node_id(tree, "explorer_find_needle"),
+            None,
+        )
+        .expect("explorer preview text node");
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.get_mut_focus().set_hovered(Some(prev_node));
+        },
+        (),
+    );
+    app.dispatch_window_event(WindowEvent::KeyDown(wid, ctrl_f));
+    let _: FrameStats = settle_app_animations(&mut app);
+    let prev_find_input: NodeId = app
+        .get_scene()
+        .with_read(find_find_input_id, None)
+        .expect("explorer preview Ctrl+F input");
+    set_find_query(&mut app, prev_find_input, "needle");
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(
+        app.get_scene()
+            .with_read(|tree: &SceneTree| find_text_node_id(tree, "1 of 3"), None)
+            .is_some()
+    );
+    assert_zero_ui_anomaly_errors(&mut app, "ctrl-f-explorer-preview");
+    app.dispatch_window_event(WindowEvent::KeyDown(wid, esc_key));
+    let _: FrameStats = settle_app_animations(&mut app);
+    let sample_diff: FileDiffPayload = FileDiffPayload::new(
+        "ctrl_f_diff.rs".to_string(),
+        "pub fn diff_find_target_old() -> usize { 1 }\n".to_string(),
+        "pub fn diff_find_target_new() -> usize { 2 }\n".to_string(),
+        1,
+        1,
+    );
+    let _: bool = state.get_latest_diff().set(Some(sample_diff));
+    let _: bool = state
+        .get_code_stage_mode()
+        .set_if_changed(CodeStageMode::Diff);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let diff_node: NodeId = app
+        .get_scene()
+        .with_read(
+            |tree: &SceneTree| find_text_node_id(tree, "diff_find_target_new"),
+            None,
+        )
+        .expect("explorer diff text node");
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.get_mut_focus().set_hovered(Some(diff_node));
+        },
+        (),
+    );
+    app.dispatch_window_event(WindowEvent::KeyDown(wid, ctrl_f));
+    let _: FrameStats = settle_app_animations(&mut app);
+    let diff_find_input: NodeId = app
+        .get_scene()
+        .with_read(find_find_input_id, None)
+        .expect("explorer diff Ctrl+F input");
+    set_find_query(&mut app, diff_find_input, "diff_find_target");
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(
+        app.get_scene()
+            .with_read(|tree: &SceneTree| find_text_node_id(tree, "1 of 2"), None)
+            .is_some()
+    );
+    assert_zero_ui_anomaly_errors(&mut app, "ctrl-f-explorer-diff");
+    app.dispatch_window_event(WindowEvent::KeyDown(wid, esc_key));
+    let _: FrameStats = settle_app_animations(&mut app);
+    state.close_overlay(OverlayLayer::CodeViewer);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let att_file: PathBuf = ws.join("stream_attach.txt");
+    fs::write(&att_file, "attachment-only payload during stream").unwrap();
+    let _: bool = state.get_composer_draft().set(String::new());
+    let _: bool = state.get_composer_streaming().set(true);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let _: LlmMediaAttachment = state
+        .attach_file_from_path(&att_file.to_string_lossy())
+        .unwrap();
+    let _: FrameStats = settle_app_animations(&mut app);
+    let send_btns_streaming: Vec<(NodeId, Rect)> = app.get_scene().with_read(
+        |tree: &SceneTree| find_visible_button_by_label(tree, "Send"),
+        Vec::new(),
+    );
+    let stop_btns_streaming: Vec<(NodeId, Rect)> = app.get_scene().with_read(
+        |tree: &SceneTree| find_visible_button_by_label(tree, "Stop"),
+        Vec::new(),
+    );
+    assert!(!stop_btns_streaming.is_empty());
+    assert!(!send_btns_streaming.is_empty());
+    let _: bool = state.get_composer_streaming().set(false);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let before_msgs: usize = state.get_chat_messages().get_untracked().len();
+    let send_btns: Vec<(NodeId, Rect)> = app.get_scene().with_read(
+        |tree: &SceneTree| find_visible_button_by_label(tree, "Send"),
+        Vec::new(),
+    );
+    assert!(!send_btns.is_empty());
+    click_node_id(&mut app, send_btns[0].0);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let after_msgs: Vec<ChatMessageData> = state.get_chat_messages().get_untracked();
+    assert!(after_msgs.len() > before_msgs);
+    assert!(state.get_pending_attachments().get_untracked().is_empty());
+    assert!(after_msgs.iter().any(
+        |m: &ChatMessageData| m.get_role() == ChatRole::User && !m.get_attachments().is_empty()
+    ));
+    assert_zero_ui_anomaly_errors(&mut app, "ctrl-f-and-attachment-send-final");
+    drop(app);
+    drop(state);
+    ReactiveRuntime::reset();
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}

@@ -8566,12 +8566,15 @@ pub(crate) fn render_agent_call_topology_panel(
         }
     };
     let init_live_active: bool = initial_graph.get_live_active();
+    let live_badge_bg: Color = pal.get_primary();
+    let live_badge_fg: Color =
+        pal.readable_foreground_with(pal.get_primary_foreground(), live_badge_bg);
     let live_badge_init_style: Style = style! {
         Width::Size(Length::FitContent)
         Text::Size(Length::Number(9.5))
         Text::Weight(FontWeight::SemiBold)
-        Text::Color(pal.get_primary_foreground())
-        Paint::Background(pal.get_primary())
+        Text::Color(live_badge_fg)
+        Paint::Background(live_badge_bg)
         Paint::Radius(Length::Number(RADIUS_PILL))
         Space::Padding(Edges::new(2.0, 6.0, 2.0, 6.0))
         Flex::Shrink(FlexFactor::None)
@@ -13657,10 +13660,23 @@ pub(crate) fn render_chat_panel(
         let stick_send_cb: Rc<Cell<bool>> = Rc::clone(&stick_on_send);
         let hold_rel_send_cb: Rc<Cell<bool>> = Rc::clone(&hold_rel_on_send);
         let comp_loc: AppLocale = locale_sig.get();
+        let init_allow_empty: bool = !st_composer
+            .get_pending_attachments()
+            .try_with_ref_untracked(Vec::is_empty)
+            .unwrap_or(true);
+        let has_attachments_sig: Signal<bool> = Signal::new(init_allow_empty);
+        let att_sync_sig: Signal<Vec<LlmMediaAttachment>> = st_composer.get_pending_attachments();
+        let (att_sync_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+            Effect::new(move || {
+                let has_att: bool = !att_sync_sig.with_ref(Vec::is_empty);
+                let _: bool = has_attachments_sig.set_if_changed(has_att);
+            })
+        });
         let composer: NodeId = view! {
             EuvChatComposer {
                 value: st_composer.get_composer_draft()
                 is_streaming: st_composer.get_composer_streaming()
+                allow_empty_send: has_attachments_sig
                 tokens: live_tok
                 placeholder: t(comp_loc, I18N_KEY_COMPOSER_PLACEHOLDER)
                 models: labels
@@ -13838,6 +13854,7 @@ pub(crate) fn render_chat_panel(
         });
         ctx_comp.get_scene().with_write(
             |tree: &mut SceneTree| {
+                tree.attach_scope(composer, att_sync_scope);
                 tree.attach_scope(composer, focus_scope);
             },
             (),
@@ -14068,6 +14085,8 @@ pub(crate) fn render_chat_panel(
         let anchor_click: Rc<Cell<NodeId>> = Rc::clone(&anchor_for_pill);
         let scroll_click: Rc<Cell<NodeId>> = Rc::clone(&scroll_for_pill);
         let click_scene: SceneHandle = jump_scene_for_pill.clone();
+        let pill_bg: Color = lp.get_primary();
+        let pill_fg: Color = lp.readable_foreground_with(lp.get_primary_foreground(), pill_bg);
         let pill_style: Style = style! {
             Width::Size(Length::FitContent)
             Height::Size(Length::Number(30.0))
@@ -14075,7 +14094,7 @@ pub(crate) fn render_chat_panel(
             Flex::AlignItems(AlignItems::Center)
             Flex::JustifyContent(JustifyContent::Center)
             Space::Padding(Edges::new(0.0, 14.0, 0.0, 14.0))
-            Paint::Background(lp.get_primary())
+            Paint::Background(pill_bg)
             Paint::Radius(Length::Number(RADIUS_PILL))
             Layout::Overflow(Overflow::Hidden)
             Interact::Cursor(CursorIcon::Pointer)
@@ -14085,7 +14104,7 @@ pub(crate) fn render_chat_panel(
         let label_style: Style = style! {
             Text::Size(Length::Number(12.0))
             Text::Weight(FontWeight::SemiBold)
-            Text::Color(lp.get_primary_foreground())
+            Text::Color(pill_fg)
             Layout::Overflow(Overflow::Hidden)
             Text::Overflow(TextOverflow::Ellipsis)
             Interact::PointerEvents(PointerEvents::None)

@@ -275,7 +275,7 @@ fn mount_optional_toggle_switch(
         pal.get_switch_track_off()
     };
     let thumb_bg: Color = if is_enabled {
-        pal.get_primary_foreground()
+        pal.readable_foreground_with(pal.get_primary_foreground(), track_bg)
     } else {
         pal.get_switch_thumb()
     };

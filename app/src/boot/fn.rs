@@ -1,5 +1,39 @@
 use super::*;
 
+/// Resolves the `euv` [`AppMode`] corresponding to the requested headless execution flag.
+///
+/// # Arguments
+///
+/// - `bool` - `true` for offscreen headless execution, `false` for interactive windowed execution.
+///
+/// # Returns
+///
+/// - `AppMode` - Target application execution mode.
+#[must_use]
+pub(crate) fn resolve_agent_app_mode(headless: bool) -> AppMode {
+    if headless {
+        AppMode::Headless
+    } else {
+        AppMode::Windowed
+    }
+}
+
+/// Resolves the live theme background [`Color`] from `state` so the host clear color matches the first frame.
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Initialized client state holding the resolved live theme.
+///
+/// # Returns
+///
+/// - `Color` - Initial viewport clear color matching the active theme background.
+#[must_use]
+pub(crate) fn resolve_state_initial_clear_color(state: &AgentClientState) -> Color {
+    ReactiveRuntime::untracked(|| state.get_theme().get_tokens().get())
+        .get_palette()
+        .get_background()
+}
+
 /// Builds the default high-performance `RenderConfig` for `euv-agent` (dirty rects enabled, analytical SDF AA, device-max-refresh `PresentMode::VSync`).
 ///
 /// # Arguments
@@ -125,7 +159,9 @@ pub(crate) fn create_agent_app_with_viewport(
     }
     let mut app_cfg: AppConfig =
         AppConfig::default().with_theme_clear_color(SystemCapabilities::query_system_theme_mode());
-    let _: &mut AppConfig = app_cfg.set_window(window_cfg).set_headless(headless);
+    let _: &mut AppConfig = app_cfg
+        .set_window(window_cfg)
+        .set_mode(resolve_agent_app_mode(headless));
     let user_home: Option<PathBuf> = if headless {
         None
     } else {
@@ -152,6 +188,9 @@ pub(crate) fn create_agent_app_with_viewport(
         let dev_platform: DevicePlatform = map_euv_platform_kind(created_app.platform_kind());
         let created_state: AgentClientState =
             AgentClientState::initialize(workspace_root, user_home, dev_platform, permission_mode);
+        let _: &mut AppConfig = created_app
+            .get_mut_config()
+            .set_clear_color(resolve_state_initial_clear_color(&created_state));
         (created_app, created_state)
     } else {
         let pre_platform: DevicePlatform = AgentRuntimeEngine::detect_host_platform();
@@ -161,6 +200,8 @@ pub(crate) fn create_agent_app_with_viewport(
             pre_platform,
             permission_mode,
         );
+        let _: &mut AppConfig =
+            app_cfg.set_clear_color(resolve_state_initial_clear_color(&created_state));
         let mut created_app: App = App::new(app_cfg)?;
         if (init_scale - 1.0).abs() > 0.005 {
             let phys_w: u32 = ((init_w as f64) * (init_scale as f64)).round().max(1.0) as u32;
@@ -321,6 +362,9 @@ pub(crate) fn create_agent_app_for_platform_with_options(
             spec.get_permission_mode(),
         )
     };
+    let _: &mut AppConfig = app
+        .get_mut_config()
+        .set_clear_color(resolve_state_initial_clear_color(&state));
     state.bind_dynamic_hub(app.get_dynamic_hub().clone());
     wire_agent_guest_hot_swap(&mut app, &state);
     AgentClientState::install_release_update_http_handler();
@@ -714,8 +758,11 @@ pub(crate) fn map_web_dom_key(key: &str, code_str: &str) -> KeyCode {
         | WEB_CODE_CAPS_LOCK => return KeyCode::Unknown,
         WEB_CODE_KEY_A => return KeyCode::Character('a'),
         WEB_CODE_KEY_C => return KeyCode::Character('c'),
+        WEB_CODE_KEY_F => return KeyCode::Character('f'),
         WEB_CODE_KEY_K => return KeyCode::Character('k'),
+        WEB_CODE_KEY_R => return KeyCode::Character('r'),
         WEB_CODE_KEY_V => return KeyCode::Character('v'),
+        WEB_CODE_KEY_W => return KeyCode::Character('w'),
         WEB_CODE_KEY_X => return KeyCode::Character('x'),
         WEB_CODE_KEY_Y => return KeyCode::Character('y'),
         WEB_CODE_KEY_Z => return KeyCode::Character('z'),
@@ -2769,6 +2816,34 @@ fn web_agent_native_action_bridge(kind: &str, arg1: &str, rect_csv: &str) -> boo
             )
             .is_ok();
     }
+    if kind == NATIVE_ACTION_LAUNCH_BG {
+        if arg1.len() != 6 || !arg1.bytes().all(|b: u8| b.is_ascii_hexdigit()) {
+            return false;
+        }
+        let hex_css: String = format!("#{arg1}");
+        let is_dark: bool = rect_csv == "1";
+        let dark_flag: &str = if is_dark { "1" } else { "0" };
+        let scheme: &str = if is_dark {
+            WEB_LAUNCH_COLOR_SCHEME_DARK
+        } else {
+            WEB_LAUNCH_COLOR_SCHEME_LIGHT
+        };
+        if let Some(win) = window() {
+            if let Ok(Some(ls)) = win.local_storage() {
+                let _: Result<(), JsValue> = ls.set_item(WEB_LAUNCH_BG_STORAGE_KEY, &hex_css);
+                let _: Result<(), JsValue> = ls.set_item(WEB_LAUNCH_DARK_STORAGE_KEY, dark_flag);
+            }
+            if let Some(doc) = win.document()
+                && let Some(root_el) = doc.document_element()
+            {
+                let root_style: String = format!(
+                    "{WEB_LAUNCH_BG_CSS_VAR}:{hex_css};{WEB_LAUNCH_BG_BODY_PROP}:{hex_css};{WEB_LAUNCH_COLOR_SCHEME_PROP}:{scheme};"
+                );
+                let _: Result<(), JsValue> = root_el.set_attribute(WEB_IME_ATTR_STYLE, &root_style);
+            }
+        }
+        return true;
+    }
     if kind != NATIVE_ACTION_IME {
         return false;
     }
@@ -3467,7 +3542,7 @@ pub fn mount_euv_agent_web() -> Result<(), JsValue> {
                     | WEB_KEY_DELETE
             );
             let should_prevent: bool = if cmd_or_ctrl {
-                matches!(code_str.as_str(), WEB_CODE_KEY_K | WEB_CODE_KEY_A)
+                [WEB_CODE_KEY_K, WEB_CODE_KEY_A, WEB_CODE_KEY_F].contains(&code_str.as_str())
                     || (ime_active && is_nav_or_edit_key)
             } else if ime_active {
                 is_nav_or_edit_key || key.as_str() == WEB_KEY_TAB

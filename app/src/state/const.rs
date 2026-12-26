@@ -1287,6 +1287,15 @@ pub(crate) const OS_TOOL_OSASCRIPT: &str = "osascript";
 ))]
 pub(crate) const OS_TOOL_ZENITY: &str = "zenity";
 
+/// Linux KDE `kdialog` binary name used as fallback when `zenity` is unavailable.
+#[cfg(all(
+    unix,
+    not(target_os = "macos"),
+    not(target_os = "android"),
+    not(target_os = "ios")
+))]
+pub(crate) const OS_TOOL_KDIALOG: &str = "kdialog";
+
 /// Windows `powershell` binary name for native file selection dialog.
 #[cfg(target_os = "windows")]
 pub(crate) const OS_TOOL_POWERSHELL: &str = "powershell";
@@ -1303,6 +1312,15 @@ pub(crate) const DEFAULT_ATTACHMENT_FILENAME: &str = "attachment";
     not(target_os = "ios")
 ))]
 pub(crate) const OS_ARG_ZENITY_FILE: &str = "--file-selection";
+
+/// Linux `kdialog` flag enabling single file selection mode.
+#[cfg(all(
+    unix,
+    not(target_os = "macos"),
+    not(target_os = "android"),
+    not(target_os = "ios")
+))]
+pub(crate) const OS_ARG_KDIALOG_FILE: &str = "--getopenfilename";
 
 /// Windows PowerShell flag skipping profile initialization.
 #[cfg(target_os = "windows")]

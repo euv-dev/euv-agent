@@ -1277,7 +1277,7 @@ fn error_boundary_isolates_panicking_subtree_without_crashing() {
         .set_size(640, 480)
         .set_render(RenderConfig::default());
     let mut app_cfg: AppConfig = AppConfig::default();
-    let _: &mut AppConfig = app_cfg.set_window(win_cfg).set_headless(true);
+    let _: &mut AppConfig = app_cfg.set_window(win_cfg).set_mode(AppMode::Headless);
     let mut app: App = App::new(app_cfg).unwrap();
     let tokens: ThemeTokens = ThemeTokens::default();
     let fault_seen: Rc<Cell<bool>> = Rc::new(Cell::new(false));

@@ -199,13 +199,25 @@ pub(crate) const WEB_CODE_KEY_A: &str = "KeyA";
 #[cfg(any(test, all(target_arch = "wasm32", not(feature = "guest-wasm"))))]
 pub(crate) const WEB_CODE_KEY_C: &str = "KeyC";
 
+/// DOM physical KeyboardEvent code for `F`.
+#[cfg(any(test, all(target_arch = "wasm32", not(feature = "guest-wasm"))))]
+pub(crate) const WEB_CODE_KEY_F: &str = "KeyF";
+
 /// DOM physical KeyboardEvent code for `K`.
 #[cfg(any(test, all(target_arch = "wasm32", not(feature = "guest-wasm"))))]
 pub(crate) const WEB_CODE_KEY_K: &str = "KeyK";
 
+/// DOM physical KeyboardEvent code for `R`.
+#[cfg(any(test, all(target_arch = "wasm32", not(feature = "guest-wasm"))))]
+pub(crate) const WEB_CODE_KEY_R: &str = "KeyR";
+
 /// DOM physical KeyboardEvent code for `V`.
 #[cfg(any(test, all(target_arch = "wasm32", not(feature = "guest-wasm"))))]
 pub(crate) const WEB_CODE_KEY_V: &str = "KeyV";
+
+/// DOM physical KeyboardEvent code for `W`.
+#[cfg(any(test, all(target_arch = "wasm32", not(feature = "guest-wasm"))))]
+pub(crate) const WEB_CODE_KEY_W: &str = "KeyW";
 
 /// DOM physical KeyboardEvent code for `X`.
 #[cfg(any(test, all(target_arch = "wasm32", not(feature = "guest-wasm"))))]
@@ -262,6 +274,34 @@ pub(crate) const WEB_CODE_CAPS_LOCK: &str = "CapsLock";
 /// DOM element ID for the initial HTML WebAssembly loading overlay removed after Frame 1 paints.
 #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_LOADER_ELEMENT_ID: &str = "euv-wasm-loader";
+
+/// Browser `localStorage` key persisting the latest rendered root background hex color (`#RRGGBB`).
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_LAUNCH_BG_STORAGE_KEY: &str = "euv_launch_bg";
+
+/// Browser `localStorage` key persisting the dark-luminance flag (`"1"` or `"0"`) matching `euv_launch_bg`.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_LAUNCH_DARK_STORAGE_KEY: &str = "euv_launch_dark";
+
+/// CSS custom property driving the initial Web document and splash loader background color.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_LAUNCH_BG_CSS_VAR: &str = "--euv-bg";
+
+/// Inline CSS property name updated on `document.documentElement` to keep viewport overscroll aligned with the root surface.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_LAUNCH_BG_BODY_PROP: &str = "background";
+
+/// CSS `color-scheme` property name updated alongside `--euv-bg`.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_LAUNCH_COLOR_SCHEME_PROP: &str = "color-scheme";
+
+/// CSS `color-scheme` keyword for dark surfaces.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_LAUNCH_COLOR_SCHEME_DARK: &str = "dark";
+
+/// CSS `color-scheme` keyword for light surfaces.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_LAUNCH_COLOR_SCHEME_LIGHT: &str = "light";
 
 /// CSS selector targeting the active `euv` `<canvas>` element on WebAssembly.
 #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]

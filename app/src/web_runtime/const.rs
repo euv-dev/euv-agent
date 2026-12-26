@@ -341,3 +341,52 @@ pub(crate) const WEB_DYNAMIC_FETCH_MAX_BYTES: usize = 131_072;
 /// HTTP GET method verb used by WebAssembly dynamic UI `http_fetch`.
 #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_DYNAMIC_FETCH_METHOD_GET: &str = "GET";
+
+/// JavaScript property name reading `navigator.clipboard`.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_PROP_CLIPBOARD: &str = "clipboard";
+
+/// JavaScript method name invoking `navigator.clipboard.writeText(...)`.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_METHOD_WRITE_TEXT: &str = "writeText";
+
+/// DOM tag name for offscreen `<textarea>` clipboard fallback elements.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_TAG_TEXTAREA: &str = "textarea";
+
+/// DOM attribute name marking fallback clipboard textareas read-only.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_ATTR_READONLY: &str = "readonly";
+
+/// Inline CSS positioning fallback clipboard textareas offscreen without layout shift.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_STYLE_OFFSCREEN_COPY: &str =
+    "position:fixed;top:-9999px;left:-9999px;opacity:0;";
+
+/// JavaScript method name selecting fallback `<textarea>` text prior to copying.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_METHOD_SELECT: &str = "select";
+
+/// JavaScript method name invoking legacy `document.execCommand(...)`.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_METHOD_EXEC_COMMAND: &str = "execCommand";
+
+/// Legacy `document.execCommand` verb for copying selected text.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_CMD_COPY: &str = "copy";
+
+/// Legacy Safari prefixed `window.webkitAudioContext` constructor property name.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_PROP_WEBKIT_AUDIO_CONTEXT: &str = "webkitAudioContext";
+
+/// JavaScript method name invoking `AudioContext.decodeAudioData(...)`.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_METHOD_DECODE_AUDIO_DATA: &str = "decodeAudioData";
+
+/// JavaScript method name attaching fulfillment and rejection handlers to a `Promise`.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_METHOD_THEN: &str = "then";
+
+/// Diagnostic returned when `AudioContext.decodeAudioData` is unavailable on the host browser.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_ERR_DECODE_AUDIO_UNSUPPORTED: &str = "Web Audio decodeAudioData unavailable";

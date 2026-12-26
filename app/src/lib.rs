@@ -98,13 +98,13 @@ use wasm_bindgen_futures::{JsFuture, spawn_local};
 use web_sys::{
     AbortController, AnalyserNode, AudioBuffer, AudioBufferSourceNode, AudioContext,
     AudioContextState, AudioDestinationNode, AudioNode, AudioScheduledSourceNode, Blob,
-    BlobPropertyBag, CanvasRenderingContext2d, Clipboard, Document, DomRect, Element, EventTarget,
-    FileList, FileReader, Headers, HtmlAnchorElement, HtmlCanvasElement, HtmlElement,
-    HtmlInputElement, HtmlVideoElement, ImageData, KeyboardEvent, MediaDevices, MediaQueryList,
-    MediaStream, MediaStreamAudioSourceNode, MediaStreamConstraints, MediaStreamTrack, MouseEvent,
-    Navigator, Node, Performance, ReadableStreamDefaultReader, Request, RequestInit, RequestMode,
-    Response, SpeechSynthesis, SpeechSynthesisUtterance, SpeechSynthesisVoice, Storage, Url,
-    WheelEvent, Window, window,
+    BlobPropertyBag, CanvasRenderingContext2d, Document, DomRect, Element, EventTarget, FileList,
+    FileReader, Headers, HtmlAnchorElement, HtmlCanvasElement, HtmlElement, HtmlInputElement,
+    HtmlVideoElement, ImageData, KeyboardEvent, MediaDevices, MediaQueryList, MediaStream,
+    MediaStreamAudioSourceNode, MediaStreamConstraints, MediaStreamTrack, MouseEvent, Navigator,
+    Node, Performance, ReadableStreamDefaultReader, Request, RequestInit, RequestMode, Response,
+    SpeechSynthesis, SpeechSynthesisUtterance, SpeechSynthesisVoice, Storage, Url, WheelEvent,
+    Window, window,
 };
 use {
     euv::*,

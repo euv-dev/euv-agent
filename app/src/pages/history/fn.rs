@@ -140,7 +140,7 @@ fn build_history_checkbox(checked: bool, lp: ThemePalette, lg: ThemeGeometry) ->
     let border_w: f32 = lg.get_border_width().max(1.0);
     if checked {
         let pri: Color = lp.get_primary();
-        let pri_fg: Color = lp.get_primary_foreground();
+        let pri_fg: Color = lp.readable_foreground_with(lp.get_primary_foreground(), pri);
         let box_style: Style = style! {
             Width::Size(Length::Number(HIST_CHECKBOX_SIZE_PX))
             Height::Size(Length::Number(HIST_CHECKBOX_SIZE_PX))
