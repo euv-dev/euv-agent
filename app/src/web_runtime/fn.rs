@@ -3821,3 +3821,501 @@ pub(crate) fn web_speech_stop_continuous_stt() {
         }
     });
 }
+
+/// Opens the browser `CacheStorage` bucket for offline Cohere Transcribe 2.0 Nano checkpoints when available.
+///
+/// # Returns
+///
+/// - `Option<JsValue>` - Open `Cache` instance or `None` when CacheStorage is unavailable.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+async fn web_cohere_open_cache() -> Option<JsValue> {
+    let win: Window = window()?;
+    let caches: JsValue = Reflect::get(win.as_ref(), &JsValue::from_str(WEB_COHERE_PROP_CACHES))
+        .ok()
+        .filter(|v: &JsValue| !v.is_undefined() && !v.is_null())?;
+    let open_fn: Function = Reflect::get(&caches, &JsValue::from_str(WEB_COHERE_PROP_OPEN))
+        .ok()?
+        .dyn_into::<Function>()
+        .ok()?;
+    let promise: Promise = open_fn
+        .call1(&caches, &JsValue::from_str(WEB_COHERE_CACHE_NAME))
+        .ok()?
+        .dyn_into::<Promise>()
+        .ok()?;
+    JsFuture::from(promise)
+        .await
+        .ok()
+        .filter(|v: &JsValue| !v.is_undefined() && !v.is_null())
+}
+
+/// Reads an HTTP `Response` body completely into bytes while reporting streaming byte progress.
+///
+/// # Arguments
+///
+/// - `&Response` - Successful browser HTTP response.
+/// - `&F` - Progress callback receiving `(downloaded_bytes, optional_total_bytes)`.
+///
+/// # Returns
+///
+/// - `Result<Vec<u8>, String>` - Complete response bytes or streaming error.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+async fn web_cohere_read_response_bytes<F>(
+    resp: &Response,
+    on_progress: &F,
+) -> Result<Vec<u8>, String>
+where
+    F: Fn(u64, Option<u64>),
+{
+    let total_opt: Option<u64> = resp
+        .headers()
+        .get(WEB_COHERE_HEADER_CONTENT_LENGTH)
+        .ok()
+        .flatten()
+        .and_then(|s: String| s.trim().parse::<u64>().ok())
+        .filter(|n: &u64| *n > 0);
+    if let Some(body_stream) = resp.body()
+        && let Ok(reader) = body_stream
+            .get_reader()
+            .dyn_into::<ReadableStreamDefaultReader>()
+    {
+        let mut out: Vec<u8> = match total_opt {
+            Some(total) if total <= 700_000_000 => Vec::with_capacity(total as usize),
+            _ => Vec::new(),
+        };
+        let mut last_reported: u64 = 0;
+        loop {
+            let next_val: JsValue = JsFuture::from(reader.read())
+                .await
+                .map_err(|err: JsValue| js_error_to_string(&err))?;
+            let done: bool = Reflect::get(&next_val, &JsValue::from_str(WEB_PROP_DONE))
+                .ok()
+                .and_then(|v: JsValue| v.as_bool())
+                .unwrap_or(true);
+            if done {
+                break;
+            }
+            if let Ok(chunk_val) = Reflect::get(&next_val, &JsValue::from_str(WEB_PROP_VALUE_CHUNK))
+                && !chunk_val.is_undefined()
+                && !chunk_val.is_null()
+            {
+                let arr: Uint8Array = Uint8Array::new(&chunk_val);
+                let chunk_len: usize = arr.length() as usize;
+                let prev_len: usize = out.len();
+                out.resize(prev_len + chunk_len, 0);
+                arr.copy_to(&mut out[prev_len..]);
+                let cur: u64 = out.len() as u64;
+                if cur.saturating_sub(last_reported) >= 262_144 {
+                    last_reported = cur;
+                    on_progress(cur, total_opt);
+                }
+            }
+        }
+        on_progress(out.len() as u64, total_opt);
+        return Ok(out);
+    }
+    let ab_promise: Promise = resp
+        .array_buffer()
+        .map_err(|err: JsValue| js_error_to_string(&err))?;
+    let ab_val: JsValue = JsFuture::from(ab_promise)
+        .await
+        .map_err(|err: JsValue| js_error_to_string(&err))?;
+    let ab: ArrayBuffer = ab_val
+        .dyn_into::<ArrayBuffer>()
+        .map_err(|err: JsValue| js_error_to_string(&err))?;
+    let arr: Uint8Array = Uint8Array::new(&ab);
+    let mut out: Vec<u8> = vec![0; arr.length() as usize];
+    arr.copy_to(&mut out);
+    on_progress(out.len() as u64, total_opt);
+    Ok(out)
+}
+
+/// Fetches (or loads from browser `CacheStorage` / bundled `./models/voice/` asset) a Cohere Transcribe 2.0 Nano GGUF checkpoint and loads it into the in-process WebAssembly engine.
+///
+/// # Arguments
+///
+/// - `String` - Catalog model identifier (`cohere-transcribe-2.0-nano` or `cohere-transcribe-2.0-nano-q8`).
+/// - `String` - Catalog subdirectory (`cohere-transcribe-2.0-nano`).
+/// - `String` - Checkpoint filename (`cohere-transcribe-2.0-nano-Q4_K_M.gguf`).
+/// - `String` - Remote HTTPS download URL fallback.
+/// - `FProg` - Live progress callback receiving formatted progress captions.
+/// - `FDone` - Completion callback receiving `Ok(language_count)` or `Err(diagnostic)`.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) fn web_cohere_download_and_load_model<FProg, FDone>(
+    model_id: String,
+    subdir: String,
+    filename: String,
+    download_url: String,
+    on_progress: FProg,
+    on_done: FDone,
+) where
+    FProg: Fn(String) + 'static,
+    FDone: FnOnce(Result<usize, String>) + 'static,
+{
+    spawn_local(async move {
+        let bundled_url: String = format!("{WEB_COHERE_BUNDLED_PREFIX}{subdir}/{filename}");
+        let cache_opt: Option<JsValue> = web_cohere_open_cache().await;
+        let mut cached_bytes: Option<Vec<u8>> = None;
+        if let Some(cache) = cache_opt.as_ref()
+            && let Ok(match_val) = Reflect::get(cache, &JsValue::from_str(WEB_COHERE_PROP_MATCH))
+            && let Ok(match_fn) = match_val.dyn_into::<Function>()
+            && let Ok(prom_val) = match_fn.call1(cache, &JsValue::from_str(&download_url))
+            && let Ok(prom) = prom_val.dyn_into::<Promise>()
+            && let Ok(hit_val) = JsFuture::from(prom).await
+            && let Ok(hit_resp) = hit_val.dyn_into::<Response>()
+            && let Ok(bytes) =
+                web_cohere_read_response_bytes(&hit_resp, &|_: u64, _: Option<u64>| {}).await
+            && bytes.starts_with(&WEB_COHERE_GGUF_MAGIC)
+        {
+            cached_bytes = Some(bytes);
+        }
+        let weights_bytes: Vec<u8> = if let Some(bytes) = cached_bytes {
+            bytes
+        } else {
+            let bundled_resp: Option<Response> =
+                match web_fetch_response(WEB_HTTP_GET, &bundled_url, &[], None, None).await {
+                    Ok(resp) if resp.ok() => Some(resp),
+                    _ => None,
+                };
+            let chosen_resp: Response = if let Some(resp) = bundled_resp {
+                resp
+            } else {
+                match web_fetch_response(WEB_HTTP_GET, &download_url, &[], None, None).await {
+                    Ok(resp) if resp.ok() => resp,
+                    Ok(resp) => {
+                        on_done(Err(format!(
+                            "HTTP {} fetching {download_url}",
+                            resp.status()
+                        )));
+                        Context::notify_frame_needed();
+                        return;
+                    }
+                    Err(err) => {
+                        on_done(Err(err));
+                        Context::notify_frame_needed();
+                        return;
+                    }
+                }
+            };
+            let bytes: Vec<u8> = match web_cohere_read_response_bytes(
+                &chosen_resp,
+                &|done: u64, total: Option<u64>| {
+                    let done_mb: f64 = (done as f64) / 1_048_576.0;
+                    let caption: String = match total {
+                        Some(tot) if tot > 0 => {
+                            let tot_mb: f64 = (tot as f64) / 1_048_576.0;
+                            let pct: f64 = ((done as f64) * 100.0 / (tot as f64)).min(100.0);
+                            format!("{done_mb:.1} / {tot_mb:.1} MB ({pct:.0}%)")
+                        }
+                        _ => format!("{done_mb:.1} MB"),
+                    };
+                    on_progress(caption);
+                    Context::notify_frame_needed();
+                },
+            )
+            .await
+            {
+                Ok(b) => b,
+                Err(err) => {
+                    on_done(Err(err));
+                    Context::notify_frame_needed();
+                    return;
+                }
+            };
+            if !bytes.starts_with(&WEB_COHERE_GGUF_MAGIC) {
+                on_done(Err(WEB_COHERE_ERR_INVALID_GGUF.to_string()));
+                Context::notify_frame_needed();
+                return;
+            }
+            if let Some(cache) = cache_opt.as_ref()
+                && let Some(win) = window()
+                && let Ok(resp_ctor_val) =
+                    Reflect::get(win.as_ref(), &JsValue::from_str(WEB_COHERE_PROP_RESPONSE))
+                && let Ok(resp_ctor) = resp_ctor_val.dyn_into::<Function>()
+            {
+                let u8_arr: Uint8Array = Uint8Array::from(bytes.as_slice());
+                let ctor_args: Array = Array::of1(u8_arr.as_ref());
+                if let Ok(resp_obj) = Reflect::construct(&resp_ctor, &ctor_args)
+                    && let Ok(put_val) =
+                        Reflect::get(cache, &JsValue::from_str(WEB_COHERE_PROP_PUT))
+                    && let Ok(put_fn) = put_val.dyn_into::<Function>()
+                    && let Ok(put_prom_val) =
+                        put_fn.call2(cache, &JsValue::from_str(&download_url), &resp_obj)
+                    && let Ok(put_prom) = put_prom_val.dyn_into::<Promise>()
+                {
+                    let _: Result<JsValue, JsValue> = JsFuture::from(put_prom).await;
+                }
+            }
+            bytes
+        };
+        on_progress(WEB_COHERE_PROGRESS_LOADING.to_string());
+        Context::notify_frame_needed();
+        let outcome: Result<usize, String> =
+            CohereTranscribeModel::load_wasm_cached_bytes(&model_id, &weights_bytes);
+        on_done(outcome);
+        Context::notify_frame_needed();
+    });
+}
+
+/// Starts browser `MediaRecorder` microphone capture for offline in-browser Cohere Transcribe 2.0 Nano dictation.
+///
+/// # Arguments
+///
+/// - `FReady` - Callback invoked with `Ok(())` when recording starts or `Err(diagnostic)` on failure.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) fn web_cohere_start_mic_dictation<FReady>(on_ready: FReady)
+where
+    FReady: FnOnce(Result<(), String>) + 'static,
+{
+    web_cohere_cancel_mic_dictation();
+    let gen_id: u64 = WEB_COHERE_MIC_STATE.with(|slot: &RefCell<WebCohereMicState>| {
+        if let Ok(mut guard) = slot.try_borrow_mut() {
+            guard.generation = guard.generation.saturating_add(1);
+            guard.active = true;
+            guard.chunks.borrow_mut().clear();
+            guard.generation
+        } else {
+            0
+        }
+    });
+    spawn_local(async move {
+        let loc: AppLocale = current_ui_locale();
+        let Some(win) = window() else {
+            on_ready(Err(t(loc, I18N_KEY_WEB_ERR_NO_WINDOW).to_string()));
+            return;
+        };
+        let Ok(rec_ctor_val): Result<JsValue, JsValue> = Reflect::get(
+            win.as_ref(),
+            &JsValue::from_str(WEB_COHERE_PROP_MEDIA_RECORDER),
+        ) else {
+            on_ready(Err(WEB_COHERE_ERR_NO_RECORDER.to_string()));
+            return;
+        };
+        let Ok(rec_ctor): Result<Function, JsValue> = rec_ctor_val.dyn_into::<Function>() else {
+            on_ready(Err(WEB_COHERE_ERR_NO_RECORDER.to_string()));
+            return;
+        };
+        let nav: Navigator = win.navigator();
+        let Ok(devices): Result<MediaDevices, JsValue> = nav.media_devices() else {
+            on_ready(Err(t(loc, I18N_KEY_WEB_ERR_MIC_UNAVAILABLE).to_string()));
+            return;
+        };
+        let constraints: MediaStreamConstraints = MediaStreamConstraints::new();
+        constraints.set_audio(&JsValue::TRUE);
+        constraints.set_video(&JsValue::FALSE);
+        let promise: Promise = match devices.get_user_media_with_constraints(&constraints) {
+            Ok(p) => p,
+            Err(err) => {
+                on_ready(Err(js_error_to_string(&err)));
+                return;
+            }
+        };
+        let stream_val: JsValue = match JsFuture::from(promise).await {
+            Ok(v) => v,
+            Err(err) => {
+                on_ready(Err(js_error_to_string(&err)));
+                return;
+            }
+        };
+        let Ok(stream): Result<MediaStream, JsValue> = stream_val.dyn_into::<MediaStream>() else {
+            on_ready(Err(t(loc, I18N_KEY_WEB_ERR_MIC_UNAVAILABLE).to_string()));
+            return;
+        };
+        let still_current: bool = WEB_COHERE_MIC_STATE.with(|slot: &RefCell<WebCohereMicState>| {
+            slot.try_borrow()
+                .map(|guard: Ref<'_, WebCohereMicState>| guard.active && guard.generation == gen_id)
+                .unwrap_or(false)
+        });
+        if !still_current {
+            stop_browser_media_stream(&stream);
+            return;
+        }
+        let args: Array = Array::of1(stream.as_ref());
+        let Ok(recorder): Result<JsValue, JsValue> = Reflect::construct(&rec_ctor, &args) else {
+            stop_browser_media_stream(&stream);
+            on_ready(Err(WEB_COHERE_ERR_NO_RECORDER.to_string()));
+            return;
+        };
+        let chunks_rc: Rc<RefCell<Vec<Blob>>> =
+            WEB_COHERE_MIC_STATE.with(|slot: &RefCell<WebCohereMicState>| {
+                slot.try_borrow()
+                    .map(|guard: Ref<'_, WebCohereMicState>| Rc::clone(&guard.chunks))
+                    .unwrap_or_else(|_| Rc::new(RefCell::new(Vec::new())))
+            });
+        let chunks_for_cb: Rc<RefCell<Vec<Blob>>> = Rc::clone(&chunks_rc);
+        let on_data_cb: Closure<dyn FnMut(JsValue)> = Closure::new(move |ev: JsValue| {
+            if let Ok(data_val) = Reflect::get(&ev, &JsValue::from_str(WEB_COHERE_PROP_DATA))
+                && let Ok(blob) = data_val.dyn_into::<Blob>()
+                && blob.size() > 0.0
+            {
+                chunks_for_cb.borrow_mut().push(blob);
+            }
+        });
+        let _: Result<bool, JsValue> = Reflect::set(
+            &recorder,
+            &JsValue::from_str(WEB_COHERE_PROP_ONDATA),
+            on_data_cb.as_ref(),
+        );
+        let start_res: Result<JsValue, JsValue> =
+            Reflect::get(&recorder, &JsValue::from_str(WEB_COHERE_PROP_START))
+                .and_then(|v: JsValue| v.dyn_into::<Function>())
+                .and_then(|start_fn: Function| start_fn.call0(&recorder));
+        if let Err(err) = start_res {
+            stop_browser_media_stream(&stream);
+            on_ready(Err(js_error_to_string(&err)));
+            return;
+        }
+        WEB_COHERE_MIC_STATE.with(|slot: &RefCell<WebCohereMicState>| {
+            if let Ok(mut guard) = slot.try_borrow_mut()
+                && guard.generation == gen_id
+            {
+                guard.stream = Some(stream);
+                guard.recorder = Some(recorder);
+                guard.on_data_cb = Some(on_data_cb);
+            }
+        });
+        on_ready(Ok(()));
+        Context::notify_frame_needed();
+    });
+}
+
+/// Cancels any active browser `MediaRecorder` dictation session without running inference.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) fn web_cohere_cancel_mic_dictation() {
+    WEB_COHERE_MIC_STATE.with(|slot: &RefCell<WebCohereMicState>| {
+        if let Ok(mut guard) = slot.try_borrow_mut() {
+            guard.generation = guard.generation.saturating_add(1);
+            guard.active = false;
+            if let Some(rec) = guard.recorder.take()
+                && let Ok(stop_val) = Reflect::get(&rec, &JsValue::from_str(WEB_COHERE_PROP_STOP))
+                && let Ok(stop_fn) = stop_val.dyn_into::<Function>()
+            {
+                let _: Result<JsValue, JsValue> = stop_fn.call0(&rec);
+            }
+            if let Some(stream) = guard.stream.take() {
+                stop_browser_media_stream(&stream);
+            }
+            guard.chunks.borrow_mut().clear();
+            guard.on_data_cb = None;
+            guard.on_stop_cb = None;
+        }
+    });
+}
+
+/// Stops active browser microphone dictation, decodes PCM via Web Audio `AudioContext`, resamples to 16 kHz, and transcribes offline using built-in Cohere Transcribe 2.0 Nano.
+///
+/// # Arguments
+///
+/// - `String` - Preferred language hint (`"auto"`, `"zh"`, `"en"`, etc.).
+/// - `FDone` - Completion callback receiving `Ok(transcript)` or `Err(diagnostic)`.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) fn web_cohere_stop_mic_dictation_and_transcribe<FDone>(
+    language_hint: String,
+    on_done: FDone,
+) where
+    FDone: FnOnce(Result<String, String>) + 'static,
+{
+    let maybe_rec: Option<WebCohereStoppedMic> =
+        WEB_COHERE_MIC_STATE.with(|slot: &RefCell<WebCohereMicState>| {
+            let Ok(mut guard) = slot.try_borrow_mut() else {
+                return None;
+            };
+            guard.active = false;
+            let recorder: JsValue = guard.recorder.take()?;
+            let stream: Option<MediaStream> = guard.stream.take();
+            let chunks: Rc<RefCell<Vec<Blob>>> = Rc::clone(&guard.chunks);
+            Some(WebCohereStoppedMic {
+                recorder,
+                stream,
+                chunks,
+            })
+        });
+    let Some(stopped) = maybe_rec else {
+        on_done(Err(WEB_COHERE_ERR_EMPTY_AUDIO.to_string()));
+        return;
+    };
+    let WebCohereStoppedMic {
+        recorder,
+        stream: stream_opt,
+        chunks: chunks_rc,
+    } = stopped;
+    let on_done_slot: Rc<RefCell<Option<FDone>>> = Rc::new(RefCell::new(Some(on_done)));
+    let on_stop_cb: Closure<dyn FnMut(JsValue)> = Closure::new(move |_: JsValue| {
+        if let Some(stream) = stream_opt.as_ref() {
+            stop_browser_media_stream(stream);
+        }
+        let collected: Vec<Blob> = chunks_rc.borrow_mut().drain(..).collect();
+        let lang_clone: String = language_hint.clone();
+        let done_slot: Rc<RefCell<Option<FDone>>> = Rc::clone(&on_done_slot);
+        spawn_local(async move {
+            let res: Result<String, String> = async {
+                if collected.is_empty() {
+                    return Err(WEB_COHERE_ERR_EMPTY_AUDIO.to_string());
+                }
+                let parts: Array = Array::new();
+                for blob in collected.iter() {
+                    let _: u32 = parts.push(blob.as_ref());
+                }
+                let merged: Blob = Blob::new_with_blob_sequence(parts.as_ref())
+                    .map_err(|err: JsValue| js_error_to_string(&err))?;
+                let ab_fn: Function = Reflect::get(
+                    merged.as_ref(),
+                    &JsValue::from_str(WEB_COHERE_PROP_ARRAY_BUFFER),
+                )
+                .map_err(|err: JsValue| js_error_to_string(&err))?
+                .dyn_into::<Function>()
+                .map_err(|err: JsValue| js_error_to_string(&err))?;
+                let ab_prom: Promise = ab_fn
+                    .call0(merged.as_ref())
+                    .map_err(|err: JsValue| js_error_to_string(&err))?
+                    .dyn_into::<Promise>()
+                    .map_err(|err: JsValue| js_error_to_string(&err))?;
+                let ab_val: JsValue = JsFuture::from(ab_prom)
+                    .await
+                    .map_err(|err: JsValue| js_error_to_string(&err))?;
+                let array_buf: ArrayBuffer = ab_val
+                    .dyn_into::<ArrayBuffer>()
+                    .map_err(|err: JsValue| js_error_to_string(&err))?;
+                let ctx: AudioContext = web_ensure_audio_context()?;
+                let decode_prom: Promise = ctx
+                    .decode_audio_data(&array_buf)
+                    .map_err(|err: JsValue| js_error_to_string(&err))?;
+                let decoded_val: JsValue = JsFuture::from(decode_prom)
+                    .await
+                    .map_err(|err: JsValue| js_error_to_string(&err))?;
+                let audio_buf: AudioBuffer = decoded_val
+                    .dyn_into::<AudioBuffer>()
+                    .map_err(|err: JsValue| js_error_to_string(&err))?;
+                let mono: Vec<f32> = audio_buf
+                    .get_channel_data(0)
+                    .map_err(|err: JsValue| js_error_to_string(&err))?;
+                let src_rate: u32 = audio_buf.sample_rate().round().max(1.0) as u32;
+                let pcm16k: Vec<f32> = CohereTranscribeModel::resample_mono_linear(
+                    &mono,
+                    src_rate,
+                    WEB_COHERE_SAMPLE_RATE_HZ,
+                );
+                CohereTranscribeModel::transcribe_wasm_cached_pcm(&pcm16k, &lang_clone, true)
+            }
+            .await;
+            if let Some(cb) = done_slot.borrow_mut().take() {
+                cb(res);
+            }
+            Context::notify_frame_needed();
+        });
+    });
+    let _: Result<bool, JsValue> = Reflect::set(
+        &recorder,
+        &JsValue::from_str(WEB_COHERE_PROP_ONSTOP),
+        on_stop_cb.as_ref(),
+    );
+    WEB_COHERE_MIC_STATE.with(|slot: &RefCell<WebCohereMicState>| {
+        if let Ok(mut guard) = slot.try_borrow_mut() {
+            guard.on_stop_cb = Some(on_stop_cb);
+        }
+    });
+    if let Ok(stop_val) = Reflect::get(&recorder, &JsValue::from_str(WEB_COHERE_PROP_STOP))
+        && let Ok(stop_fn) = stop_val.dyn_into::<Function>()
+    {
+        let _: Result<JsValue, JsValue> = stop_fn.call0(&recorder);
+    }
+}

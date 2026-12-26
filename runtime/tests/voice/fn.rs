@@ -14,7 +14,7 @@ pub(crate) fn lock_voice_native_hooks() -> MutexGuard<'static, ()> {
 #[test]
 fn open_source_voice_catalog_includes_system_native_and_migrates_legacy_config() {
     let catalog: Vec<BuiltInVoiceModelSpec> = VoiceEngineHandle::builtin_model_catalog();
-    assert_eq!(catalog.len(), 12);
+    assert_eq!(catalog.len(), 14);
     assert_eq!(catalog[0].get_id().as_str(), VOICE_MODEL_ID_BREEZE2_TW);
     assert_eq!(
         catalog[0].get_name().as_str(),
@@ -42,8 +42,10 @@ fn open_source_voice_catalog_includes_system_native_and_migrates_legacy_config()
     }
     assert_eq!(os_builtin_count, 1);
     assert_eq!(tts_count, 7);
-    assert_eq!(stt_count, 5);
+    assert_eq!(stt_count, 7);
     assert!(VoiceEngineHandle::find_model_spec(VOICE_MODEL_ID_SYSTEM_NATIVE).is_some());
+    assert!(VoiceEngineHandle::find_model_spec(VOICE_MODEL_ID_COHERE_TRANSCRIBE_NANO).is_some());
+    assert!(VoiceEngineHandle::find_model_spec(VOICE_MODEL_ID_COHERE_TRANSCRIBE_NANO_Q8).is_some());
     assert!(VoiceEngineHandle::find_model_spec(VOICE_MODEL_ID_BREEZE2_TW).is_some());
     assert!(VoiceEngineHandle::find_model_spec(VOICE_MODEL_ID_KOKORO_V1).is_some());
     assert!(VoiceEngineHandle::find_model_spec(VOICE_MODEL_ID_PIPER_ZH).is_some());
@@ -94,7 +96,7 @@ fn voice_config_persists_atomically_and_migrates_legacy_os_models() {
     );
     assert_eq!(
         loaded.get_active_stt_model_id().as_str(),
-        VOICE_MODEL_ID_SENSEVOICE_SMALL
+        VOICE_MODEL_ID_COHERE_TRANSCRIBE_NANO
     );
     assert!((loaded.get_tts_rate() - VOICE_TTS_RATE_MAX).abs() < f32::EPSILON);
     assert!(loaded.get_auto_speak_replies());
@@ -109,7 +111,7 @@ fn voice_config_persists_atomically_and_migrates_legacy_os_models() {
     );
     assert_eq!(
         snap.get_active_stt_model().as_str(),
-        VOICE_MODEL_ID_SENSEVOICE_SMALL
+        VOICE_MODEL_ID_COHERE_TRANSCRIBE_NANO
     );
     let mut native_cfg: VoiceConfig = VoiceConfig::default();
     let _: &mut VoiceConfig =
@@ -314,7 +316,7 @@ fn voice_call_controller_transitions_streaming_tts_barge_in_mute_and_end_cleanly
     let wav_stub: PathBuf = dir.join("utterance.wav");
     fs::write(&wav_stub, b"RIFF0000WAVE").unwrap();
     let stt_err: String = ctrl.submit_utterance_wav(&wav_stub).unwrap_err();
-    assert!(stt_err.contains(VOICE_MODEL_ID_SENSEVOICE_SMALL));
+    assert!(stt_err.contains(VOICE_MODEL_ID_COHERE_TRANSCRIBE_NANO));
     assert_eq!(ctrl.snapshot().get_state(), VoiceCallState::Error);
     ctrl.set_thinking("帮我总结当前项目架构");
     let thinking_snap: VoiceCallSnapshot = ctrl.snapshot();

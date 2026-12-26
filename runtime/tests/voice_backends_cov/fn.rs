@@ -1386,7 +1386,9 @@ fn spawn_mic_recorder_and_pcm_stream_cover_fallback_chain_and_errors() {
         let models_dir: PathBuf = root.join("models");
         fs::create_dir_all(&models_dir).unwrap();
         let out_wav: PathBuf = root.join("mic.wav");
-        let cfg: VoiceConfig = VoiceConfig::default();
+        let mut cfg: VoiceConfig = VoiceConfig::default();
+        let _: &mut VoiceConfig =
+            cfg.set_active_stt_model_id(VOICE_MODEL_ID_SENSEVOICE_SMALL.to_string());
         let no_common: bool = resolve_voice_runner_binary(&[
             VOICE_CMD_FFMPEG,
             VOICE_CMD_REC,
@@ -1457,6 +1459,13 @@ fn spawn_mic_recorder_and_pcm_stream_cover_fallback_chain_and_errors() {
         let pcm_unspawn_err: String = expect_spawn_err(spawn_low_latency_ffmpeg_pcm_stream);
         assert!(!pcm_unspawn_err.is_empty());
         let _: PathBuf = write_model_weight(&models_dir, VOICE_MODEL_ID_SENSEVOICE_SMALL, b"sv");
+        let _: PathBuf =
+            write_model_weight(&models_dir, VOICE_MODEL_ID_COHERE_TRANSCRIBE_NANO, b"GGUF");
+        let cohere_cfg: VoiceConfig = VoiceConfig::default();
+        let cohere_mic_err: String = expect_spawn_err(|| {
+            spawn_mic_recorder(&out_wav, &cohere_cfg, &models_dir).map(|(c, _): (Child, u8)| c)
+        });
+        assert!(cohere_mic_err.contains("microphone capture unavailable"));
         let (mut sm_child, sm_kind): (Child, u8) =
             spawn_mic_recorder(&out_wav, &cfg, &models_dir).unwrap();
         assert_eq!(sm_kind, VOICE_RECORDER_KIND_SHERPA_MIC);
@@ -1794,7 +1803,9 @@ fn sherpa_capi_discovery_stt_loader_and_table_error_paths() {
         fs::create_dir_all(&model_dir).unwrap();
         let model_path: PathBuf = model_dir.join(VOICE_FILE_SENSEVOICE_SMALL);
         fs::write(&model_path, b"sv").unwrap();
-        let cfg: VoiceConfig = VoiceConfig::default();
+        let mut cfg: VoiceConfig = VoiceConfig::default();
+        let _: &mut VoiceConfig =
+            cfg.set_active_stt_model_id(VOICE_MODEL_ID_SENSEVOICE_SMALL.to_string());
         let table: SherpaCapiSttLibrary = build_minimal_stt_table();
         let no_wav_err: String = run_sherpa_capi_stt_with_table(
             &table,

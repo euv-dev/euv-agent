@@ -226,6 +226,9 @@ pub(crate) fn infer_binary_asset_kind_from_path(path: &Path) -> BinaryAssetKind 
     if lower_name.ends_with(EXT_SUFFIX_ONNX) {
         return BinaryAssetKind::Onnx;
     }
+    if lower_name.ends_with(EXT_SUFFIX_GGUF) {
+        return BinaryAssetKind::Gguf;
+    }
     if lower_name.ends_with(EXT_SUFFIX_WAV) {
         return BinaryAssetKind::Wav;
     }
@@ -268,6 +271,7 @@ pub(crate) fn validate_binary_download_payload(
         BinaryAssetKind::TarBz2 => bytes.starts_with(MAGIC_BZIP2),
         BinaryAssetKind::TarGz => bytes.starts_with(MAGIC_GZIP),
         BinaryAssetKind::Zip => bytes.starts_with(MAGIC_ZIP),
+        BinaryAssetKind::Gguf => bytes.starts_with(MAGIC_GGUF),
         BinaryAssetKind::Wav => {
             bytes.len() >= 12 && bytes.starts_with(MAGIC_RIFF) && &bytes[8..12] == MAGIC_WAVE
         }

@@ -187,6 +187,15 @@ fn http_retry_extracts_structured_error_bodies_and_rejects_html_disguised_binari
         )
         .is_ok()
     );
+    assert!(
+        validate_binary_download_payload(b"GGUF\x03\x00\x00\x00", Some(8), BinaryAssetKind::Gguf)
+            .is_ok()
+    );
+    assert!(validate_binary_download_payload(b"GG", None, BinaryAssetKind::Gguf).is_err());
+    assert!(validate_binary_download_payload(b"NOT_GGUF", None, BinaryAssetKind::Gguf).is_err());
+    assert!(
+        validate_binary_download_payload(html_err.as_bytes(), None, BinaryAssetKind::Gguf).is_err()
+    );
 }
 
 #[test]

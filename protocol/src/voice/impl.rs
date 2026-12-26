@@ -43,6 +43,7 @@ impl SttBackendKind {
     #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
+            Self::LocalCohereTranscribe => VOICE_BACKEND_LABEL_LOCAL_COHERE,
             Self::BuiltInAppleSpeech => VOICE_BACKEND_LABEL_APPLE_SPEECH,
             Self::LocalOnnxModel => VOICE_BACKEND_LABEL_LOCAL_ONNX,
             Self::LocalWhisperModel => VOICE_BACKEND_LABEL_LOCAL_WHISPER,
@@ -196,7 +197,7 @@ impl VoiceEndpointingMode {
 
 /// Default construction for [`VoiceConfig`].
 impl Default for VoiceConfig {
-    /// Returns the default cross-platform open-source local Taiwanese female TTS (`breeze2-vits-zh-tw`) and STT (`sensevoice-small-onnx`) configuration.
+    /// Returns the default cross-platform open-source local Taiwanese female TTS (`breeze2-vits-zh-tw`) and built-in pure-Rust Cohere Transcribe 2.0 Nano STT (`cohere-transcribe-2.0-nano`) configuration.
     ///
     /// # Returns
     ///
@@ -204,7 +205,7 @@ impl Default for VoiceConfig {
     fn default() -> Self {
         Self {
             active_tts_model_id: VOICE_MODEL_ID_BREEZE2_TW.to_string(),
-            active_stt_model_id: VOICE_MODEL_ID_SENSEVOICE_SMALL.to_string(),
+            active_stt_model_id: VOICE_MODEL_ID_COHERE_TRANSCRIBE_NANO.to_string(),
             tts_voice_name: VOICE_DEFAULT_TW_VOICE.to_string(),
             tts_rate: VOICE_TTS_RATE_DEFAULT,
             stt_language: VOICE_DEFAULT_STT_LANGUAGE.to_string(),
@@ -237,7 +238,7 @@ impl VoiceConfig {
         };
         let raw_stt: &str = self.get_active_stt_model_id().trim();
         let active_stt: String = match raw_stt {
-            "" | VOICE_MODEL_ID_APPLE_STT => VOICE_MODEL_ID_SENSEVOICE_SMALL.to_string(),
+            "" | VOICE_MODEL_ID_APPLE_STT => VOICE_MODEL_ID_COHERE_TRANSCRIBE_NANO.to_string(),
             VOICE_LEGACY_WHISPER_TINY => VOICE_MODEL_ID_WHISPER_TINY.to_string(),
             VOICE_LEGACY_WHISPER_BASE => VOICE_MODEL_ID_WHISPER_BASE.to_string(),
             VOICE_LEGACY_WHISPER_SMALL => VOICE_MODEL_ID_WHISPER_SMALL.to_string(),
@@ -313,7 +314,7 @@ impl Default for VoiceCallSnapshot {
             state: VoiceCallState::Inactive,
             elapsed_secs: 0,
             muted: false,
-            active_stt_model: VOICE_MODEL_ID_SENSEVOICE_SMALL.to_string(),
+            active_stt_model: VOICE_MODEL_ID_COHERE_TRANSCRIBE_NANO.to_string(),
             active_tts_model: VOICE_MODEL_ID_BREEZE2_TW.to_string(),
             user_transcript: String::new(),
             ai_transcript: String::new(),

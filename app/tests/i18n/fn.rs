@@ -2100,7 +2100,7 @@ fn i18n_all_registered_plugins_views_slash_commands_and_voice_models_localized()
         }
     }
     let voice_catalog: Vec<BuiltInVoiceModelSpec> = VoiceEngineHandle::builtin_model_catalog();
-    assert_eq!(voice_catalog.len(), 12);
+    assert_eq!(voice_catalog.len(), 14);
     for model_spec in voice_catalog.iter() {
         let en_name: String = I18nLabels::voice_model_name(AppLocale::En, model_spec);
         let en_desc: String = I18nLabels::voice_model_desc(AppLocale::En, model_spec);

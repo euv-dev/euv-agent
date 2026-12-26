@@ -40,7 +40,13 @@ pub const VOICE_MODEL_ID_SYSTEM_NATIVE: &str = "system-native-tts";
 /// OpenAI-compatible `/v1/audio/speech` TTS model identifier (cloud or self-hosted server).
 pub const VOICE_MODEL_ID_API_TTS: &str = "api-openai-tts";
 
-/// Default cross-platform open-source STT model: FunASR SenseVoice-Small int8 ONNX (Apache-2.0).
+/// Default built-in cross-platform STT model: Cohere Transcribe 2.0 Nano Q4_K_M GGUF (Apache-2.0, 14 languages, pure-Rust in-process engine).
+pub const VOICE_MODEL_ID_COHERE_TRANSCRIBE_NANO: &str = "cohere-transcribe-2.0-nano";
+
+/// High-precision built-in cross-platform STT model: Cohere Transcribe 2.0 Nano Q8_0 GGUF (Apache-2.0, 14 languages, pure-Rust in-process engine).
+pub const VOICE_MODEL_ID_COHERE_TRANSCRIBE_NANO_Q8: &str = "cohere-transcribe-2.0-nano-q8";
+
+/// Legacy open-source STT model: FunASR SenseVoice-Small int8 ONNX (automatically migrated to built-in Cohere Transcribe 2.0 Nano).
 pub const VOICE_MODEL_ID_SENSEVOICE_SMALL: &str = "sensevoice-small-onnx";
 
 /// Open-source OpenAI Whisper Tiny 75 MB GGML STT model via `whisper.cpp` (MIT).
@@ -165,6 +171,7 @@ pub(crate) const VOICE_KIND_LABEL_STT: &str = "stt";
 pub(crate) const VOICE_BACKEND_LABEL_BUILTIN_OS: &str = "builtin-os";
 pub(crate) const VOICE_BACKEND_LABEL_LOCAL_NEURAL: &str = "local-neural";
 pub(crate) const VOICE_BACKEND_LABEL_APPLE_SPEECH: &str = "builtin-apple-speech";
+pub(crate) const VOICE_BACKEND_LABEL_LOCAL_COHERE: &str = "local-cohere-transcribe";
 pub(crate) const VOICE_BACKEND_LABEL_LOCAL_ONNX: &str = "local-onnx";
 pub(crate) const VOICE_BACKEND_LABEL_LOCAL_WHISPER: &str = "local-whisper";
 pub(crate) const VOICE_BACKEND_LABEL_OPENAI_COMPAT: &str = "openai-compatible";

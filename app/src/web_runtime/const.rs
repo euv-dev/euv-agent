@@ -390,3 +390,93 @@ pub(crate) const WEB_METHOD_THEN: &str = "then";
 /// Diagnostic returned when `AudioContext.decodeAudioData` is unavailable on the host browser.
 #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_ERR_DECODE_AUDIO_UNSUPPORTED: &str = "Web Audio decodeAudioData unavailable";
+
+/// Browser `CacheStorage` bucket name storing offline Cohere Transcribe 2.0 Nano GGUF weights.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_COHERE_CACHE_NAME: &str = "euv-agent-cohere-stt-v1";
+
+/// Relative bundled static directory probed before remote Hugging Face download on WebAssembly.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_COHERE_BUNDLED_PREFIX: &str = "./models/voice/";
+
+/// Lowercase HTTP response header name carrying total byte length for streaming download progress.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_COHERE_HEADER_CONTENT_LENGTH: &str = "content-length";
+
+/// Four-byte GGUF checkpoint header magic verified before caching or loading Cohere weights on Web.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_COHERE_GGUF_MAGIC: [u8; 4] = *b"GGUF";
+
+/// Target sample rate in Hz expected by `CohereTranscribeModel::transcribe_wasm_cached_pcm`.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_COHERE_SAMPLE_RATE_HZ: u32 = 16_000;
+
+/// JavaScript property name accessing `window.caches` (`CacheStorage`).
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_COHERE_PROP_CACHES: &str = "caches";
+
+/// JavaScript method name `caches.open(name)`.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_COHERE_PROP_OPEN: &str = "open";
+
+/// JavaScript method name `cache.match(key)`.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_COHERE_PROP_MATCH: &str = "match";
+
+/// JavaScript method name `cache.put(key, response)`.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_COHERE_PROP_PUT: &str = "put";
+
+/// JavaScript constructor name `Response` used when persisting bytes into browser `CacheStorage`.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_COHERE_PROP_RESPONSE: &str = "Response";
+
+/// JavaScript constructor name `MediaRecorder` for browser microphone capture.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_COHERE_PROP_MEDIA_RECORDER: &str = "MediaRecorder";
+
+/// JavaScript event property `MediaRecorder.ondataavailable`.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_COHERE_PROP_ONDATA: &str = "ondataavailable";
+
+/// JavaScript event property `MediaRecorder.onstop`.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_COHERE_PROP_ONSTOP: &str = "onstop";
+
+/// JavaScript property `BlobEvent.data`.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_COHERE_PROP_DATA: &str = "data";
+
+/// JavaScript method name `MediaRecorder.start()`.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_COHERE_PROP_START: &str = "start";
+
+/// JavaScript method name `MediaRecorder.stop()`.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_COHERE_PROP_STOP: &str = "stop";
+
+/// JavaScript method name `Blob.arrayBuffer()`.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_COHERE_PROP_ARRAY_BUFFER: &str = "arrayBuffer";
+
+/// Diagnostic returned when a downloaded browser voice checkpoint does not start with `GGUF`.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_COHERE_ERR_INVALID_GGUF: &str =
+    "Downloaded asset is not a valid Cohere GGUF checkpoint";
+
+/// Diagnostic returned when the browser lacks `MediaRecorder` support for offline dictation.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_COHERE_ERR_NO_RECORDER: &str = "Browser MediaRecorder API is unavailable";
+
+/// Diagnostic returned when a browser microphone dictation clip produced zero audio bytes.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_COHERE_ERR_EMPTY_AUDIO: &str = "Recorded audio clip was empty";
+
+/// Notice displayed when browser dictation begins before Cohere weights are cached locally.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_COHERE_NOTICE_DOWNLOADING: &str =
+    "Downloading built-in Cohere Transcribe 2.0 Nano model into browser cache…";
+
+/// Progress stage text emitted while parsing cached Cohere GGUF tensors inside WebAssembly.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_COHERE_PROGRESS_LOADING: &str = "Loading Cohere GGUF into WebAssembly…";
