@@ -124,7 +124,7 @@ jobs:
             test -f "${XKB_REAL}"
             cp -f "${XKB_REAL}" "${XKB_LINK_DIR}/libxkbcommon.so"
             ln -sfn "libxkbcommon.so" "${XKB_LINK_DIR}/libxkbcommon.so.0"
-            export RUSTFLAGS="${RUSTFLAGS:+${RUSTFLAGS} }-L native=${XKB_LINK_DIR}"
+            export RUSTFLAGS="${RUSTFLAGS:+${RUSTFLAGS} }-L native=${XKB_LINK_DIR} -C link-arg=-Wl,--allow-shlib-undefined"
             cargo zigbuild --release --target "${{ matrix.target }}.${EUV_LINUX_GLIBC}" -p euv-agent-app --bin euv-agent
           elif [ "${{ matrix.cli_target }}" = "windows" ]; then
             export RUSTFLAGS="${RUSTFLAGS:+${RUSTFLAGS} }-C target-feature=+crt-static"
