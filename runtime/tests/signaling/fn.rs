@@ -171,11 +171,13 @@ fn signaling_mesh_session_runs_live_ws_create_ping_pong_relay_and_topology() {
         write_unmasked_server_ws_frame(&mut stream, 0x1, &created_bytes);
         write_unmasked_server_ws_frame(&mut stream, 0x9, b"hb");
         let mut saw_relay: bool = false;
+        let mut saw_pong: bool = false;
         for _ in 0..8 {
             let Some((op, bytes)) = read_masked_client_ws_frame(&mut stream) else {
                 break;
             };
             if op == 0xA && bytes == b"hb" {
+                saw_pong = true;
                 pong_flag.store(true, Ordering::Release);
             } else if op == 0x1 {
                 let msg: SignalClientMessage = from_slice(&bytes).unwrap();
@@ -200,11 +202,14 @@ fn signaling_mesh_session_runs_live_ws_create_ping_pong_relay_and_topology() {
                     };
                     let echoed_bytes: Vec<u8> = to_vec(&echoed).unwrap();
                     write_unmasked_server_ws_frame(&mut stream, 0x1, &echoed_bytes);
-                    break;
                 }
+            }
+            if saw_relay && saw_pong {
+                break;
             }
         }
         assert!(saw_relay);
+        assert!(saw_pong);
         let _: Option<(u8, Vec<u8>)> = read_masked_client_ws_frame(&mut stream);
     });
     let base_url: String = format!("http://{addr}");
@@ -266,7 +271,7 @@ fn signaling_mesh_session_runs_live_ws_create_ping_pong_relay_and_topology() {
                 got_relay = true;
             }
         }
-        if got_relay {
+        if got_relay && pong_received.load(Ordering::Acquire) {
             break;
         }
         sleep(Duration::from_millis(20));
