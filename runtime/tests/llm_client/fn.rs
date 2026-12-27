@@ -8,8 +8,7 @@ fn spawn_mock_llm_server(responses: Vec<&'static str>) -> (String, JoinHandle<()
             let Ok((mut stream, _)) = listener.accept() else {
                 break;
             };
-            let mut buf: [u8; 8192] = [0_u8; 8192];
-            let _: Result<usize, io::Error> = stream.read(&mut buf);
+            let _: String = drain_http_request(&mut stream);
             let resp: String = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                 body.len()
@@ -3508,8 +3507,7 @@ fn live_http11_chunked_sse_transport_streams_tokens_before_eof_and_handles_redir
     let chunk1_seen_srv: Arc<AtomicBool> = Arc::clone(&chunk1_seen);
     let srv_handle: JoinHandle<()> = spawn(move || {
         let (mut stream, _): (TcpStream, SocketAddr) = listener.accept().expect("accept");
-        let mut req_buf: [u8; 4096] = [0_u8; 4096];
-        let _: io::Result<usize> = stream.read(&mut req_buf);
+        let _: String = drain_http_request(&mut stream);
         let head: &str = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n";
         stream.write_all(head.as_bytes()).expect("write head");
         let sse1: &str = "data: {\"choices\":[{\"delta\":{\"content\":\"Hello \"}}]}\n\n";
@@ -3573,8 +3571,7 @@ fn live_http11_chunked_sse_transport_streams_tokens_before_eof_and_handles_redir
     let json_srv: JoinHandle<()> = spawn(move || {
         for req_idx in 0..3_usize {
             let (mut s, _): (TcpStream, SocketAddr) = json_listener.accept().expect("accept");
-            let mut req_buf: [u8; 4096] = [0_u8; 4096];
-            let _: io::Result<usize> = s.read(&mut req_buf);
+            let _: String = drain_http_request(&mut s);
             let resp: String = match req_idx {
                 0 => "HTTP/1.1 307 Temporary Redirect\r\nLocation: /v1/final\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string(),
                 1 => {
@@ -3800,8 +3797,7 @@ fn live_stream_url_parser_chunked_reader_and_cancel_edge_cases() {
     let srv: JoinHandle<()> = spawn(move || {
         for idx in 0..2_usize {
             let (mut s, _): (TcpStream, SocketAddr) = listener.accept().expect("accept");
-            let mut req_buf: [u8; 4096] = [0_u8; 4096];
-            let _: io::Result<usize> = s.read(&mut req_buf);
+            let _: String = drain_http_request(&mut s);
             let resp: &str = if idx == 0 {
                 "HTTP/1.1 302 Found\r\nLocation: next/step\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
             } else {
@@ -3899,8 +3895,7 @@ fn live_stream_http_edge_cases_and_non_stream_fallback_paths() {
     let srv: JoinHandle<()> = spawn(move || {
         for raw_resp in responses {
             let (mut stream, _): (TcpStream, SocketAddr) = listener.accept().expect("accept edge");
-            let mut req_buf: [u8; 4096] = [0_u8; 4096];
-            let _: io::Result<usize> = stream.read(&mut req_buf);
+            let _: String = drain_http_request(&mut stream);
             if !raw_resp.is_empty() {
                 let _: io::Result<()> = stream.write_all(raw_resp.as_bytes());
                 let _: io::Result<()> = stream.flush();
@@ -6676,8 +6671,7 @@ fn test_provider_connection_preserves_http_status_and_falls_back_to_anthropic_me
     let addr_403: SocketAddr = listener_403.local_addr().unwrap();
     let srv_403: JoinHandle<()> = spawn(move || {
         if let Ok((mut stream, _)) = listener_403.accept() {
-            let mut buf: [u8; 4096] = [0u8; 4096];
-            let _: Result<usize, io::Error> = stream.read(&mut buf);
+            let _: String = drain_http_request(&mut stream);
             let body: &str = r#"{"error":{"message":"forbidden key"}}"#;
             let resp: String = format!(
                 "HTTP/1.1 403 Forbidden\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -6705,9 +6699,7 @@ fn test_provider_connection_preserves_http_status_and_falls_back_to_anthropic_me
         let mut req1_text: String = String::new();
         let mut req2_text: String = String::new();
         if let Ok((mut stream, _)) = listener_anth_ok.accept() {
-            let mut buf: [u8; 4096] = [0u8; 4096];
-            let n: usize = stream.read(&mut buf).unwrap_or(0);
-            req1_text = String::from_utf8_lossy(&buf[..n]).to_string();
+            req1_text = drain_http_request(&mut stream);
             let body: &str = r#"{"error":{"message":"models unsupported"}}"#;
             let resp: String = format!(
                 "HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -6716,9 +6708,7 @@ fn test_provider_connection_preserves_http_status_and_falls_back_to_anthropic_me
             let _: Result<(), io::Error> = stream.write_all(resp.as_bytes());
         }
         if let Ok((mut stream, _)) = listener_anth_ok.accept() {
-            let mut buf: [u8; 4096] = [0u8; 4096];
-            let n: usize = stream.read(&mut buf).unwrap_or(0);
-            req2_text = String::from_utf8_lossy(&buf[..n]).to_string();
+            req2_text = drain_http_request(&mut stream);
             let body: &str =
                 r#"{"id":"msg_1","type":"message","content":[{"type":"text","text":"pong"}]}"#;
             let resp: String = format!(
@@ -6756,8 +6746,7 @@ fn test_provider_connection_preserves_http_status_and_falls_back_to_anthropic_me
     let srv_anth_fail: JoinHandle<()> = spawn(move || {
         for status_line in ["404 Not Found", "401 Unauthorized"] {
             if let Ok((mut stream, _)) = listener_anth_fail.accept() {
-                let mut buf: [u8; 4096] = [0u8; 4096];
-                let _: Result<usize, io::Error> = stream.read(&mut buf);
+                let _: String = drain_http_request(&mut stream);
                 let body: &str = r#"{"error":{"message":"probe failed"}}"#;
                 let resp: String = format!(
                     "HTTP/1.1 {status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -6794,8 +6783,7 @@ fn test_provider_connection_preserves_http_status_and_falls_back_to_anthropic_me
             ),
         ] {
             if let Ok((mut stream, _)) = listener_anth_405.accept() {
-                let mut buf: [u8; 4096] = [0u8; 4096];
-                let _: Result<usize, io::Error> = stream.read(&mut buf);
+                let _: String = drain_http_request(&mut stream);
                 let resp: String = format!(
                     "HTTP/1.1 {status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                     body.len()
@@ -6909,8 +6897,7 @@ fn classify_agent_call_unwraps_mcp_invoke_for_deferred_tools_without_recursion()
     let addr_anth_422: SocketAddr = listener_anth_422.local_addr().unwrap();
     let srv_anth_422: JoinHandle<()> = spawn(move || {
         if let Ok((mut stream, _)) = listener_anth_422.accept() {
-            let mut buf: [u8; 4096] = [0u8; 4096];
-            let _: Result<usize, io::Error> = stream.read(&mut buf);
+            let _: String = drain_http_request(&mut stream);
             let body: &str = r#"{"error":{"message":"unprocessable"}}"#;
             let resp: String = format!(
                 "HTTP/1.1 422 Unprocessable Entity\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",

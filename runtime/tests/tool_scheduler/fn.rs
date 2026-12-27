@@ -431,14 +431,14 @@ fn scheduler_classifies_all_tool_categories_and_runs_e2e_parallel_turn_with_harn
         let responses: [String; 2] = [step1_body, step2_body];
         for body in responses.iter() {
             let (mut stream, _): (TcpStream, SocketAddr) = listener.accept().unwrap();
-            let mut buf: [u8; 8192] = [0u8; 8192];
-            let _: usize = stream.read(&mut buf).unwrap_or(0);
+            let _: String = drain_http_request(&mut stream);
             let reply: String = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
                 body.len(),
                 body
             );
             let _: Result<(), io::Error> = stream.write_all(reply.as_bytes());
+            let _: Result<(), io::Error> = stream.flush();
         }
     });
     let profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
@@ -514,9 +514,7 @@ fn harness_subagent_spawn_fork_report_and_mcp_invoke_e2e() {
         while !parent_step2_done && served < 16 {
             let (mut stream, _): (TcpStream, SocketAddr) = listener.accept().unwrap();
             served += 1;
-            let mut req_buf: Vec<u8> = vec![0u8; 65536];
-            let n: usize = stream.read(&mut req_buf).unwrap_or(0);
-            let req_text: String = String::from_utf8_lossy(&req_buf[..n]).into_owned();
+            let req_text: String = drain_http_request(&mut stream);
             if req_text.contains("fail gamma") && !req_text.contains("Spawn child finished") {
                 let err_body: &str = "{\"error\":{\"message\":\"child_bad_request\"}}";
                 let err_reply: String = format!(
@@ -525,6 +523,7 @@ fn harness_subagent_spawn_fork_report_and_mcp_invoke_e2e() {
                     err_body
                 );
                 let _: Result<(), io::Error> = stream.write_all(err_reply.as_bytes());
+                let _: Result<(), io::Error> = stream.flush();
                 continue;
             }
             let body: String = if req_text.contains("Spawn child finished") {
@@ -598,6 +597,7 @@ fn harness_subagent_spawn_fork_report_and_mcp_invoke_e2e() {
                 body
             );
             let _: Result<(), io::Error> = stream.write_all(reply.as_bytes());
+            let _: Result<(), io::Error> = stream.flush();
         }
     });
     let profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
