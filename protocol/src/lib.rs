@@ -24,6 +24,7 @@ mod progressive;
 mod rpc;
 mod script_vm;
 mod session;
+mod signaling;
 mod skills;
 mod swarm;
 mod tool_scheduler;
@@ -37,7 +38,7 @@ pub use {
     a2a::*, analytics::*, chat_modes::*, client_control::*, command::*, config::*,
     context_harness::*, coordination::*, dynamic_ui::*, model::*, omni::*, openui::*, pairing::*,
     permission::*, plugin::*, preferences::*, progressive::*, rpc::*, script_vm::*, session::*,
-    skills::*, swarm::*, tool_scheduler::*, voice::*,
+    signaling::*, skills::*, swarm::*, tool_scheduler::*, voice::*,
 };
 
 use std::{

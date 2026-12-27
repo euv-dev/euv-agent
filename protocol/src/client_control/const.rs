@@ -130,6 +130,9 @@ pub const TOOL_CLIENT_EXTENSIONS: &str = "client_extensions";
 /// Tool name controlling client overlays, modals, and Settings tabs (status, open_settings, close_settings, open_overlay, close_overlay, toggle_overlay, pop_overlay).
 pub const TOOL_CLIENT_UI: &str = "client_ui";
 
+/// Tool name controlling distributed multi-agent signaling pairing, topology inspection, invite minting, and addressed relay/broadcast (`create`, `join`, `status`, `topology`, `create_invite`, `relay`, `kick`, `leave`, `close`, `set_server`).
+pub const TOOL_CLIENT_SIGNAL_MESH: &str = "client_signal_mesh";
+
 /// Canonical export format keyword for Markdown.
 pub const CLIENT_EXPORT_FORMAT_MD: &str = "md";
 
@@ -230,6 +233,16 @@ pub(crate) const CC_KEY_PEER_URL: &str = "peer_url";
 pub(crate) const CC_KEY_MAX_SUBAGENTS: &str = "max_subagents";
 pub(crate) const CC_KEY_OVERLAY: &str = "overlay";
 pub(crate) const CC_KEY_SETTINGS_TAB: &str = "settings_tab";
+pub(crate) const CC_KEY_SERVER_URL: &str = "server_url";
+pub(crate) const CC_KEY_TOPOLOGY_MODE: &str = "topology_mode";
+pub(crate) const CC_KEY_NETWORK_NAME: &str = "network_name";
+pub(crate) const CC_KEY_ROLE: &str = "role";
+pub(crate) const CC_KEY_MAX_NODES: &str = "max_nodes";
+pub(crate) const CC_KEY_JOIN_CODE: &str = "join_code";
+pub(crate) const CC_KEY_SCOPE: &str = "scope";
+pub(crate) const CC_KEY_TARGET_NODE_ID: &str = "target_node_id";
+pub(crate) const CC_KEY_TARGET_ROLE: &str = "target_role";
+pub(crate) const CC_KEY_MESSAGE: &str = "message";
 pub(crate) const CC_OUTPUT_LEVEL_AI_ONLY: &str = "ai_only";
 pub(crate) const CC_OUTPUT_LEVEL_AI_ONLY_DASH: &str = "ai-only";
 pub(crate) const CC_OUTPUT_LEVEL_TOOL_CALLS: &str = "tool_calls";

@@ -57,4 +57,6 @@ pub enum EuvAgentQrProtocol {
     FullConfigSyncLan(ConfigSyncQrPayload),
     /// Self-contained compressed inline full-configuration overwrite transfer (`euv-agent://config-inline?z=...`).
     FullConfigSyncInline(Box<FullConfigTransferEnvelope>),
+    /// Distributed multi-agent signaling network invitation (`euv-agent://signal?...` or `XXXX-XXXX` join code).
+    DistributedSignalInvite(SignalInviteQrPayload),
 }

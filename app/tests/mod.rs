@@ -6,6 +6,7 @@ mod common;
 mod config_bundle;
 mod coverage_and_layout_audit;
 mod declarative_components;
+mod distributed_notify_hotupdate;
 mod dynamic_ui_render;
 mod e2e_workflows;
 mod guest_hot_swap;

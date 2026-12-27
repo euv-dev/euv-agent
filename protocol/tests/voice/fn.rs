@@ -52,6 +52,13 @@ fn voice_config_defaults_to_open_source_models_migrates_legacy_ids_and_clamps_ra
         migrated_en.get_active_stt_model_id().as_str(),
         VOICE_MODEL_ID_WHISPER_TINY
     );
+    let mut legacy_sv: VoiceConfig = VoiceConfig::default();
+    let _: &mut VoiceConfig =
+        legacy_sv.set_active_stt_model_id(VOICE_MODEL_ID_SENSEVOICE_SMALL.to_string());
+    assert_eq!(
+        legacy_sv.sanitized().get_active_stt_model_id().as_str(),
+        VOICE_MODEL_ID_COHERE_TRANSCRIBE_NANO
+    );
     let mut legacy_kokoro: VoiceConfig = VoiceConfig::default();
     let _: &mut VoiceConfig =
         legacy_kokoro.set_active_tts_model_id(VOICE_MODEL_ID_KOKORO_82M.to_string());

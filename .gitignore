@@ -6,3 +6,5 @@
 dist/
 pkg/
 www/
+.euv-agent-session/
+**/__pycache__/

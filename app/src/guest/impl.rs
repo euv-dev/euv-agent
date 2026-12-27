@@ -669,6 +669,28 @@ impl GuestApp for AgentGuestApp {
                         .set_scale_factor(next_scale);
                     force_dirty = true;
                 }
+                SystemEvent::DeepLink(uri) => {
+                    let handled: bool = {
+                        let Self { agent_state, .. } = self;
+                        agent_state
+                            .as_ref()
+                            .is_some_and(|st: &AgentClientState| st.navigate_from_deep_link(uri))
+                    };
+                    if !handled && let Some((host, _)) = parse_agent_deep_link(uri) {
+                        let route: Option<&str> = match host.as_str() {
+                            DEEP_LINK_HOST_VOICE => Some(VIEW_ID_VOICE),
+                            DEEP_LINK_HOST_PEER | DEEP_LINK_HOST_SIGNAL => {
+                                Some(VIEW_ID_BUILTIN_PEER_BRIDGE_SETTINGS)
+                            }
+                            DEEP_LINK_HOST_CHAT => Some(VIEW_ID_CORE_CHAT),
+                            _ => None,
+                        };
+                        if let Some(target_route) = route {
+                            self.navigate_to(target_route);
+                        }
+                    }
+                    force_dirty = true;
+                }
                 _ => {}
             },
             GuestHostEvent::HttpChunk {

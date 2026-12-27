@@ -764,6 +764,9 @@ pub struct AgentClientState {
     /// Reactive dismissible confirmation banner caption shown after sanitized transcript exports.
     #[get(type(copy))]
     pub(crate) export_notice: Signal<String>,
+    /// Optional deep-link URI activated when the user clicks the active in-app notice banner.
+    #[get(type(copy))]
+    pub(crate) export_notice_target: Signal<String>,
     /// Current workspace root directory tree rendered in the right Code Explorer.
     #[get(type(copy))]
     pub(crate) workspace_tree: Signal<FileTreeNode>,
@@ -1358,6 +1361,85 @@ pub struct AgentClientState {
     /// Monotonic reactive revision counter bumped whenever skills are installed, removed, toggled, or hot-reloaded.
     #[get(type(copy))]
     pub(crate) skills_revision: Signal<u64>,
+    /// Active distributed multi-agent signaling WebSocket session slot (`euv-signal/v2`).
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) signal_session: SignalMeshSessionSlot,
+    /// Whether the distributed signaling session is currently connected and joined to a network.
+    #[get(type(copy))]
+    pub(crate) signal_connected: Signal<bool>,
+    /// Latest human-readable distributed signaling status or diagnostic message.
+    #[get(type(copy))]
+    pub(crate) signal_status_notice: Signal<String>,
+    /// Active distributed signaling network identifier (`net-...`).
+    #[get(type(copy))]
+    pub(crate) signal_network_id: Signal<String>,
+    /// Active distributed signaling network display name.
+    #[get(type(copy))]
+    pub(crate) signal_network_name: Signal<String>,
+    /// Active shareable join code (`XXXX-XXXX`) for inviting additional devices into the network.
+    #[get(type(copy))]
+    pub(crate) signal_join_code: Signal<String>,
+    /// Local device's assigned node identifier inside the active signaling network.
+    #[get(type(copy))]
+    pub(crate) signal_self_node_id: Signal<String>,
+    /// Local device's active role inside the distributed signaling network.
+    #[get(type(copy))]
+    pub(crate) signal_self_role: Signal<SignalNodeRole>,
+    /// Latest live network topology graph snapshot (`nodes`, `edges`, `topology_mode`) received from the signaling server.
+    #[get(type(copy))]
+    pub(crate) signal_topology: Signal<Option<SignalTopologySnapshot>>,
+    /// Saved distributed signaling network memberships persisted for one-click reconnect.
+    #[get(type(copy))]
+    pub(crate) signal_saved_networks: Signal<Vec<SavedSignalNetworkProfile>>,
+    /// Recent incoming and outgoing distributed relay messages for the active network.
+    #[get(type(copy))]
+    pub(crate) signal_relay_log: Signal<Vec<SignalRelayLogEntry>>,
+    /// Latest shareable `euv-agent://signal?...` QR invite URI.
+    #[get(type(copy))]
+    pub(crate) signal_invite_qr_uri: Signal<String>,
+    /// Live ISO/IEC 18004 QR code module matrix for the active distributed signaling invite.
+    #[get(type(copy))]
+    pub(crate) signal_invite_qr_matrix: Signal<Option<QrCodeMatrix>>,
+    /// Editable signaling server base URL input signal (defaults to `https://devhub.vip`).
+    #[get(type(copy))]
+    pub(crate) signal_server_url_input: Signal<String>,
+    /// Editable new distributed network display name input signal.
+    #[get(type(copy))]
+    pub(crate) signal_network_name_input: Signal<String>,
+    /// Editable join code or `euv-agent://signal?...` URI input signal.
+    #[get(type(copy))]
+    pub(crate) signal_join_code_input: Signal<String>,
+    /// Selected topology mode index (`0=Direct, 1=HubSpoke, 2=Mesh, 3=Hybrid`).
+    #[get(type(copy))]
+    pub(crate) signal_mode_idx: Signal<usize>,
+    /// Selected node role index (`0=Hub, 1=Peer, 2=Worker, 3=Observer`).
+    #[get(type(copy))]
+    pub(crate) signal_role_idx: Signal<usize>,
+    /// Draft relay message text input signal for sending unicast or broadcast payloads.
+    #[get(type(copy))]
+    pub(crate) signal_relay_input: Signal<String>,
+    /// Optional target node ID draft input (`empty` = broadcast to all peers).
+    #[get(type(copy))]
+    pub(crate) signal_relay_target_input: Signal<String>,
+    /// Bound live `DynamicUpdateHub` reference enabling CLI hot-update SSE subscriptions and safe-boundary polling.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) bound_dynamic_hub: BoundDynamicHubSlot,
+    /// Editable `euv` CLI hot-update server URL input signal shown in Settings -> Updates.
+    #[get(type(copy))]
+    pub(crate) hot_update_url_input: Signal<String>,
+    /// Live status caption for the CLI hot-update client subscription.
+    #[get(type(copy))]
+    pub(crate) hot_update_status: Signal<String>,
+    /// Tracks whether the user explicitly disconnected hot updates so empty URL does not silently fall back to `EUV_UPDATE_URL`.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) hot_update_explicitly_disconnected: Rc<Cell<bool>>,
+    /// Highest applied CLI hot-update release sequence already surfaced to the in-app clickable notice and log.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) hot_update_last_notified_seq: Rc<Cell<u64>>,
 }
 
 /// Reactive summary of a single active per-thread Voice Call session rendered in floating session-badged mini-pills.

@@ -1649,7 +1649,8 @@ def generate_ios_host_project(
                 '            NSArray<NSString *> *parts = [a1 componentsSeparatedByString:@"|"];\n'
                 '            NSString *rawId = (parts.count > 0 && parts[0].length > 0) ? parts[0] : @"euv-update";\n'
                 '            NSString *state = (parts.count > 2) ? parts[2] : @"active";\n'
-                '            NSString *title = (parts.count > 3) ? [[parts subarrayWithRange:NSMakeRange(3, parts.count - 3)] componentsJoinedByString:@"|"] : @"Updating";\n'
+                '            NSString *targetRoute = (parts.count > 4) ? parts[3] : @"";\n'
+                '            NSString *title = (parts.count > 4) ? [[parts subarrayWithRange:NSMakeRange(4, parts.count - 4)] componentsJoinedByString:@"|"] : ((parts.count > 3) ? parts[3] : @"Updating");\n'
                 '            NSString *ident = [@"euv-progress-" stringByAppendingString:rawId];\n'
                 '            if ([state isEqualToString:@"cancel"]) {\n'
                 "                [center removeDeliveredNotificationsWithIdentifiers:@[ident]];\n"
@@ -1662,6 +1663,9 @@ def generate_ios_host_project(
                 "                        UNMutableNotificationContent *content = [[UNMutableNotificationContent alloc] init];\n"
                 '                        content.title = title.length > 0 ? title : @"Updating";\n'
                 "                        content.body = a2;\n"
+                "                        if (targetRoute.length > 0) {\n"
+                '                            content.userInfo = @{ @"euv_deep_link": targetRoute };\n'
+                "                        }\n"
                 "                        content.sound = ongoing ? nil : [UNNotificationSound defaultSound];\n"
                 "                        UNNotificationRequest *req = [UNNotificationRequest requestWithIdentifier:ident content:content trigger:nil];\n"
                 "                        [center addNotificationRequest:req withCompletionHandler:nil];\n"

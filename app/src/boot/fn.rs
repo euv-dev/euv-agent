@@ -775,6 +775,7 @@ pub(crate) fn map_web_dom_key(key: &str, code_str: &str) -> KeyCode {
         WEB_KEY_END => return KeyCode::End,
         WEB_KEY_PAGE_UP => return KeyCode::PageUp,
         WEB_KEY_PAGE_DOWN => return KeyCode::PageDown,
+        WEB_KEY_F3 => return KeyCode::F3,
         _ => {}
     }
     match key {
@@ -792,6 +793,7 @@ pub(crate) fn map_web_dom_key(key: &str, code_str: &str) -> KeyCode {
         WEB_KEY_END => KeyCode::End,
         WEB_KEY_PAGE_UP => KeyCode::PageUp,
         WEB_KEY_PAGE_DOWN => KeyCode::PageDown,
+        WEB_KEY_F3 => KeyCode::F3,
         other if other.chars().count() == 1 => other
             .chars()
             .next()
@@ -3541,7 +3543,10 @@ pub fn mount_euv_agent_web() -> Result<(), JsValue> {
                     | WEB_KEY_BACKSPACE
                     | WEB_KEY_DELETE
             );
-            let should_prevent: bool = if cmd_or_ctrl {
+            let is_f3_key: bool = key.as_str() == WEB_KEY_F3 || code_str.as_str() == WEB_KEY_F3;
+            let should_prevent: bool = if is_f3_key {
+                true
+            } else if cmd_or_ctrl {
                 [WEB_CODE_KEY_K, WEB_CODE_KEY_A, WEB_CODE_KEY_F].contains(&code_str.as_str())
                     || (ime_active && is_nav_or_edit_key)
             } else if ime_active {

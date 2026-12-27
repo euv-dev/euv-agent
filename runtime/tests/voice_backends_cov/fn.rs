@@ -1301,10 +1301,19 @@ fn transcribe_local_onnx_and_whisper_cover_success_failure_and_missing_runners()
         let mut sv_cfg: VoiceConfig = VoiceConfig::default();
         let _: &mut VoiceConfig =
             sv_cfg.set_active_stt_model_id(VOICE_MODEL_ID_SENSEVOICE_SMALL.to_string());
+        let sv_spec: Option<BuiltInVoiceModelSpec> =
+            find_voice_model_spec(VOICE_MODEL_ID_SENSEVOICE_SMALL);
         if resolve_voice_runner_binary(&[VOICE_CMD_SHERPA_STT]).is_none() {
-            let miss_err: String =
-                transcribe_audio_file_with_fallback(&audio_wav, &sv_cfg, &models_dir, None, None)
-                    .unwrap_err();
+            let miss_err: String = transcribe_local_onnx(
+                &audio_wav,
+                &sv_cfg,
+                sv_spec.as_ref(),
+                &models_dir,
+                Instant::now(),
+                None,
+                None,
+            )
+            .unwrap_err();
             assert!(miss_err.contains("sherpa-onnx-offline"));
         }
         let _: PathBuf = write_exec_script(
@@ -1312,9 +1321,16 @@ fn transcribe_local_onnx_and_whisper_cover_success_failure_and_missing_runners()
             VOICE_CMD_SHERPA_STT,
             "#!/bin/sh\nprintf '{\"text\":\"  hello onnx  \"}\\n'\n",
         );
-        let sv_res: VoiceTranscriptionResult =
-            transcribe_audio_file_with_fallback(&audio_wav, &sv_cfg, &models_dir, None, None)
-                .unwrap();
+        let sv_res: VoiceTranscriptionResult = transcribe_local_onnx(
+            &audio_wav,
+            &sv_cfg,
+            sv_spec.as_ref(),
+            &models_dir,
+            Instant::now(),
+            None,
+            None,
+        )
+        .unwrap();
         assert_eq!(sv_res.get_text().as_str(), "hello onnx");
         assert_eq!(
             sv_res.get_backend_label().as_str(),
@@ -1325,14 +1341,29 @@ fn transcribe_local_onnx_and_whisper_cover_success_failure_and_missing_runners()
             VOICE_CMD_SHERPA_STT,
             "#!/bin/sh\necho onnx-err >&2\nexit 1\n",
         );
-        let sv_fail: String =
-            transcribe_audio_file_with_fallback(&audio_wav, &sv_cfg, &models_dir, None, None)
-                .unwrap_err();
+        let sv_fail: String = transcribe_local_onnx(
+            &audio_wav,
+            &sv_cfg,
+            sv_spec.as_ref(),
+            &models_dir,
+            Instant::now(),
+            None,
+            None,
+        )
+        .unwrap_err();
         assert!(sv_fail.contains("onnx-err"));
         write_unspawnable_script(bin_dir, VOICE_CMD_SHERPA_STT);
         assert!(
-            transcribe_audio_file_with_fallback(&audio_wav, &sv_cfg, &models_dir, None, None)
-                .is_err()
+            transcribe_local_onnx(
+                &audio_wav,
+                &sv_cfg,
+                sv_spec.as_ref(),
+                &models_dir,
+                Instant::now(),
+                None,
+                None,
+            )
+            .is_err()
         );
         let mut wh_cfg: VoiceConfig = VoiceConfig::default();
         let _: &mut VoiceConfig = wh_cfg
@@ -1872,10 +1903,14 @@ fn sherpa_capi_discovery_stt_loader_and_table_error_paths() {
             unsafe {
                 env::set_var("EUV_TEST_SHERPA_STT", "ok");
             }
-            let ok_rec: VoiceTranscriptionResult = transcribe_audio_file_with_fallback(
+            let sv_spec: Option<BuiltInVoiceModelSpec> =
+                find_voice_model_spec(VOICE_MODEL_ID_SENSEVOICE_SMALL);
+            let ok_rec: VoiceTranscriptionResult = transcribe_local_onnx(
                 &wav_path,
                 &cfg,
+                sv_spec.as_ref(),
                 &root.join("models"),
+                Instant::now(),
                 None,
                 None,
             )

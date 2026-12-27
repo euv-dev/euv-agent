@@ -71,6 +71,10 @@ impl Default for UserPreferences {
             sandbox_network: DEFAULT_SANDBOX_NETWORK.to_string(),
             sandbox_require_os_isolation: DEFAULT_SANDBOX_REQUIRE_OS_ISOLATION,
             pinned_sidebar_plugin_ids: Vec::new(),
+            signaling_server_url: DEFAULT_SIGNALING_SERVER_URL.to_string(),
+            hot_update_url: String::new(),
+            hot_update_project: DEFAULT_HOT_UPDATE_PROJECT.to_string(),
+            hot_update_channel: DEFAULT_HOT_UPDATE_CHANNEL.to_string(),
         }
     }
 }
@@ -422,6 +426,38 @@ impl UserPreferences {
         };
         let clean_pinned_plugins: Vec<String> =
             sanitize_preference_path_list(out.get_pinned_sidebar_plugin_ids());
+        let raw_sig_url: String = out
+            .get_signaling_server_url()
+            .trim()
+            .trim_end_matches('/')
+            .to_string();
+        let clean_sig_url: String = if raw_sig_url.is_empty() || raw_sig_url.contains('\0') {
+            DEFAULT_SIGNALING_SERVER_URL.to_string()
+        } else {
+            raw_sig_url
+        };
+        let raw_hot_url: String = out
+            .get_hot_update_url()
+            .trim()
+            .trim_end_matches('/')
+            .to_string();
+        let clean_hot_url: String = if raw_hot_url.contains('\0') {
+            String::new()
+        } else {
+            raw_hot_url
+        };
+        let raw_hot_proj: String = out.get_hot_update_project().trim().to_string();
+        let clean_hot_proj: String = if raw_hot_proj.is_empty() || raw_hot_proj.contains('\0') {
+            DEFAULT_HOT_UPDATE_PROJECT.to_string()
+        } else {
+            raw_hot_proj
+        };
+        let raw_hot_chan: String = out.get_hot_update_channel().trim().to_string();
+        let clean_hot_chan: String = if raw_hot_chan.is_empty() || raw_hot_chan.contains('\0') {
+            DEFAULT_HOT_UPDATE_CHANNEL.to_string()
+        } else {
+            raw_hot_chan
+        };
         let _: &mut Self = out
             .set_allowed_workspace_roots(clean_roots)
             .set_sandbox_mode(clean_sb_mode)
@@ -429,7 +465,11 @@ impl UserPreferences {
             .set_sandbox_allowed_write_paths(clean_write)
             .set_sandbox_denied_paths(clean_denied)
             .set_sandbox_network(clean_sb_net)
-            .set_pinned_sidebar_plugin_ids(clean_pinned_plugins);
+            .set_pinned_sidebar_plugin_ids(clean_pinned_plugins)
+            .set_signaling_server_url(clean_sig_url)
+            .set_hot_update_url(clean_hot_url)
+            .set_hot_update_project(clean_hot_proj)
+            .set_hot_update_channel(clean_hot_chan);
         out
     }
 }

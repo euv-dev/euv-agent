@@ -132,3 +132,15 @@ pub(crate) struct WebCohereStoppedMic {
     pub(crate) stream: Option<MediaStream>,
     pub(crate) chunks: Rc<RefCell<Vec<Blob>>>,
 }
+
+/// Active browser `web_sys::WebSocket` signaling session state for `euv-signal/v2`.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+#[derive(Default)]
+pub(crate) struct WebSignalWsState {
+    pub(crate) generation: u64,
+    pub(crate) socket: Option<WebSocket>,
+    pub(crate) on_open_cb: Option<Closure<dyn FnMut(JsValue)>>,
+    pub(crate) on_message_cb: Option<Closure<dyn FnMut(MessageEvent)>>,
+    pub(crate) on_error_cb: Option<Closure<dyn FnMut(ErrorEvent)>>,
+    pub(crate) on_close_cb: Option<Closure<dyn FnMut(CloseEvent)>>,
+}

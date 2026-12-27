@@ -335,4 +335,29 @@ pub enum ClientControlAction {
         /// Optional 0-based Settings tab index for `open_settings`.
         settings_tab: Option<usize>,
     },
+    /// Controls distributed multi-agent signaling pairing, topology inspection, invite management, and relay messaging.
+    SignalMeshControl {
+        /// Operation (`status`, `health`, `create`, `join`, `topology`, `create_invite`, `relay`, `kick`, `leave`, `close`, `set_server`).
+        op: String,
+        /// Optional signaling server base URL (defaults to persisted preference / `https://devhub.vip`).
+        server_url: Option<String>,
+        /// Optional topology mode (`direct`, `hub_spoke`, `mesh`, `hybrid`).
+        topology_mode: Option<String>,
+        /// Optional human-readable network display name.
+        network_name: Option<String>,
+        /// Optional node role (`hub`, `agent`, `worker`, `controller`, `relay`).
+        role: Option<String>,
+        /// Optional maximum node count (`2..=64`).
+        max_nodes: Option<usize>,
+        /// Optional `XXXX-XXXX` invite code or `euv-agent://signal?...` URI for `join`.
+        join_code: Option<String>,
+        /// Optional routing scope (`unicast`, `multicast`, `broadcast`, `hub`, `role`) for `relay`.
+        scope: Option<String>,
+        /// Optional target node ID for `relay` or `kick`.
+        target_node_id: Option<String>,
+        /// Optional target role for role-scoped `relay`.
+        target_role: Option<String>,
+        /// Optional text or JSON payload for `relay`.
+        message: Option<String>,
+    },
 }

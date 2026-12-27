@@ -25,6 +25,7 @@ mod progressive_loader;
 mod recovery;
 mod sandbox;
 mod scheduler;
+mod signaling;
 mod skills;
 mod snapshot_store;
 mod swarm_runner;

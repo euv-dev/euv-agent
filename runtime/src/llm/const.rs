@@ -743,8 +743,11 @@ pub const JKEY_AUTO_COMPACT_ENABLED: &str = "auto_compact_enabled";
 /// JSON key `auto_compact_threshold_pct`.
 pub const JKEY_AUTO_COMPACT_THRESHOLD_PCT: &str = "auto_compact_threshold_pct";
 
-/// JSON key `auto_compact_keep_recent_turns`.
-pub const JKEY_AUTO_COMPACT_KEEP_RECENT_TURNS: &str = "auto_compact_keep_recent_turns";
+/// JSON key `auto_compact_keep_ratio_pct`.
+pub const JKEY_AUTO_COMPACT_KEEP_RATIO_PCT: &str = "auto_compact_keep_ratio_pct";
+
+/// JSON key `max_tool_calls`.
+pub const JKEY_MAX_TOOL_CALLS: &str = "max_tool_calls";
 
 /// JSON key `custom_system_persona`.
 pub const JKEY_CUSTOM_SYSTEM_PERSONA: &str = "custom_system_persona";
@@ -942,6 +945,9 @@ pub const TOOL_DESC_CLIENT_SANDBOX: &str = "Inspect or configure the local execu
 /// Tool description for `client_peer_a2a`.
 pub const TOOL_DESC_CLIENT_PEER_A2A: &str = "Control PC-mobile Peer Host and A2A networking: status, start_peer_host, stop_peer_host, disconnect_peer, probe_peer, start_a2a_server, stop_a2a_server, add_a2a_peer, remove_a2a_peer, or refresh_a2a_peers.";
 
+/// Tool description for `client_signal_mesh`.
+pub const TOOL_DESC_CLIENT_SIGNAL_MESH: &str = "Control distributed multi-agent signaling pairing and network topology (1:1 direct, 1:N hub_spoke, N:M mesh, hybrid) over devhub.vip: status, health, create, join, topology, create_invite, relay, kick, leave, close, or set_server.";
+
 /// Tool description for `client_session_control`.
 pub const TOOL_DESC_CLIENT_SESSION_CONTROL: &str = "Control active session runs, logs, and sub-agent concurrency: status, cancel_turn, clear_logs, list_subagents, or set_max_subagents.";
 
@@ -995,6 +1001,36 @@ pub const JKEY_OVERLAY: &str = "overlay";
 
 /// JSON key `settings_tab` for `client_ui`.
 pub const JKEY_SETTINGS_TAB: &str = "settings_tab";
+
+/// JSON key `server_url` for `client_signal_mesh`.
+pub const JKEY_SIGNAL_SERVER_URL: &str = "server_url";
+
+/// JSON key `topology_mode` for `client_signal_mesh`.
+pub const JKEY_SIGNAL_TOPOLOGY_MODE: &str = "topology_mode";
+
+/// JSON key `network_name` for `client_signal_mesh`.
+pub const JKEY_SIGNAL_NETWORK_NAME: &str = "network_name";
+
+/// JSON key `role` for `client_signal_mesh`.
+pub const JKEY_SIGNAL_ROLE: &str = "role";
+
+/// JSON key `max_nodes` for `client_signal_mesh`.
+pub const JKEY_SIGNAL_MAX_NODES: &str = "max_nodes";
+
+/// JSON key `join_code` for `client_signal_mesh`.
+pub const JKEY_SIGNAL_JOIN_CODE: &str = "join_code";
+
+/// JSON key `scope` for `client_signal_mesh`.
+pub const JKEY_SIGNAL_SCOPE: &str = "scope";
+
+/// JSON key `target_node_id` for `client_signal_mesh`.
+pub const JKEY_SIGNAL_TARGET_NODE_ID: &str = "target_node_id";
+
+/// JSON key `target_role` for `client_signal_mesh`.
+pub const JKEY_SIGNAL_TARGET_ROLE: &str = "target_role";
+
+/// JSON key `message` for `client_signal_mesh`.
+pub const JKEY_SIGNAL_MESSAGE: &str = "message";
 
 /// JSON key `category` for `client_memory_remember`.
 pub const JKEY_CATEGORY: &str = "category";
@@ -1442,8 +1478,14 @@ pub(crate) const PARAM_DESC_AUTO_COMPACT_ENABLED: &str =
 pub(crate) const PARAM_DESC_AUTO_COMPACT_THRESHOLD_PCT: &str =
     "Occupancy percentage (30..=95) triggering auto-compaction.";
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) const PARAM_DESC_AUTO_COMPACT_KEEP_RECENT: &str =
-    "Recent turns preserved verbatim during compaction (2..=40).";
+pub(crate) const PARAM_DESC_AUTO_COMPACT_KEEP_RATIO_PCT: &str =
+    "Target percentage (10..=60) of the context window retained verbatim during compaction.";
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PARAM_DESC_MAX_TOOL_CALLS: &str =
+    "Maximum agent tool calls per turn (0 for unlimited).";
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PARAM_DESC_PREF_MAX_SUBAGENTS: &str =
+    "Maximum concurrent asynchronous sub-agents permitted for the workspace.";
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PARAM_DESC_CUSTOM_PERSONA: &str = "User-authored custom system persona text.";
 #[cfg(not(target_arch = "wasm32"))]
@@ -2062,3 +2104,55 @@ pub(crate) const HARNESS_SUBAGENT_MODE_SPAWN: &str = "spawn";
 /// JSON value `completed` identifying successful harness subagent completion.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const HARNESS_SUBAGENT_STATUS_COMPLETED: &str = "completed";
+
+/// Parameter description for `client_signal_mesh.op`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PARAM_DESC_SIGNAL_OP: &str = "Operation: status, health, create, join, topology, create_invite, relay, kick, leave, close, or set_server.";
+
+/// Parameter description for `client_signal_mesh.server_url`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PARAM_DESC_SIGNAL_SERVER_URL: &str =
+    "Optional signaling server URL (defaults to https://devhub.vip).";
+
+/// Parameter description for `client_signal_mesh.topology_mode`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PARAM_DESC_SIGNAL_TOPOLOGY_MODE: &str =
+    "Optional topology mode: direct, hub_spoke, mesh, or hybrid.";
+
+/// Parameter description for `client_signal_mesh.network_name`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PARAM_DESC_SIGNAL_NETWORK_NAME: &str = "Optional human-readable network name.";
+
+/// Parameter description for `client_signal_mesh.role`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PARAM_DESC_SIGNAL_ROLE: &str =
+    "Optional member node role: hub, agent, worker, controller, or relay.";
+
+/// Parameter description for `client_signal_mesh.max_nodes`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PARAM_DESC_SIGNAL_MAX_NODES: &str = "Optional maximum node capacity (2..=64).";
+
+/// Parameter description for `client_signal_mesh.join_code`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PARAM_DESC_SIGNAL_JOIN_CODE: &str =
+    "Optional XXXX-XXXX invite code or euv-agent://signal?... URI for join.";
+
+/// Parameter description for `client_signal_mesh.scope`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PARAM_DESC_SIGNAL_SCOPE: &str =
+    "Optional relay scope: unicast, multicast, broadcast, hub, or role.";
+
+/// Parameter description for `client_signal_mesh.target_node_id`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PARAM_DESC_SIGNAL_TARGET_NODE_ID: &str =
+    "Optional target peer node ID for relay or kick.";
+
+/// Parameter description for `client_signal_mesh.target_role`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PARAM_DESC_SIGNAL_TARGET_ROLE: &str =
+    "Optional target peer role for role-scoped relay.";
+
+/// Parameter description for `client_signal_mesh.message`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PARAM_DESC_SIGNAL_MESSAGE: &str =
+    "Optional text or JSON payload for distributed relay.";

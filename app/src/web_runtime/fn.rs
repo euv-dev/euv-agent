@@ -4319,3 +4319,186 @@ pub(crate) fn web_cohere_stop_mic_dictation_and_transcribe<FDone>(
         let _: Result<JsValue, JsValue> = stop_fn.call0(&recorder);
     }
 }
+
+/// Loads persisted distributed signaling network memberships from browser `localStorage`.
+///
+/// # Returns
+///
+/// - `SignalNetworkStore` - Restored store or an empty default store when unavailable.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+#[must_use]
+pub(crate) fn web_load_signal_network_store() -> SignalNetworkStore {
+    let Some(raw) = web_storage_get(WEB_STORAGE_KEY_SIGNAL_NETWORKS) else {
+        return SignalNetworkStore::default();
+    };
+    from_str::<SignalNetworkStore>(&raw).unwrap_or_default()
+}
+
+/// Persists distributed signaling network memberships into browser `localStorage`.
+///
+/// # Arguments
+///
+/// - `&SignalNetworkStore` - Updated network store to serialize.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) fn web_save_signal_network_store(store: &SignalNetworkStore) {
+    if let Ok(json_text) = to_string(store) {
+        let _: Result<(), String> = web_storage_set(WEB_STORAGE_KEY_SIGNAL_NETWORKS, &json_text);
+    }
+}
+
+/// Closes any active browser signaling `WebSocket` session cleanly and invalidates stale callbacks.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) fn web_signal_disconnect() {
+    WEB_SIGNAL_WS_STATE.with(|slot: &RefCell<WebSignalWsState>| {
+        if let Ok(mut guard) = slot.try_borrow_mut() {
+            guard.generation = guard.generation.wrapping_add(1);
+            if let Some(ws) = guard.socket.take() {
+                ws.set_onopen(None);
+                ws.set_onmessage(None);
+                ws.set_onerror(None);
+                ws.set_onclose(None);
+                let _: Result<(), JsValue> = ws.close();
+            }
+            guard.on_open_cb = None;
+            guard.on_message_cb = None;
+            guard.on_error_cb = None;
+            guard.on_close_cb = None;
+        }
+    });
+}
+
+/// Sends one serialized `SignalClientMessage` JSON frame over the active browser signaling `WebSocket`.
+///
+/// # Arguments
+///
+/// - `&SignalClientMessage` - Outgoing protocol frame to serialize and transmit.
+///
+/// # Returns
+///
+/// - `Result<(), String>` - `Ok(())` when queued on an open browser socket or error diagnostic.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) fn web_signal_send_message(msg: &SignalClientMessage) -> Result<(), String> {
+    let payload: String = to_string(msg).map_err(|err: Error| err.to_string())?;
+    WEB_SIGNAL_WS_STATE.with(|slot: &RefCell<WebSignalWsState>| {
+        let Ok(guard) = slot.try_borrow() else {
+            return Err(WEB_SIGNAL_ERR_NOT_OPEN.to_string());
+        };
+        let Some(ws) = guard.socket.as_ref() else {
+            return Err(WEB_SIGNAL_ERR_NOT_OPEN.to_string());
+        };
+        if ws.ready_state() != WebSocket::OPEN {
+            return Err(WEB_SIGNAL_ERR_NOT_OPEN.to_string());
+        }
+        ws.send_with_str(&payload)
+            .map_err(|err: JsValue| js_error_to_string(&err))
+    })
+}
+
+/// Connects a browser `WebSocket` to `ws_url`, transmits `initial_msg` on open, and feeds incoming frames into `state`.
+///
+/// # Arguments
+///
+/// - `AgentClientState` - Reactive client state receiving decoded `SignalServerMessage` frames.
+/// - `&str` - Resolved `ws://` or `wss://` signaling WebSocket endpoint URL.
+/// - `SignalClientMessage` - Initial handshake message (`CreateNetwork`, `JoinNetwork`, or `ReconnectNode`).
+///
+/// # Returns
+///
+/// - `Result<(), String>` - `Ok(())` once the browser WebSocket connection starts, or creation error.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) fn web_signal_connect_and_send(
+    state: AgentClientState,
+    ws_url: &str,
+    initial_msg: SignalClientMessage,
+) -> Result<(), String> {
+    web_signal_disconnect();
+    let initial_payload: String = to_string(&initial_msg).map_err(|err: Error| err.to_string())?;
+    let ws: WebSocket = WebSocket::new(ws_url).map_err(|err: JsValue| {
+        format!(
+            "{WEB_SIGNAL_ERR_CONNECT_FAILED}: {}",
+            js_error_to_string(&err)
+        )
+    })?;
+    let ws_gen: u64 = WEB_SIGNAL_WS_STATE.with(|slot: &RefCell<WebSignalWsState>| {
+        slot.try_borrow_mut()
+            .map(|mut guard: RefMut<'_, WebSignalWsState>| {
+                guard.generation = guard.generation.wrapping_add(1);
+                guard.generation
+            })
+            .unwrap_or(0)
+    });
+    let ws_open: WebSocket = ws.clone();
+    let st_open: AgentClientState = state.clone();
+    let on_open_cb: Closure<dyn FnMut(JsValue)> = Closure::new(move |_: JsValue| {
+        let is_current: bool = WEB_SIGNAL_WS_STATE.with(|slot: &RefCell<WebSignalWsState>| {
+            slot.try_borrow()
+                .map(|g: Ref<'_, WebSignalWsState>| g.generation == ws_gen)
+                .unwrap_or(false)
+        });
+        if !is_current {
+            return;
+        }
+        if let Err(err) = ws_open.send_with_str(&initial_payload) {
+            st_open.on_signal_transport_error(js_error_to_string(&err));
+        }
+        Context::notify_frame_needed();
+    });
+    let st_msg: AgentClientState = state.clone();
+    let on_message_cb: Closure<dyn FnMut(MessageEvent)> =
+        Closure::new(move |event: MessageEvent| {
+            let is_current: bool = WEB_SIGNAL_WS_STATE.with(|slot: &RefCell<WebSignalWsState>| {
+                slot.try_borrow()
+                    .map(|g: Ref<'_, WebSignalWsState>| g.generation == ws_gen)
+                    .unwrap_or(false)
+            });
+            if !is_current {
+                return;
+            }
+            if let Some(raw_text) = event.data().as_string()
+                && let Ok(server_msg) = from_str::<SignalServerMessage>(&raw_text)
+            {
+                st_msg.apply_signal_server_message(server_msg);
+                Context::notify_frame_needed();
+            }
+        });
+    let st_err: AgentClientState = state.clone();
+    let on_error_cb: Closure<dyn FnMut(ErrorEvent)> = Closure::new(move |_: ErrorEvent| {
+        let is_current: bool = WEB_SIGNAL_WS_STATE.with(|slot: &RefCell<WebSignalWsState>| {
+            slot.try_borrow()
+                .map(|g: Ref<'_, WebSignalWsState>| g.generation == ws_gen)
+                .unwrap_or(false)
+        });
+        if !is_current {
+            return;
+        }
+        st_err.on_signal_transport_error(WEB_SIGNAL_ERR_SOCKET.to_string());
+        Context::notify_frame_needed();
+    });
+    let st_close: AgentClientState = state;
+    let on_close_cb: Closure<dyn FnMut(CloseEvent)> = Closure::new(move |_: CloseEvent| {
+        let is_current: bool = WEB_SIGNAL_WS_STATE.with(|slot: &RefCell<WebSignalWsState>| {
+            slot.try_borrow()
+                .map(|g: Ref<'_, WebSignalWsState>| g.generation == ws_gen)
+                .unwrap_or(false)
+        });
+        if !is_current {
+            return;
+        }
+        st_close.on_signal_disconnected(WEB_SIGNAL_CLOSED_NOTICE.to_string());
+        Context::notify_frame_needed();
+    });
+    ws.set_onopen(Some(on_open_cb.as_ref().unchecked_ref()));
+    ws.set_onmessage(Some(on_message_cb.as_ref().unchecked_ref()));
+    ws.set_onerror(Some(on_error_cb.as_ref().unchecked_ref()));
+    ws.set_onclose(Some(on_close_cb.as_ref().unchecked_ref()));
+    WEB_SIGNAL_WS_STATE.with(|slot: &RefCell<WebSignalWsState>| {
+        if let Ok(mut guard) = slot.try_borrow_mut() {
+            guard.socket = Some(ws);
+            guard.on_open_cb = Some(on_open_cb);
+            guard.on_message_cb = Some(on_message_cb);
+            guard.on_error_cb = Some(on_error_cb);
+            guard.on_close_cb = Some(on_close_cb);
+        }
+    });
+    Ok(())
+}

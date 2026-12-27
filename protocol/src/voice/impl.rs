@@ -238,7 +238,9 @@ impl VoiceConfig {
         };
         let raw_stt: &str = self.get_active_stt_model_id().trim();
         let active_stt: String = match raw_stt {
-            "" | VOICE_MODEL_ID_APPLE_STT => VOICE_MODEL_ID_COHERE_TRANSCRIBE_NANO.to_string(),
+            "" | VOICE_MODEL_ID_APPLE_STT | VOICE_MODEL_ID_SENSEVOICE_SMALL => {
+                VOICE_MODEL_ID_COHERE_TRANSCRIBE_NANO.to_string()
+            }
             VOICE_LEGACY_WHISPER_TINY => VOICE_MODEL_ID_WHISPER_TINY.to_string(),
             VOICE_LEGACY_WHISPER_BASE => VOICE_MODEL_ID_WHISPER_BASE.to_string(),
             VOICE_LEGACY_WHISPER_SMALL => VOICE_MODEL_ID_WHISPER_SMALL.to_string(),

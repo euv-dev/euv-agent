@@ -2597,22 +2597,11 @@ fn mount_editorial_welcome_stage(
             st_plug.select_plugin_view(VIEW_ID_CORE_PLUGINS);
         },
     );
-    let cards_grid_style: Style = if is_compact {
-        style! {
-            Width::Size(Length::Percent(100.0))
-            Width::Max(Length::Number(640.0))
-            Flex::Direction(FlexDirection::Column)
-            Space::Gap(Length::Number(SPACE_SM))
-        }
-    } else {
-        style! {
-            Width::Size(Length::Percent(100.0))
-            Width::Max(Length::Number(640.0))
-            Flex::Direction(FlexDirection::Row)
-            Flex::Wrap(FlexWrap::Wrap)
-            Flex::AlignItems(AlignItems::Stretch)
-            Space::Gap(Length::Number(SPACE_SM))
-        }
+    let cards_grid_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Width::Max(Length::Number(640.0))
+        Flex::Direction(FlexDirection::Column)
+        Space::Gap(Length::Number(SPACE_SM))
     };
     let starters_grid: NodeId = if is_compact {
         view! {
@@ -2625,16 +2614,31 @@ fn mount_editorial_welcome_stage(
             }
         }
     } else {
+        let pair_row_style: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Row)
+            Flex::Wrap(FlexWrap::Wrap)
+            Flex::AlignItems(AlignItems::Stretch)
+            Space::Gap(Length::Number(SPACE_SM))
+        };
+        let pair_row_style_two: Style = pair_row_style;
         view! {
-            row {
+            column {
                 style: cards_grid_style
-                { card_diff }
-                { card_search }
-                { card_memory }
-                { card_plugins }
+                row {
+                    style: pair_row_style
+                    { card_diff }
+                    { card_search }
+                }
+                row {
+                    style: pair_row_style_two
+                    { card_memory }
+                    { card_plugins }
+                }
             }
         }
     };
+    let wrap_h_pad: f32 = if is_compact { 12.0 } else { SPACE_MD };
     let wrap_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Width::Min(Length::Number(0.0))
@@ -2643,9 +2647,9 @@ fn mount_editorial_welcome_stage(
         Space::Gap(Length::Number(if is_compact { SPACE_SM } else { SPACE_MD }))
         Space::Padding(Edges::new(
             if is_compact { 4.0 } else { SPACE_XS },
-            SPACE_XS,
+            wrap_h_pad,
             if is_compact { SPACE_SM } else { SPACE_MD },
-            SPACE_XS,
+            wrap_h_pad,
         ))
         Flex::Shrink(FlexFactor::None)
     };
@@ -14217,7 +14221,7 @@ pub(crate) fn render_chat_panel(
         Width::Size(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Column)
         Space::Gap(Length::Number(init_msg_gap))
-        Space::Padding(Edges::new(0.0, init_lane_pad, 0.0, init_lane_pad))
+        Space::Padding(Edges::new(0.0, 0.0, 0.0, 0.0))
         Flex::Shrink(FlexFactor::None)
     };
     let stream_scroll_style: Style = style! {
@@ -15402,7 +15406,7 @@ pub(crate) fn render_chat_panel(
                 eff_kb_open,
                 safe.get_bottom().max(0.0),
             );
-            let next_inner_pad: Edges = Edges::new(0.0, lane_pad, 0.0, lane_pad);
+            let next_inner_pad: Edges = Edges::new(0.0, 0.0, 0.0, 0.0);
             let vp_mode_now: WorkspaceViewportMode =
                 AgentClientState::classify_viewport(vp_now.get_width());
             let (next_hdr_h, _, _, _): (f32, Edges, f32, f32) =

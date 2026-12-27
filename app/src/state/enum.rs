@@ -228,6 +228,8 @@ pub enum QrScanDispatchOutcome {
     FullConfigSyncStarted,
     /// Applied an inline or LAN [`FullConfigTransferEnvelope`] overwriting all local configs live.
     FullConfigOverwritten,
+    /// Accepted an `euv-agent://signal` invite URI or `XXXX-XXXX` join code and started distributed signaling join.
+    DistributedSignalStarted,
 }
 
 /// Active audio energy source driving the real-time 60fps Voice Call orb visualizer.

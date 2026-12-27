@@ -28,6 +28,7 @@ mod progressive_loader;
 mod recovery;
 mod sandbox;
 mod scheduler;
+mod signaling;
 mod skills;
 mod snapshot_store;
 mod swarm_runner;
@@ -46,8 +47,8 @@ pub use {
     context_harness::*, coordination::*, engine::*, engram_index::*, http_retry::*, llm::*,
     mcp_client::*, omni_tools::*, orchestrator::*, pairing::*, plugin_exec::*,
     preferences_store::*, privacy_export::*, progressive_loader::*, recovery::*, sandbox::*,
-    scheduler::*, skills::*, snapshot_store::*, swarm_runner::*, sync_lock::*, tool_scheduler::*,
-    vision_capture::*, voice::*, workspace::*,
+    scheduler::*, signaling::*, skills::*, snapshot_store::*, swarm_runner::*, sync_lock::*,
+    tool_scheduler::*, vision_capture::*, voice::*, workspace::*,
 };
 
 pub use sparse_engram::*;
