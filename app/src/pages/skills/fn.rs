@@ -122,6 +122,7 @@ where
     } else {
         style! {
             Width::Size(Length::FitContent)
+            Width::Max(Length::Percent(100.0))
             Height::Size(Length::Number(SKILLS_PILL_HEIGHT_PX))
             Flex::Direction(FlexDirection::Row)
             Flex::AlignItems(AlignItems::Center)
@@ -130,6 +131,7 @@ where
             Paint::Background(idle_bg)
             Paint::Border(Border::new(geo.get_border_width(), border_col))
             Paint::Radius(Length::Number(btn_rad))
+            Layout::Overflow(Overflow::Hidden)
             Interact::Cursor(CursorIcon::Pointer)
             Flex::Shrink(FlexFactor::None)
         }
@@ -1070,8 +1072,9 @@ fn mount_managed_skill_card(
     );
     let badge_row_style: Style = style! {
         Flex::Direction(FlexDirection::Row)
-        Flex::Wrap(FlexWrap::NoWrap)
+        Flex::Wrap(FlexWrap::Wrap)
         Flex::AlignItems(AlignItems::Center)
+        Width::Max(Length::Percent(100.0))
         Space::Gap(Length::Number(4.0))
         Flex::Shrink(FlexFactor::None)
     };
@@ -1116,7 +1119,7 @@ fn mount_managed_skill_card(
         Width::Size(Length::Percent(100.0))
         Width::Min(Length::Number(0.0))
         Flex::Direction(FlexDirection::Row)
-        Flex::Wrap(FlexWrap::NoWrap)
+        Flex::Wrap(FlexWrap::Wrap)
         Flex::AlignItems(AlignItems::Center)
         Flex::JustifyContent(JustifyContent::SpaceBetween)
         Space::Gap(Length::Number(6.0))
@@ -1406,11 +1409,12 @@ pub(crate) fn render_skills_manager_section(
     let hdr_controls_style: Style = style! {
         Width::Size(Length::FitContent)
         Width::Max(Length::Percent(100.0))
+        Width::Min(Length::Number(0.0))
         Flex::Direction(FlexDirection::Row)
         Flex::Wrap(FlexWrap::Wrap)
         Flex::AlignItems(AlignItems::Center)
         Space::Gap(Length::Number(SPACE_XS))
-        Flex::Shrink(FlexFactor::One)
+        Flex::Shrink(FlexFactor::None)
     };
     let hdr_controls_row: NodeId = view! {
         row {

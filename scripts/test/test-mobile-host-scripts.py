@@ -251,6 +251,13 @@ class MobileHostScriptsTests(unittest.TestCase):
             self.assertIn('"euv_notification_route", "euv-agent://updates"', bg_service)
             self.assertIn("nativeDeepLink", bridge)
             self.assertIn("dispatchDeepLink", activity)
+            self.assertEqual(
+                activity.count("public void onRequestPermissionsResult("),
+                1,
+                "EuvActivity.java must define exactly one onRequestPermissionsResult override",
+            )
+            self.assertIn("handleAgentPermissionResult(requestCode, permissions, grantResults);", activity)
+            self.assertIn("canvasView.dispatchPermissionChanged(perm, granted);", activity)
             self.assertIn("euv_ios_deep_link", main_m)
             self.assertIn("euv_ios_deep_link", ios_lib)
             self.assertIn('@"euv_deep_link"', main_m)

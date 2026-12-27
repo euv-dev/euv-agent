@@ -2784,9 +2784,7 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeDecodeQrLum
             "            }\n"
             "        }\n"
             "    }\n\n"
-            "    @Override\n"
-            "    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {\n"
-            "        super.onRequestPermissionsResult(requestCode, permissions, grantResults);\n"
+            "    private void handleAgentPermissionResult(int requestCode, String[] permissions, int[] grantResults) {\n"
             "        if (requestCode == REQ_CAMERA_FOR_QR_SCAN) {\n"
             "            boolean granted = grantResults != null\n"
             "                && grantResults.length > 0\n"
@@ -4926,6 +4924,30 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeDecodeQrLum
         )
         if old_install_tail in activity_java:
             activity_java = activity_java.replace(old_install_tail, new_install_tail, 1)
+    base_perm_marker = (
+        "    @Override\n"
+        "    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {\n"
+        "        super.onRequestPermissionsResult(requestCode, permissions, grantResults);\n"
+    )
+    if base_perm_marker in activity_java:
+        activity_java = activity_java.replace(
+            base_perm_marker,
+            base_perm_marker + "        handleAgentPermissionResult(requestCode, permissions, grantResults);\n",
+            1,
+        )
+    else:
+        agent_perm_sig = (
+            "    private void handleAgentPermissionResult(int requestCode, String[] permissions, int[] grantResults) {\n"
+        )
+        if agent_perm_sig in activity_java:
+            activity_java = activity_java.replace(
+                agent_perm_sig,
+                base_perm_marker
+                + "        handleAgentPermissionResult(requestCode, permissions, grantResults);\n"
+                + "    }\n\n"
+                + agent_perm_sig,
+                1,
+            )
     (java_pkg_dir / "EuvActivity.java").write_text(activity_java, encoding="utf-8")
     (build_dir / "AndroidManifest.xml").write_text(render_manifest_xml(version, version_code, api_level), encoding="utf-8")
     write_resources(res_dir, euv_root)

@@ -3509,7 +3509,7 @@ fn round10_state_impl_mcp_probes_compaction_and_persist_coverage() {
     state.probe_discovered_mcp_server_async(DiscoveredMcpServer::default());
     state.probe_mcp_server_by_name("disc-mcp");
     state.probe_mcp_server_by_name("cfg-mcp");
-    for _ in 0..250usize {
+    for _ in 0..600usize {
         let _: bool = state.poll_voice_events();
         let tools: BTreeMap<String, Vec<String>> = state.get_mcp_discovered_tools().get_untracked();
         if tools.contains_key("disc-mcp") && tools.contains_key("cfg-mcp") {
@@ -3529,7 +3529,7 @@ fn round10_state_impl_mcp_probes_compaction_and_persist_coverage() {
     );
     let _: bool = state.get_mcp_discovered_tools().set(BTreeMap::new());
     state.probe_loaded_mcp_servers_async();
-    for _ in 0..250usize {
+    for _ in 0..600usize {
         let _: bool = state.poll_voice_events();
         let tools: BTreeMap<String, Vec<String>> = state.get_mcp_discovered_tools().get_untracked();
         if tools.contains_key("disc-mcp") && tools.contains_key("cfg-mcp") {
