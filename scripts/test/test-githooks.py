@@ -306,7 +306,16 @@ class AgentGitHooksTests(unittest.TestCase):
         self.assertNotIn("runs-on: macos-latest", clients_wf)
         self.assertIn("CARGO_PROFILE_RELEASE_OPT_LEVEL: '1'", clients_wf)
         self.assertIn("CARGO_PROFILE_RELEASE_LTO: 'false'", clients_wf)
+        package_apple_job = re.split(r"^  [a-z0-9-]+:$", workflow.split("\n  package-apple:\n", 1)[1], maxsplit=1, flags=re.MULTILINE)[0]
+        self.assertIn("timeout-minutes: 240", package_apple_job)
+        self.assertIn("CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'", package_apple_job)
+        build_native_job = re.split(r"^  [a-z0-9-]+:$", clients_wf.split("\n  build-native:\n", 1)[1], maxsplit=1, flags=re.MULTILINE)[0]
+        self.assertIn('export EUV_BUILD_VERSION="$VERSION"', build_native_job)
+        self.assertIn("euv/target/cli-fast/euv${{ matrix.ext }}", build_native_job)
         build_apple_job = re.split(r"^  [a-z0-9-]+:$", clients_wf.split("\n  build-apple:\n", 1)[1], maxsplit=1, flags=re.MULTILINE)[0]
+        self.assertIn("timeout-minutes: 240", build_apple_job)
+        self.assertIn("euv/target/cli-fast/euv", build_apple_job)
+        self.assertIn('export EUV_BUILD_VERSION="$VERSION"', build_apple_job)
         self.assertIn("CARGO_PROFILE_RELEASE_LTO: thin", build_apple_job)
 
     def test_release_never_replaces_an_existing_version(self) -> None:
