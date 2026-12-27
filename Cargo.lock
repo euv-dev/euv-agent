@@ -684,7 +684,7 @@ dependencies = [
  "compare_version",
  "js-sys",
  "lombok-macros 14.0.0",
- "raw-ptr-cast 14.0.0",
+ "raw-ptr-cast",
  "serde",
  "serde_json",
  "tokio",
@@ -1110,27 +1110,27 @@ dependencies = [
 
 [[package]]
 name = "http-compress"
-version = "24.92.0"
+version = "24.0.2"
 dependencies = [
  "brotli",
  "flate2",
- "raw-ptr-cast 17.92.0",
+ "raw-ptr-cast",
  "twox-hash",
 ]
 
 [[package]]
 name = "http-constant"
-version = "24.92.0"
+version = "24.0.2"
 
 [[package]]
 name = "http-request"
-version = "24.92.0"
+version = "24.0.2"
 dependencies = [
  "bytes",
  "h2",
  "http",
  "http-type",
- "lombok-macros 17.92.0",
+ "lombok-macros 14.0.0",
  "rustls",
  "rustls-pki-types",
  "serde",
@@ -1141,13 +1141,13 @@ dependencies = [
 
 [[package]]
 name = "http-type"
-version = "24.92.0"
+version = "24.0.2"
 dependencies = [
  "hex",
  "http-compress",
  "http-constant",
- "lombok-macros 17.92.0",
- "raw-ptr-cast 17.92.0",
+ "lombok-macros 14.0.0",
+ "raw-ptr-cast",
  "serde",
  "serde-xml-rs",
  "serde_json",
@@ -1457,17 +1457,6 @@ name = "lombok-macros"
 version = "14.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "086e4db04c67990ec3aee239444a7f62ae2061ddbe148a5f49b4c085b13923a3"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 3.0.10",
-]
-
-[[package]]
-name = "lombok-macros"
-version = "17.92.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8d3d84eaf235bc17ecc1eb6bd299a028c3008e589a272edb0467aa109ef41684"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1987,12 +1976,6 @@ name = "raw-ptr-cast"
 version = "14.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0f30d98713227d14f245c4c3849cefea7009fb1c4899f2087004ff61369cde8b"
-
-[[package]]
-name = "raw-ptr-cast"
-version = "17.92.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3845a2249bdf1961b62a5f38d48beb4bf244fcb4355f8046e0050f9d4efe561f"
 
 [[package]]
 name = "raw-window-handle"
