@@ -1396,29 +1396,37 @@ pub(crate) fn render_schedules_panel(state: &AgentClientState, tokens: ThemeToke
             };
             let left_info_style: Style = style! {
                 Flex::Direction(FlexDirection::Row)
-                Flex::Wrap(FlexWrap::Wrap)
+                Flex::Wrap(FlexWrap::NoWrap)
                 Flex::AlignItems(AlignItems::Center)
                 Space::Gap(Length::Number(6.0))
                 Flex::Grow(FlexFactor::One)
                 Flex::Shrink(FlexFactor::One)
-                Flex::Basis(Length::Number(120.0))
+                Flex::Basis(Length::Number(0.0))
                 Width::Min(Length::Number(0.0))
+                Layout::Overflow(Overflow::Hidden)
             };
             let right_actions_style: Style = style! {
                 Flex::Direction(FlexDirection::Row)
-                Flex::Wrap(FlexWrap::Wrap)
+                Flex::Wrap(FlexWrap::NoWrap)
                 Flex::AlignItems(AlignItems::Center)
                 Space::Gap(Length::Number(SPACE_XS))
-                Flex::Shrink(FlexFactor::One)
-                Width::Min(Length::Number(0.0))
+                Flex::Shrink(FlexFactor::None)
             };
             let top_row_style: Style = style! {
+                Width::Size(Length::Percent(100.0))
+                Width::Min(Length::Number(0.0))
+                Flex::Direction(FlexDirection::Row)
+                Flex::Wrap(FlexWrap::NoWrap)
+                Flex::AlignItems(AlignItems::Center)
+                Flex::JustifyContent(JustifyContent::SpaceBetween)
+                Space::Gap(Length::Number(SPACE_XS))
+            };
+            let pills_row_style: Style = style! {
                 Width::Size(Length::Percent(100.0))
                 Flex::Direction(FlexDirection::Row)
                 Flex::Wrap(FlexWrap::Wrap)
                 Flex::AlignItems(AlignItems::Center)
-                Flex::JustifyContent(JustifyContent::SpaceBetween)
-                Space::Gap(Length::Number(SPACE_XS))
+                Space::Gap(Length::Number(6.0))
             };
             let mut extra_rows: Vec<NodeId> = Vec::new();
             let checkpoint_text: &str = task.get_checkpoint_summary().trim();
@@ -1493,11 +1501,6 @@ pub(crate) fn render_schedules_panel(state: &AgentClientState, tokens: ThemeToke
                                 style: title_style
                                 { task.get_name().clone() }
                             }
-                            { interval_badge }
-                            { status_badge }
-                            { overlap_pill }
-                            { timeout_pill }
-                            { retry_pill }
                         }
                         row {
                             style: right_actions_style
@@ -1506,6 +1509,14 @@ pub(crate) fn render_schedules_panel(state: &AgentClientState, tokens: ThemeToke
                             { toggle_btn }
                             { del_btn }
                         }
+                    }
+                    row {
+                        style: pills_row_style
+                        { interval_badge }
+                        { status_badge }
+                        { overlap_pill }
+                        { timeout_pill }
+                        { retry_pill }
                     }
                     text {
                         style: prompt_style

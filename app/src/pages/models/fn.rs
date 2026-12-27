@@ -205,11 +205,10 @@ pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTo
             );
             let ctrl_row_style: Style = style! {
                 Flex::Direction(FlexDirection::Row)
-                Flex::Wrap(FlexWrap::Wrap)
+                Flex::Wrap(FlexWrap::NoWrap)
                 Flex::AlignItems(AlignItems::Center)
                 Space::Gap(Length::Number(SPACE_XS))
-                Flex::Shrink(FlexFactor::One)
-                Width::Min(Length::Number(0.0))
+                Flex::Shrink(FlexFactor::None)
             };
             let controls: NodeId = view! {
                 row {

@@ -3569,3 +3569,622 @@ fn audio_output_route_parses_all_euv_platform_audio_bridge_wire_ids() {
     );
     VoiceEngineHandle::register_platform_audio_output_route_hooks(None, None);
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+fn push_test_gguf_str(buf: &mut Vec<u8>, s: &str) {
+    buf.extend_from_slice(&(s.len() as u64).to_le_bytes());
+    buf.extend_from_slice(s.as_bytes());
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn push_test_kv_str(buf: &mut Vec<u8>, key: &str, val: &str) {
+    push_test_gguf_str(buf, key);
+    buf.extend_from_slice(&8u32.to_le_bytes());
+    push_test_gguf_str(buf, val);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn push_test_kv_u32(buf: &mut Vec<u8>, key: &str, val: u32) {
+    push_test_gguf_str(buf, key);
+    buf.extend_from_slice(&4u32.to_le_bytes());
+    buf.extend_from_slice(&val.to_le_bytes());
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn push_test_kv_i32(buf: &mut Vec<u8>, key: &str, val: i32) {
+    push_test_gguf_str(buf, key);
+    buf.extend_from_slice(&5u32.to_le_bytes());
+    buf.extend_from_slice(&val.to_le_bytes());
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn push_test_kv_f32(buf: &mut Vec<u8>, key: &str, val: f32) {
+    push_test_gguf_str(buf, key);
+    buf.extend_from_slice(&6u32.to_le_bytes());
+    buf.extend_from_slice(&val.to_le_bytes());
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn push_test_kv_str_array(buf: &mut Vec<u8>, key: &str, vals: &[&str]) {
+    push_test_gguf_str(buf, key);
+    buf.extend_from_slice(&9u32.to_le_bytes());
+    buf.extend_from_slice(&8u32.to_le_bytes());
+    buf.extend_from_slice(&(vals.len() as u64).to_le_bytes());
+    for v in vals {
+        push_test_gguf_str(buf, v);
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn push_test_kv_i32_array(buf: &mut Vec<u8>, key: &str, vals: &[i32]) {
+    push_test_gguf_str(buf, key);
+    buf.extend_from_slice(&9u32.to_le_bytes());
+    buf.extend_from_slice(&5u32.to_le_bytes());
+    buf.extend_from_slice(&(vals.len() as u64).to_le_bytes());
+    for v in vals {
+        buf.extend_from_slice(&v.to_le_bytes());
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn push_test_synth_tensor(
+    tensors: &mut Vec<(String, Vec<u64>, Vec<f32>)>,
+    name: &str,
+    dims: &[u64],
+    fill: f32,
+) {
+    let count: usize = dims.iter().copied().product::<u64>() as usize;
+    tensors.push((name.to_string(), dims.to_vec(), vec![fill; count]));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn build_synthetic_local_stt_gguf() -> Vec<u8> {
+    let mut kv_entries: Vec<u8> = Vec::new();
+    let mut kv_count: u64 = 0;
+    push_test_kv_str(&mut kv_entries, "general.architecture", "cohere_v2");
+    kv_count += 1;
+    push_test_kv_u32(&mut kv_entries, "general.alignment", 32);
+    kv_count += 1;
+    push_test_kv_i32(&mut kv_entries, "stt.cohere_v2.encoder.n_layers", 1);
+    kv_count += 1;
+    push_test_kv_i32(&mut kv_entries, "stt.cohere_v2.encoder.d_model", 4);
+    kv_count += 1;
+    push_test_kv_i32(&mut kv_entries, "stt.cohere_v2.encoder.n_heads", 2);
+    kv_count += 1;
+    push_test_kv_i32(&mut kv_entries, "stt.cohere_v2.encoder.head_dim", 2);
+    kv_count += 1;
+    push_test_kv_i32(&mut kv_entries, "stt.cohere_v2.encoder.d_ff", 4);
+    kv_count += 1;
+    push_test_kv_f32(
+        &mut kv_entries,
+        "stt.cohere_v2.encoder.ffn_residual_scale",
+        0.5,
+    );
+    kv_count += 1;
+    push_test_kv_f32(&mut kv_entries, "stt.cohere_v2.encoder.rms_norm_eps", 1e-5);
+    kv_count += 1;
+    push_test_kv_f32(
+        &mut kv_entries,
+        "stt.cohere_v2.encoder.rope_theta",
+        10_000.0,
+    );
+    kv_count += 1;
+    push_test_kv_i32(&mut kv_entries, "stt.cohere_v2.encoder.conv_kernel", 3);
+    kv_count += 1;
+    push_test_kv_f32(&mut kv_entries, "stt.cohere_v2.encoder.conv_bn_eps", 1e-5);
+    kv_count += 1;
+    push_test_kv_i32(
+        &mut kv_entries,
+        "stt.cohere_v2.encoder.subsampling_factor",
+        8,
+    );
+    kv_count += 1;
+    push_test_kv_i32(
+        &mut kv_entries,
+        "stt.cohere_v2.encoder.subsampling_channels",
+        2,
+    );
+    kv_count += 1;
+    push_test_kv_i32(
+        &mut kv_entries,
+        "stt.cohere_v2.encoder.subsampling_kernel",
+        3,
+    );
+    kv_count += 1;
+    push_test_kv_i32(
+        &mut kv_entries,
+        "stt.cohere_v2.encoder.subsampling_stride",
+        2,
+    );
+    kv_count += 1;
+    push_test_kv_i32(&mut kv_entries, "stt.cohere_v2.encoder.num_mel_bins", 4);
+    kv_count += 1;
+    push_test_kv_i32(&mut kv_entries, "stt.cohere_v2.decoder.n_layers", 1);
+    kv_count += 1;
+    push_test_kv_i32(&mut kv_entries, "stt.cohere_v2.decoder.d_model", 4);
+    kv_count += 1;
+    push_test_kv_i32(&mut kv_entries, "stt.cohere_v2.decoder.n_heads", 2);
+    kv_count += 1;
+    push_test_kv_i32(&mut kv_entries, "stt.cohere_v2.decoder.n_kv_heads", 1);
+    kv_count += 1;
+    push_test_kv_i32(&mut kv_entries, "stt.cohere_v2.decoder.head_dim", 2);
+    kv_count += 1;
+    push_test_kv_i32(&mut kv_entries, "stt.cohere_v2.decoder.d_ff", 4);
+    kv_count += 1;
+    push_test_kv_f32(&mut kv_entries, "stt.cohere_v2.decoder.rms_norm_eps", 1e-5);
+    kv_count += 1;
+    push_test_kv_f32(
+        &mut kv_entries,
+        "stt.cohere_v2.decoder.rope_theta",
+        10_000.0,
+    );
+    kv_count += 1;
+    push_test_kv_i32(&mut kv_entries, "stt.cohere_v2.decoder.vocab_size", 8);
+    kv_count += 1;
+    push_test_kv_i32(&mut kv_entries, "stt.cohere_v2.generation.max_length", 8);
+    kv_count += 1;
+    push_test_kv_i32(&mut kv_entries, "tokenizer.ggml.eos_token_id", 3);
+    kv_count += 1;
+    push_test_kv_i32_array(
+        &mut kv_entries,
+        "stt.cohere_v2.prompt.prefix_token_ids",
+        &[0, 1],
+    );
+    kv_count += 1;
+    push_test_kv_str_array(
+        &mut kv_entries,
+        "stt.cohere_v2.prompt.languages",
+        &["en", "zh"],
+    );
+    kv_count += 1;
+    push_test_kv_i32_array(
+        &mut kv_entries,
+        "stt.cohere_v2.prompt.language_token_ids",
+        &[4, 5],
+    );
+    kv_count += 1;
+    push_test_kv_i32(
+        &mut kv_entries,
+        "stt.cohere_v2.prompt.auto_language_token_id",
+        6,
+    );
+    kv_count += 1;
+    push_test_kv_str_array(
+        &mut kv_entries,
+        "stt.cohere_v2.prompt.transcript_styles",
+        &["verbatim", "clean"],
+    );
+    kv_count += 1;
+    push_test_kv_i32_array(
+        &mut kv_entries,
+        "stt.cohere_v2.prompt.transcript_style_token_ids",
+        &[1, 2],
+    );
+    kv_count += 1;
+    push_test_kv_str_array(&mut kv_entries, "stt.cohere_v2.no_space_languages", &["zh"]);
+    kv_count += 1;
+    push_test_kv_f32(&mut kv_entries, "stt.cohere_v2.chunk.max_audio_clip_s", 1.0);
+    kv_count += 1;
+    push_test_kv_f32(&mut kv_entries, "stt.cohere_v2.chunk.overlap_s", 0.2);
+    kv_count += 1;
+    push_test_kv_i32(
+        &mut kv_entries,
+        "stt.cohere_v2.chunk.energy_window_samples",
+        160,
+    );
+    kv_count += 1;
+    push_test_kv_i32(&mut kv_entries, "stt.frontend.sample_rate", 16_000);
+    kv_count += 1;
+    push_test_kv_i32(&mut kv_entries, "stt.frontend.n_fft", 64);
+    kv_count += 1;
+    push_test_kv_i32(&mut kv_entries, "stt.frontend.win_length", 32);
+    kv_count += 1;
+    push_test_kv_i32(&mut kv_entries, "stt.frontend.hop_length", 16);
+    kv_count += 1;
+    push_test_kv_f32(&mut kv_entries, "stt.frontend.pre_emphasis", 0.97);
+    kv_count += 1;
+    push_test_kv_str_array(
+        &mut kv_entries,
+        "tokenizer.ggml.tokens",
+        &[
+            "<pad>",
+            "<bos>",
+            "<style>",
+            "<|endoftext|>",
+            "<|en|>",
+            "<|zh|>",
+            "<|unklang|>",
+            "\u{2581}hello",
+        ],
+    );
+    kv_count += 1;
+    push_test_kv_i32_array(
+        &mut kv_entries,
+        "tokenizer.ggml.token_type",
+        &[3, 3, 3, 3, 3, 3, 3, 1],
+    );
+    kv_count += 1;
+    let mut tensors: Vec<(String, Vec<u64>, Vec<f32>)> = Vec::new();
+    let mut mel_fb: Vec<f32> = vec![0.0; 33 * 4];
+    mel_fb[1] = 1.0;
+    mel_fb[33 + 2] = 1.0;
+    mel_fb[66 + 3] = 1.0;
+    mel_fb[99 + 4] = 1.0;
+    tensors.push(("frontend.mel_filterbank".to_string(), vec![33, 4], mel_fb));
+    push_test_synth_tensor(&mut tensors, "frontend.window", &[32], 1.0);
+    push_test_synth_tensor(
+        &mut tensors,
+        "enc.pre_encode.conv.0.weight",
+        &[3, 3, 1, 2],
+        0.05,
+    );
+    push_test_synth_tensor(&mut tensors, "enc.pre_encode.conv.0.bias", &[2], 0.0);
+    push_test_synth_tensor(
+        &mut tensors,
+        "enc.pre_encode.conv.2.weight",
+        &[3, 3, 1, 2],
+        0.05,
+    );
+    push_test_synth_tensor(&mut tensors, "enc.pre_encode.conv.2.bias", &[2], 0.0);
+    push_test_synth_tensor(
+        &mut tensors,
+        "enc.pre_encode.conv.3.weight",
+        &[1, 1, 2, 2],
+        0.05,
+    );
+    push_test_synth_tensor(&mut tensors, "enc.pre_encode.conv.3.bias", &[2], 0.0);
+    push_test_synth_tensor(
+        &mut tensors,
+        "enc.pre_encode.conv.5.weight",
+        &[3, 3, 1, 2],
+        0.05,
+    );
+    push_test_synth_tensor(&mut tensors, "enc.pre_encode.conv.5.bias", &[2], 0.0);
+    push_test_synth_tensor(
+        &mut tensors,
+        "enc.pre_encode.conv.6.weight",
+        &[1, 1, 2, 2],
+        0.05,
+    );
+    push_test_synth_tensor(&mut tensors, "enc.pre_encode.conv.6.bias", &[2], 0.0);
+    push_test_synth_tensor(&mut tensors, "enc.pre_encode.out.weight", &[2, 4], 0.05);
+    push_test_synth_tensor(&mut tensors, "enc.pre_encode.out.bias", &[4], 0.0);
+    push_test_synth_tensor(&mut tensors, "enc.blocks.0.norm_ff1.weight", &[4], 1.0);
+    push_test_synth_tensor(
+        &mut tensors,
+        "enc.blocks.0.ff1.gate_proj.weight",
+        &[4, 4],
+        0.05,
+    );
+    push_test_synth_tensor(&mut tensors, "enc.blocks.0.ff1.gate_proj.bias", &[4], 0.0);
+    push_test_synth_tensor(
+        &mut tensors,
+        "enc.blocks.0.ff1.up_proj.weight",
+        &[4, 4],
+        0.05,
+    );
+    push_test_synth_tensor(&mut tensors, "enc.blocks.0.ff1.up_proj.bias", &[4], 0.0);
+    push_test_synth_tensor(
+        &mut tensors,
+        "enc.blocks.0.ff1.down_proj.weight",
+        &[4, 4],
+        0.05,
+    );
+    push_test_synth_tensor(&mut tensors, "enc.blocks.0.ff1.down_proj.bias", &[4], 0.0);
+    push_test_synth_tensor(&mut tensors, "enc.blocks.0.norm_attn.weight", &[4], 1.0);
+    push_test_synth_tensor(
+        &mut tensors,
+        "enc.blocks.0.attn.linear_q.weight",
+        &[4, 4],
+        0.05,
+    );
+    push_test_synth_tensor(
+        &mut tensors,
+        "enc.blocks.0.attn.linear_k.weight",
+        &[4, 4],
+        0.05,
+    );
+    push_test_synth_tensor(
+        &mut tensors,
+        "enc.blocks.0.attn.linear_v.weight",
+        &[4, 4],
+        0.05,
+    );
+    push_test_synth_tensor(
+        &mut tensors,
+        "enc.blocks.0.attn.linear_out.weight",
+        &[4, 4],
+        0.05,
+    );
+    push_test_synth_tensor(&mut tensors, "enc.blocks.0.attn.linear_out.bias", &[4], 0.0);
+    push_test_synth_tensor(&mut tensors, "enc.blocks.0.attn.q_norm.weight", &[2], 1.0);
+    push_test_synth_tensor(&mut tensors, "enc.blocks.0.attn.k_norm.weight", &[2], 1.0);
+    push_test_synth_tensor(&mut tensors, "enc.blocks.0.norm_conv.weight", &[4], 1.0);
+    push_test_synth_tensor(
+        &mut tensors,
+        "enc.blocks.0.conv.pointwise1.weight",
+        &[4, 8],
+        0.05,
+    );
+    push_test_synth_tensor(&mut tensors, "enc.blocks.0.conv.pointwise1.bias", &[8], 0.0);
+    push_test_synth_tensor(
+        &mut tensors,
+        "enc.blocks.0.conv.depthwise.weight",
+        &[3, 1, 4],
+        0.05,
+    );
+    push_test_synth_tensor(&mut tensors, "enc.blocks.0.conv.depthwise.bias", &[4], 0.0);
+    push_test_synth_tensor(&mut tensors, "enc.blocks.0.conv.bn.weight", &[4], 1.0);
+    push_test_synth_tensor(&mut tensors, "enc.blocks.0.conv.bn.bias", &[4], 0.0);
+    push_test_synth_tensor(&mut tensors, "enc.blocks.0.conv.bn.running_mean", &[4], 0.0);
+    push_test_synth_tensor(&mut tensors, "enc.blocks.0.conv.bn.running_var", &[4], 1.0);
+    push_test_synth_tensor(
+        &mut tensors,
+        "enc.blocks.0.conv.pointwise2.weight",
+        &[4, 4],
+        0.05,
+    );
+    push_test_synth_tensor(&mut tensors, "enc.blocks.0.conv.pointwise2.bias", &[4], 0.0);
+    push_test_synth_tensor(&mut tensors, "enc.blocks.0.norm_ff2.weight", &[4], 1.0);
+    push_test_synth_tensor(
+        &mut tensors,
+        "enc.blocks.0.ff2.gate_proj.weight",
+        &[4, 4],
+        0.05,
+    );
+    push_test_synth_tensor(&mut tensors, "enc.blocks.0.ff2.gate_proj.bias", &[4], 0.0);
+    push_test_synth_tensor(
+        &mut tensors,
+        "enc.blocks.0.ff2.up_proj.weight",
+        &[4, 4],
+        0.05,
+    );
+    push_test_synth_tensor(&mut tensors, "enc.blocks.0.ff2.up_proj.bias", &[4], 0.0);
+    push_test_synth_tensor(
+        &mut tensors,
+        "enc.blocks.0.ff2.down_proj.weight",
+        &[4, 4],
+        0.05,
+    );
+    push_test_synth_tensor(&mut tensors, "enc.blocks.0.ff2.down_proj.bias", &[4], 0.0);
+    push_test_synth_tensor(&mut tensors, "enc.final_norm.weight", &[4], 1.0);
+    push_test_synth_tensor(&mut tensors, "enc_dec_proj.weight", &[4, 4], 0.05);
+    let mut dec_embed: Vec<f32> = vec![0.01; 4 * 8];
+    dec_embed[3 * 4] = 2.0;
+    dec_embed[7 * 4 + 1] = 2.5;
+    tensors.push(("dec.embed.token.weight".to_string(), vec![4, 8], dec_embed));
+    push_test_synth_tensor(&mut tensors, "dec.blocks.0.norm_self.weight", &[4], 1.0);
+    push_test_synth_tensor(
+        &mut tensors,
+        "dec.blocks.0.self_attn.q.weight",
+        &[4, 4],
+        0.05,
+    );
+    push_test_synth_tensor(
+        &mut tensors,
+        "dec.blocks.0.self_attn.k.weight",
+        &[4, 2],
+        0.05,
+    );
+    push_test_synth_tensor(
+        &mut tensors,
+        "dec.blocks.0.self_attn.v.weight",
+        &[4, 2],
+        0.05,
+    );
+    push_test_synth_tensor(
+        &mut tensors,
+        "dec.blocks.0.self_attn.out.weight",
+        &[4, 4],
+        0.05,
+    );
+    push_test_synth_tensor(
+        &mut tensors,
+        "dec.blocks.0.self_attn.q_norm.weight",
+        &[2],
+        1.0,
+    );
+    push_test_synth_tensor(
+        &mut tensors,
+        "dec.blocks.0.self_attn.k_norm.weight",
+        &[2],
+        1.0,
+    );
+    push_test_synth_tensor(&mut tensors, "dec.blocks.0.norm_cross.weight", &[4], 1.0);
+    push_test_synth_tensor(
+        &mut tensors,
+        "dec.blocks.0.cross_attn.q.weight",
+        &[4, 4],
+        0.05,
+    );
+    push_test_synth_tensor(
+        &mut tensors,
+        "dec.blocks.0.cross_attn.k.weight",
+        &[4, 4],
+        0.05,
+    );
+    push_test_synth_tensor(
+        &mut tensors,
+        "dec.blocks.0.cross_attn.v.weight",
+        &[4, 4],
+        0.05,
+    );
+    push_test_synth_tensor(
+        &mut tensors,
+        "dec.blocks.0.cross_attn.out.weight",
+        &[4, 4],
+        0.05,
+    );
+    push_test_synth_tensor(
+        &mut tensors,
+        "dec.blocks.0.cross_attn.q_norm.weight",
+        &[2],
+        1.0,
+    );
+    push_test_synth_tensor(
+        &mut tensors,
+        "dec.blocks.0.cross_attn.k_norm.weight",
+        &[2],
+        1.0,
+    );
+    push_test_synth_tensor(&mut tensors, "dec.blocks.0.norm_ff.weight", &[4], 1.0);
+    push_test_synth_tensor(
+        &mut tensors,
+        "dec.blocks.0.ffn.gate_proj.weight",
+        &[4, 4],
+        0.05,
+    );
+    push_test_synth_tensor(
+        &mut tensors,
+        "dec.blocks.0.ffn.up_proj.weight",
+        &[4, 4],
+        0.05,
+    );
+    push_test_synth_tensor(
+        &mut tensors,
+        "dec.blocks.0.ffn.down_proj.weight",
+        &[4, 4],
+        0.05,
+    );
+    push_test_synth_tensor(&mut tensors, "dec.final_norm.weight", &[4], 1.0);
+    let mut out: Vec<u8> = Vec::new();
+    out.extend_from_slice(b"GGUF");
+    out.extend_from_slice(&3u32.to_le_bytes());
+    out.extend_from_slice(&(tensors.len() as u64).to_le_bytes());
+    out.extend_from_slice(&kv_count.to_le_bytes());
+    out.extend_from_slice(&kv_entries);
+    let mut rel_off: u64 = 0;
+    let mut data_blob: Vec<u8> = Vec::new();
+    for (name, dims, values) in tensors.iter() {
+        push_test_gguf_str(&mut out, name);
+        out.extend_from_slice(&(dims.len() as u32).to_le_bytes());
+        for d in dims {
+            out.extend_from_slice(&d.to_le_bytes());
+        }
+        out.extend_from_slice(&0u32.to_le_bytes());
+        out.extend_from_slice(&rel_off.to_le_bytes());
+        for v in values {
+            data_blob.extend_from_slice(&v.to_le_bytes());
+        }
+        let rem: usize = data_blob.len() % 32;
+        if rem != 0 {
+            data_blob.resize(data_blob.len() + (32 - rem), 0);
+        }
+        rel_off = data_blob.len() as u64;
+    }
+    let hdr_rem: usize = out.len() % 32;
+    if hdr_rem != 0 {
+        out.resize(out.len() + (32 - hdr_rem), 0);
+    }
+    out.extend_from_slice(&data_blob);
+    out
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn voice_local_stt_synthetic_gguf_cache_and_engine_e2e() {
+    let gguf_bytes: Vec<u8> = build_synthetic_local_stt_gguf();
+    let short_pcm: Vec<f32> = (0..1_600)
+        .map(|i: usize| ((i as f32) * 0.05).sin() * 0.25)
+        .collect();
+    let mut pcm16: Vec<u8> = Vec::with_capacity(short_pcm.len() * 2);
+    for s in short_pcm.iter() {
+        pcm16.extend_from_slice(&((s * 16_000.0) as i16).to_le_bytes());
+    }
+    let wav_bytes: Vec<u8> = encode_pcm_le_to_wav_bytes(16_000, &pcm16);
+    let dir: PathBuf = make_temp_dir("cohere-synth-e2e");
+    let spec: BuiltInVoiceModelSpec =
+        VoiceEngineHandle::find_model_spec(VOICE_MODEL_ID_COHERE_TRANSCRIBE_NANO).unwrap();
+    let model_dir: PathBuf = dir.join(VOICE_MODEL_ID_COHERE_TRANSCRIBE_NANO);
+    fs::create_dir_all(&model_dir).unwrap();
+    let model_path: PathBuf = model_dir.join(spec.get_filename().as_str());
+    fs::write(&model_path, &gguf_bytes).unwrap();
+    let wav_path: PathBuf = dir.join("clip.wav");
+    fs::write(&wav_path, &wav_bytes).unwrap();
+    let cached1: Arc<LocalSttModel> = LocalSttModel::load_cached_path(&model_path).unwrap();
+    let cached2: Arc<LocalSttModel> = LocalSttModel::load_cached_path(&model_path).unwrap();
+    assert!(Arc::ptr_eq(&cached1, &cached2));
+    let opts: LocalSttOptions =
+        LocalSttOptions::new("en-US".to_string(), SttTranscriptStyle::Clean);
+    assert!(LocalSttModel::transcribe_wav_file(&model_path, &wav_path, &opts).is_ok());
+    assert!(LocalSttModel::from_gguf_path(&dir.join("missing.gguf")).is_err());
+    let handle: VoiceEngineHandle = VoiceEngineHandle::new(VoiceConfig::default(), dir.clone());
+    assert!(handle.has_local_stt_capi_ready());
+    let res: VoiceTranscriptionResult = handle.transcribe_audio_file(&wav_path).unwrap();
+    assert_eq!(
+        res.get_model_id().as_str(),
+        VOICE_MODEL_ID_COHERE_TRANSCRIBE_NANO
+    );
+    assert_eq!(
+        res.get_backend_label().as_str(),
+        VOICE_BACKEND_LOCAL_COHERE_STT
+    );
+    let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn voice_local_stt_model_discovery_and_capi_readiness_branches() {
+    let dir: PathBuf = make_temp_dir("cohere-discovery-cov");
+    let spec: BuiltInVoiceModelSpec =
+        VoiceEngineHandle::find_model_spec(VOICE_MODEL_ID_COHERE_TRANSCRIBE_NANO).unwrap();
+    let nested_dir: PathBuf = dir.join(VOICE_MODEL_ID_COHERE_TRANSCRIBE_NANO);
+    fs::create_dir_all(&nested_dir).unwrap();
+    let alt_gguf: PathBuf = nested_dir.join("alt-cohere.gguf");
+    fs::write(&alt_gguf, b"GGUF").unwrap();
+    let found: PathBuf = resolve_voice_model_path(&dir, &spec);
+    assert_eq!(found, alt_gguf);
+    assert!(!bundled_voice_model_search_dirs().is_empty());
+    let empty_dir: PathBuf = make_temp_dir("cohere-capi-branches");
+    let h_missing: VoiceEngineHandle =
+        VoiceEngineHandle::new(VoiceConfig::default(), empty_dir.clone());
+    let _: bool = h_missing.has_local_stt_capi_ready();
+    let mut sv_cfg: VoiceConfig = VoiceConfig::default();
+    let _: &mut VoiceConfig =
+        sv_cfg.set_active_stt_model_id(VOICE_MODEL_ID_SENSEVOICE_SMALL.to_string());
+    let h_sv: VoiceEngineHandle = VoiceEngineHandle::new(sv_cfg, empty_dir.clone());
+    let _: bool = h_sv.has_local_stt_capi_ready();
+    let mut unk_cfg: VoiceConfig = VoiceConfig::default();
+    let _: &mut VoiceConfig = unk_cfg.set_active_stt_model_id("nonexistent-stt".to_string());
+    let h_unk: VoiceEngineHandle = VoiceEngineHandle::new(unk_cfg, empty_dir.clone());
+    let _: bool = h_unk.has_local_stt_capi_ready();
+    let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&empty_dir);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn voice_local_stt_real_en_and_zh_fixtures_when_present() {
+    let spec: BuiltInVoiceModelSpec =
+        VoiceEngineHandle::find_model_spec(VOICE_MODEL_ID_COHERE_TRANSCRIBE_NANO).unwrap();
+    let model_path: PathBuf = default_voice_models_dir()
+        .join(VOICE_MODEL_ID_COHERE_TRANSCRIBE_NANO)
+        .join(spec.get_filename().as_str());
+    let Ok(en_wav_str) = env::var("EUV_COHERE_TEST_EN_WAV") else {
+        return;
+    };
+    let Ok(zh_wav_str) = env::var("EUV_COHERE_TEST_ZH_WAV") else {
+        return;
+    };
+    let en_wav: PathBuf = PathBuf::from(en_wav_str);
+    let zh_wav: PathBuf = PathBuf::from(zh_wav_str);
+    if !model_path.is_file() || !en_wav.is_file() || !zh_wav.is_file() {
+        return;
+    }
+    let model: LocalSttModel = LocalSttModel::from_gguf_path(&model_path).unwrap();
+    assert_eq!(model.supported_languages().len(), 14);
+    let en_opts: LocalSttOptions =
+        LocalSttOptions::new("en-US".to_string(), SttTranscriptStyle::Verbatim);
+    let zh_opts: LocalSttOptions =
+        LocalSttOptions::new("zh-CN".to_string(), SttTranscriptStyle::Verbatim);
+    let en_bytes: Vec<u8> = fs::read(&en_wav).unwrap();
+    let en_text: String = model.transcribe_wav_bytes(&en_bytes, &en_opts).unwrap();
+    let zh_bytes: Vec<u8> = fs::read(&zh_wav).unwrap();
+    let zh_text: String = model.transcribe_wav_bytes(&zh_bytes, &zh_opts).unwrap();
+    let en_lower: String = en_text.to_ascii_lowercase();
+    assert!(en_lower.contains("congress"));
+    assert!(en_lower.contains("2005"));
+    assert!(en_lower.contains("fbi"));
+    assert!(zh_text.contains("恐龙"));
+    assert!(zh_text.contains("羽毛"));
+}

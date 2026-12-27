@@ -588,7 +588,7 @@ fn slash_commands_and_client_control_actions_cover_state_transitions_determinist
     }
     let _: Value = state
         .execute_client_control_action(ClientControlAction::SetTheme {
-            scheme: Some("nord".to_string()),
+            scheme: Some("linear".to_string()),
             mode: Some("dark".to_string()),
         })
         .unwrap();
@@ -667,5 +667,187 @@ fn slash_commands_and_client_control_actions_cover_state_transitions_determinist
         })
         .unwrap();
     let _: FrameStats = settle_app_animations(&mut app);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn card_header_and_action_rows_stay_single_line_across_schedules_skills_models_and_plugins() {
+    let _guard: MutexGuard<'_, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("single-line-card-rows");
+    seed_sample_workspace(&ws);
+    let home: PathBuf = ws.join("isolated-home");
+    fs::create_dir_all(&home).unwrap();
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::Linux,
+        RenderMode::Software,
+        1280,
+        800,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
+    state.set_ui_locale(AppLocale::En);
+    let _: ScheduledAgentTask = state
+        .add_scheduled_task("Nightly Health Check", "/status", 300)
+        .unwrap();
+    let mut store: ModelConfigStore = state.get_model_store().get_untracked();
+    let profile: ModelProviderProfile = ModelProviderProfile::new(
+        "m-single-line".to_string(),
+        "Single Line Model".to_string(),
+        ProviderWireApi::OpenAiChat,
+        "https://api.openai.com/v1".to_string(),
+        "sk-test-single-line".to_string(),
+        "gpt-4.1".to_string(),
+    );
+    store.upsert_profile(profile, true).unwrap();
+    let _: bool = state.get_model_store().set(store);
+    state.select_plugin_view(VIEW_ID_BUILTIN_SCHEDULES);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let sched_title_pt: (f32, f32) =
+        find_button_center_by_text(&app, "Nightly Health Check").expect("schedule title");
+    let sched_run_pt: (f32, f32) =
+        find_button_center_by_text(&app, t(AppLocale::En, I18N_KEY_SCHEDULES_BTN_RUN))
+            .expect("schedule run button");
+    let sched_pause_pt: (f32, f32) =
+        find_button_center_by_text(&app, t(AppLocale::En, I18N_KEY_SCHEDULES_BTN_PAUSE))
+            .expect("schedule pause button");
+    let sched_del_pt: (f32, f32) =
+        find_button_center_by_text(&app, t(AppLocale::En, I18N_KEY_SCHEDULES_BTN_DELETE))
+            .expect("schedule delete button");
+    assert!(
+        (sched_title_pt.1 - sched_run_pt.1).abs() <= 10.0,
+        "schedule header title y={} and run btn y={} must stay on one line",
+        sched_title_pt.1,
+        sched_run_pt.1
+    );
+    assert!(
+        (sched_run_pt.1 - sched_pause_pt.1).abs() <= 6.0
+            && (sched_run_pt.1 - sched_del_pt.1).abs() <= 6.0,
+        "schedule action buttons must stay aligned on one line"
+    );
+    assert!(collect_audit_errors(&app, "schedules-single-line").is_empty());
+    state.select_plugin_view(VIEW_ID_BUILTIN_SKILLS);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let skills_hdr_pt: (f32, f32) =
+        find_button_center_by_text(&app, t(AppLocale::En, I18N_KEY_SKILLS_MGR_TITLE))
+            .expect("skills manager title");
+    let skills_scope_pt: (f32, f32) =
+        find_button_center_by_text(&app, t(AppLocale::En, I18N_KEY_SKILLS_A11Y_TOGGLE_SCOPE))
+            .expect("skills scope toggle button");
+    let skills_refresh_pt: (f32, f32) =
+        find_button_center_by_text(&app, t(AppLocale::En, I18N_KEY_SKILLS_A11Y_REFRESH))
+            .expect("skills refresh button");
+    assert!(
+        (skills_hdr_pt.1 - skills_scope_pt.1).abs() <= 12.0
+            && (skills_hdr_pt.1 - skills_refresh_pt.1).abs() <= 12.0,
+        "skills manager header title y={}, scope y={}, refresh y={} must stay on one line",
+        skills_hdr_pt.1,
+        skills_scope_pt.1,
+        skills_refresh_pt.1
+    );
+    assert!(collect_audit_errors(&app, "skills-single-line").is_empty());
+    state.select_plugin_view(VIEW_ID_CORE_PLUGINS);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(collect_audit_errors(&app, "plugins-single-line").is_empty());
+    state.open_models_settings();
+    let _: FrameStats = settle_app_animations(&mut app);
+    let edit_pt: (f32, f32) =
+        find_button_center_by_text(&app, t(AppLocale::En, I18N_KEY_MODELS_BTN_EDIT))
+            .expect("model edit button");
+    let del_pt: (f32, f32) =
+        find_button_center_by_text(&app, t(AppLocale::En, I18N_KEY_MODELS_BTN_DELETE))
+            .expect("model delete button");
+    assert!(
+        (edit_pt.1 - del_pt.1).abs() <= 6.0,
+        "model row edit y={} and delete y={} must stay on one line",
+        edit_pt.1,
+        del_pt.1
+    );
+    assert!(collect_audit_errors(&app, "models-single-line").is_empty());
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn client_set_theme_and_update_preferences_validate_all_17_design_schemes() {
+    let ws: PathBuf = make_app_temp_dir("theme-scheme-validation");
+    let state: AgentClientState = AgentClientState::initialize(
+        ws.clone(),
+        Some(ws.clone()),
+        DevicePlatform::MacOs,
+        PermissionMode::AutoSafe,
+    );
+    let all_schemes: [DesignScheme; 17] = DesignScheme::all();
+    for scheme in all_schemes.iter() {
+        assert_eq!(
+            try_resolve_design_scheme_by_name(scheme.as_str()),
+            Some(*scheme)
+        );
+        let upper: String = format!("  {}  ", scheme.as_str().to_ascii_uppercase());
+        assert_eq!(try_resolve_design_scheme_by_name(&upper), Some(*scheme));
+    }
+    for invalid in ["nord", "catppuccin", "tokyo_night", "", "   "] {
+        assert_eq!(try_resolve_design_scheme_by_name(invalid), None);
+        assert_eq!(resolve_design_scheme_by_name(invalid), DesignScheme::Shadcn);
+    }
+    let ok_initial: Value = state
+        .execute_client_control_action(ClientControlAction::SetTheme {
+            scheme: Some("Linear".to_string()),
+            mode: Some("light".to_string()),
+        })
+        .unwrap();
+    assert_eq!(ok_initial["ok"], json!(true));
+    assert_eq!(ok_initial["design_scheme"], json!("linear"));
+    let err_theme: String = state
+        .execute_client_control_action(ClientControlAction::SetTheme {
+            scheme: Some("nord".to_string()),
+            mode: Some("dark".to_string()),
+        })
+        .unwrap_err();
+    assert!(err_theme.contains("nord"));
+    for scheme in all_schemes.iter() {
+        assert!(err_theme.contains(scheme.as_str()));
+    }
+    assert_eq!(
+        state
+            .get_user_preferences()
+            .get_untracked()
+            .get_design_scheme(),
+        "linear"
+    );
+    assert_eq!(
+        state.get_theme().get_mode().get_untracked(),
+        ThemeMode::Light
+    );
+    let mut bad_patch: ClientPreferencesPatch = ClientPreferencesPatch::default();
+    let _: &mut ClientPreferencesPatch =
+        bad_patch.set_design_scheme(Some("catppuccin".to_string()));
+    let err_prefs: String = state
+        .execute_client_control_action(ClientControlAction::UpdatePreferences(bad_patch))
+        .unwrap_err();
+    assert!(err_prefs.contains("catppuccin"));
+    for scheme in all_schemes.iter() {
+        assert!(err_prefs.contains(scheme.as_str()));
+    }
+    assert_eq!(
+        state
+            .get_user_preferences()
+            .get_untracked()
+            .get_design_scheme(),
+        "linear"
+    );
+    let mut good_patch: ClientPreferencesPatch = ClientPreferencesPatch::default();
+    let _: &mut ClientPreferencesPatch = good_patch.set_design_scheme(Some("supabase".to_string()));
+    let ok_prefs: Value = state
+        .execute_client_control_action(ClientControlAction::UpdatePreferences(good_patch))
+        .unwrap();
+    assert_eq!(ok_prefs["ok"], json!(true));
+    assert_eq!(
+        state
+            .get_user_preferences()
+            .get_untracked()
+            .get_design_scheme(),
+        "supabase"
+    );
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }

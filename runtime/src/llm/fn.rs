@@ -1462,6 +1462,28 @@ pub(crate) fn classify_agent_call(
             resolved.to_string(),
         );
     }
+    if tool_name == TOOL_MCP_INVOKE {
+        if let Ok(parsed) = from_str::<Value>(normalized_args_json)
+            && let Some(inner_tool) = parsed
+                .get(JKEY_TOOL)
+                .or_else(|| parsed.get(JKEY_NAME))
+                .and_then(|v: &Value| v.as_str())
+                .map(str::trim)
+                .filter(|s: &&str| !s.is_empty() && *s != TOOL_MCP_INVOKE)
+        {
+            let inner_args_json: String = match parsed.get(JKEY_ARGUMENTS) {
+                Some(Value::String(raw)) => raw.clone(),
+                Some(other) => to_string(other).unwrap_or_else(|_| LLM_EMPTY_JSON_OBJ.to_string()),
+                None => LLM_EMPTY_JSON_OBJ.to_string(),
+            };
+            return classify_agent_call(inner_tool, &inner_args_json, plugin_tools);
+        }
+        return (
+            AgentCallCategory::ToolCall,
+            CALL_SOURCE_BUILTIN.to_string(),
+            TOOL_MCP_INVOKE.to_string(),
+        );
+    }
     if let Some(rest) = tool_name.strip_prefix(MCP_TOOL_PREFIX_SINGLE) {
         let (srv, resolved): (&str, &str) = match rest.split_once('_') {
             Some((s, t)) if !s.trim().is_empty() && !t.trim().is_empty() => (s.trim(), t.trim()),
@@ -4439,6 +4461,77 @@ pub(crate) fn fetch_provider_models(
     Err(ERR_WASM_LLM_UNSUPPORTED.to_string())
 }
 
+/// Extracts an upstream HTTP status code from a formatted `Upstream HTTP <code> ...` error message.
+///
+/// # Arguments
+///
+/// - `&str` - Diagnostic error string returned by `send_http_with_retry` or provider helpers.
+///
+/// # Returns
+///
+/// - `Option<u16>` - Parsed HTTP status code (`100..=599`) when present.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub(crate) fn extract_http_status_from_error(err_msg: &str) -> Option<u16> {
+    let idx: usize = err_msg.find(LLM_ERR_UPSTREAM_HTTP_PREFIX)?;
+    let rest: &str = &err_msg[(idx + LLM_ERR_UPSTREAM_HTTP_PREFIX.len())..];
+    let digits: &str = rest.split_whitespace().next()?;
+    let code: u16 = digits.parse::<u16>().ok()?;
+    if (100..=599).contains(&code) {
+        Some(code)
+    } else {
+        None
+    }
+}
+
+/// Executes a minimal `POST /messages` connectivity probe for Anthropic-compatible gateways that reject or omit `GET /models`.
+///
+/// # Arguments
+///
+/// - `&ModelProviderProfile` - Target Anthropic-compatible provider profile.
+///
+/// # Returns
+///
+/// - `Result<u16, (u16, String)>` - Upstream HTTP status code on success, or `(parsed_http_status, diagnostic)` on failure.
+#[cfg(not(target_arch = "wasm32"))]
+fn probe_anthropic_messages_endpoint(profile: &ModelProviderProfile) -> Result<u16, (u16, String)> {
+    let base: String = profile.normalized_base_url();
+    let url: String = if base.ends_with(ANTHROPIC_V1_SUFFIX) {
+        format!("{base}{LLM_ANTHROPIC_MESSAGES_PATH}")
+    } else {
+        format!("{base}{LLM_ANTHROPIC_V1_MESSAGES_PATH}")
+    };
+    let body_val: Value = json_obj(vec![
+        (JKEY_MODEL, jstr(profile.get_model_id())),
+        (JKEY_MAX_TOKENS, Value::from(1u32)),
+        (
+            JKEY_MESSAGES,
+            Value::Array(vec![json_obj(vec![
+                (JKEY_ROLE, jstr(JVAL_USER)),
+                (JKEY_CONTENT, jstr(LLM_ANTHROPIC_PROBE_PING)),
+            ])]),
+        ),
+    ]);
+    let body_bytes: Vec<u8> = to_vec(&body_val)
+        .map_err(|err: Error| (0u16, format!("serialize probe body failed: {err}")))?;
+    let key: String = resolve_profile_api_key(profile);
+    let client: HttpClient = build_llm_http_client(LLM_PROBE_TIMEOUT_SECS);
+    let policy: HttpRetryPolicy = HttpRetryPolicy::default_api();
+    let cancel: AtomicBool = AtomicBool::new(false);
+    let resp: HttpResponse = send_http_with_retry(&policy, &cancel, &url, || {
+        let mut req: RequestBuilder = client.post(&url);
+        apply_request_headers(&mut req, profile, &key, true);
+        let _: &mut RequestBuilder = req.body(body_bytes.clone());
+        req.send()
+    })
+    .map_err(|err: String| {
+        let status: u16 = extract_http_status_from_error(&err).unwrap_or(0);
+        (status, err)
+    })?;
+    let status_u16: u16 = u16::try_from(resp.get_status_code()).unwrap_or(200);
+    Ok(status_u16)
+}
+
 /// Tests connectivity and authentication against `profile`, returning HTTP status, round-trip latency, and discovered model count.
 ///
 /// # Arguments
@@ -4470,8 +4563,39 @@ pub(crate) fn test_provider_connection(
             )
         }
         Err(err_msg) => {
+            let status_code: u16 = extract_http_status_from_error(&err_msg).unwrap_or(0);
+            if profile.get_wire_api() == ProviderWireApi::AnthropicMessages
+                && LLM_ANTHROPIC_PROBE_FALLBACK_STATUSES.contains(&status_code)
+            {
+                match probe_anthropic_messages_endpoint(profile) {
+                    Ok(probe_status) => {
+                        let latency_ms: u64 = started.elapsed().as_millis() as u64;
+                        return ModelConnectionTestResult::new(
+                            true,
+                            probe_status,
+                            latency_ms,
+                            1,
+                            format!(
+                                "Connected to {} via /messages probe ({latency_ms}ms · model `{}`)",
+                                profile.get_name(),
+                                profile.get_model_id()
+                            ),
+                        );
+                    }
+                    Err((probe_status, probe_err)) => {
+                        let latency_ms: u64 = started.elapsed().as_millis() as u64;
+                        return ModelConnectionTestResult::new(
+                            false,
+                            probe_status,
+                            latency_ms,
+                            0,
+                            probe_err,
+                        );
+                    }
+                }
+            }
             let latency_ms: u64 = started.elapsed().as_millis() as u64;
-            ModelConnectionTestResult::new(false, 0, latency_ms, 0, err_msg)
+            ModelConnectionTestResult::new(false, status_code, latency_ms, 0, err_msg)
         }
     }
 }
@@ -6206,6 +6330,9 @@ pub(crate) fn build_provider_request_payload_with_scope(
                 (JKEY_MAX_TOKENS, Value::from(max_tokens)),
                 (JKEY_MESSAGES, Value::Array(wire_msgs)),
             ];
+            if profile.get_reasoning_effort() == ReasoningEffort::Default {
+                body_entries.push((JKEY_TEMPERATURE, Value::from(profile.get_temperature())));
+            }
             if !anth_tools.is_empty() {
                 body_entries.push((JKEY_TOOLS, Value::Array(anth_tools)));
             }

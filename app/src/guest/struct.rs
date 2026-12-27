@@ -30,6 +30,13 @@ pub struct AgentHotSwapStateV1 {
     /// Active host-managed realtime voice call stream handle (`0` when idle) for zero-drop stream reattachment.
     #[get(type(copy))]
     pub(crate) active_voice_call_stream_id: u64,
+    /// Preserved vertical scroll offset of the active chat stream in logical pixels.
+    #[get(type(copy))]
+    pub(crate) chat_scroll_offset: f32,
+    /// Canonical wire key of the topmost active modal or drawer overlay (empty when none is open).
+    pub(crate) active_overlay: String,
+    /// Semantic focus target identifier preserved across full-app hot-swaps (e.g. `"composer"`).
+    pub(crate) focused_target: String,
 }
 
 /// Full-App Dynamic WASM ABI v2 guest implementation mounting the complete real `euv-agent` `App` and `AgentClientState`.

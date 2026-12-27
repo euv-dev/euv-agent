@@ -195,7 +195,7 @@ def render_info_plist(version: str, build_number: str, bundle_id: str) -> str:
     <key>NSCameraUsageDescription</key><string>Camera access enables live multimodal visual assistance and QR code pairing.</string>
     <key>NSPhotoLibraryUsageDescription</key><string>Photo Library access lets you attach images and media files to Euv Agent prompts.</string>
     <key>NSPhotoLibraryAddUsageDescription</key><string>Photo Library write access lets Euv Agent save exported images and screenshots.</string>
-    <key>NSLocalNetworkUsageDescription</key><string>Local network access connects Euv Agent to your paired local PC and LAN peers.</string>
+    <key>NSLocalNetworkUsageDescription</key><string>Local network access connects Euv Agent to your paired local device and LAN peers.</string>
     <key>NSBluetoothAlwaysUsageDescription</key><string>Bluetooth access supports audio headsets and nearby device connectivity.</string>
     <key>NSBluetoothPeripheralUsageDescription</key><string>Bluetooth peripheral access supports nearby audio and accessory connectivity.</string>
     <key>NSLocationWhenInUseUsageDescription</key><string>Location access supports local context, Wi-Fi discovery, and user-requested tools.</string>

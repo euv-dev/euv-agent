@@ -4577,6 +4577,47 @@ fn omni_error_json(message: &str) -> String {
     to_string(&payload).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string())
 }
 
+/// Validates outbound HTTP omni tool egress against the active [`SandboxNetworkPolicy`].
+///
+/// # Arguments
+///
+/// - `&SandboxEngine` - Active sandbox engine providing the effective network policy.
+/// - `&str` - Invoked outbound HTTP omni tool name (`web_search`, `web_fetch`, or `http_request_call`).
+/// - `&str` - Target HTTP or HTTPS URL whose host must satisfy the active network policy.
+///
+/// # Returns
+///
+/// - `Result<(), String>` - `Ok(())` when egress is permitted, or an actionable denial diagnostic.
+pub(crate) fn check_omni_network_egress(
+    sandbox: &SandboxEngine,
+    tool_name: &str,
+    target_url: &str,
+) -> Result<(), String> {
+    let network: SandboxNetworkPolicy = sandbox.policy().effective_network();
+    match &network {
+        SandboxNetworkPolicy::AllowAll => Ok(()),
+        SandboxNetworkPolicy::DenyAll => {
+            Err(format!("{tool_name} blocked: {ERR_OMNI_NETWORK_DENIED}"))
+        }
+        SandboxNetworkPolicy::LoopbackOnly | SandboxNetworkPolicy::AllowHosts(_) => {
+            let trimmed: &str = target_url.trim();
+            let Some(host) = extract_url_host(trimmed) else {
+                return Err(format!(
+                    "{tool_name} blocked: {ERR_OMNI_NETWORK_HOST_MISSING}"
+                ));
+            };
+            if network.allows_host(&host) {
+                Ok(())
+            } else {
+                Err(format!(
+                    "{tool_name} blocked: egress host `{host}` is denied by sandbox network policy ({})",
+                    network.as_label()
+                ))
+            }
+        }
+    }
+}
+
 /// Dispatches any of the 14 built-in omni-agent tools against `engine` and `memory_store`, returning `None` for non-omni tools so callers can integrate in a single hook.
 ///
 /// # Arguments
@@ -4616,21 +4657,29 @@ pub(crate) fn try_execute_omni_tool(
                 .unwrap_or(DEFAULT_WEB_SEARCH_MAX_RESULTS);
             let endpoint: Option<&str> =
                 args.get(OMNI_KEY_ENDPOINT).and_then(|v: &Value| v.as_str());
-            match execute_web_search(query, max_results, endpoint) {
-                Ok(hits) => {
-                    let payload: Value = omni_json_obj(vec![
-                        (OMNI_KEY_OK, Value::Bool(true)),
+            let target_url: &str = endpoint
+                .map(str::trim)
+                .filter(|s: &&str| !s.is_empty())
+                .unwrap_or(DEFAULT_WEB_SEARCH_ENDPOINT);
+            if let Err(err) = check_omni_network_egress(&sandbox, TOOL_WEB_SEARCH, target_url) {
+                (omni_error_json(&err), false)
+            } else {
+                match execute_web_search(query, max_results, endpoint) {
+                    Ok(hits) => {
+                        let payload: Value = omni_json_obj(vec![
+                            (OMNI_KEY_OK, Value::Bool(true)),
+                            (
+                                OMNI_KEY_RESULTS,
+                                to_value(&hits).unwrap_or(Value::Array(Vec::new())),
+                            ),
+                        ]);
                         (
-                            OMNI_KEY_RESULTS,
-                            to_value(&hits).unwrap_or(Value::Array(Vec::new())),
-                        ),
-                    ]);
-                    (
-                        to_string(&payload).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
-                        false,
-                    )
+                            to_string(&payload).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
+                            false,
+                        )
+                    }
+                    Err(err) => (omni_error_json(&err), false),
                 }
-                Err(err) => (omni_error_json(&err), false),
             }
         }
         TOOL_WEB_FETCH => {
@@ -4643,12 +4692,16 @@ pub(crate) fn try_execute_omni_tool(
                 .and_then(|v: &Value| v.as_u64())
                 .map(|n: u64| n as usize)
                 .unwrap_or(DEFAULT_WEB_FETCH_MAX_CHARS);
-            match execute_web_fetch(url, max_chars) {
-                Ok(res) => (
-                    to_string(&res).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
-                    false,
-                ),
-                Err(err) => (omni_error_json(&err), false),
+            if let Err(err) = check_omni_network_egress(&sandbox, TOOL_WEB_FETCH, url) {
+                (omni_error_json(&err), false)
+            } else {
+                match execute_web_fetch(url, max_chars) {
+                    Ok(res) => (
+                        to_string(&res).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
+                        false,
+                    ),
+                    Err(err) => (omni_error_json(&err), false),
+                }
             }
         }
         TOOL_GIT_STATUS => match execute_git_status_with_sandbox(&sandbox, &ws_root) {
@@ -5013,12 +5066,16 @@ pub(crate) fn try_execute_omni_tool(
             }
             let body: Option<&Value> = args.get(OMNI_KEY_BODY);
             let perm_mode: PermissionMode = engine.device_info().get_permission_mode();
-            match execute_http_request_call(method, url, &hdrs, body, perm_mode) {
-                Ok(payload) => (
-                    to_string(&payload).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
-                    false,
-                ),
-                Err(err) => (omni_error_json(&err), false),
+            if let Err(err) = check_omni_network_egress(&sandbox, TOOL_HTTP_REQUEST_CALL, url) {
+                (omni_error_json(&err), false)
+            } else {
+                match execute_http_request_call(method, url, &hdrs, body, perm_mode) {
+                    Ok(payload) => (
+                        to_string(&payload).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
+                        false,
+                    ),
+                    Err(err) => (omni_error_json(&err), false),
+                }
             }
         }
         TOOL_SPEAK_TEXT => {

@@ -2218,7 +2218,7 @@ impl VoiceEngineHandle {
         #[cfg(target_arch = "wasm32")]
         {
             let _: &Self = self;
-            CohereTranscribeModel::is_wasm_cached_ready()
+            LocalSttModel::is_cached_ready()
         }
     }
 

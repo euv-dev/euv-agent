@@ -5406,12 +5406,11 @@ fn mount_reasoning_card(
         body_text_for_build.set(Some(reasoning_text_node));
         scroll_node_for_build.set(Some(reasoning_scroll_node));
         if let Some((ref scroll_key, ref scroll_map)) = scroll_for_build {
-            let saved_pt_opt: Option<Point> = {
-                scroll_map
-                    .borrow()
-                    .get(scroll_key)
-                    .map(|(_, pt): &(NodeId, Point)| *pt)
-            };
+            let saved_pt_opt: Option<Point> = scroll_map.try_borrow().ok().and_then(
+                |map: Ref<'_, BTreeMap<String, (NodeId, Point)>>| {
+                    map.get(scroll_key).map(|(_, pt): &(NodeId, Point)| *pt)
+                },
+            );
             let mut ctx_s: Context = Context::current();
             if let Some(saved_pt) = saved_pt_opt
                 && (saved_pt.get_x() > 0.0 || saved_pt.get_y() > 0.0)
@@ -5424,10 +5423,9 @@ fn mount_reasoning_card(
                 );
             }
             let initial_pt: Point = saved_pt_opt.unwrap_or_default();
-            {
-                let _: Option<(NodeId, Point)> = scroll_map
-                    .borrow_mut()
-                    .insert(scroll_key.clone(), (reasoning_scroll_node, initial_pt));
+            if let Ok(mut map) = scroll_map.try_borrow_mut() {
+                let _: Option<(NodeId, Point)> =
+                    map.insert(scroll_key.clone(), (reasoning_scroll_node, initial_pt));
             }
             let scene_for_scroll: SceneHandle = ctx_s.get_scene().clone();
             let map_for_scroll: ReasoningScrollMap = Rc::clone(scroll_map);
@@ -5441,9 +5439,10 @@ fn mount_reasoning_card(
                     },
                     Point::default(),
                 );
-                let _: Option<(NodeId, Point)> = map_for_scroll
-                    .borrow_mut()
-                    .insert(key_for_scroll.clone(), (reasoning_scroll_node, cur_pt));
+                if let Ok(mut map) = map_for_scroll.try_borrow_mut() {
+                    let _: Option<(NodeId, Point)> =
+                        map.insert(key_for_scroll.clone(), (reasoning_scroll_node, cur_pt));
+                }
             });
         }
         mark_chat_nodes_theme_owned(&[body_node]);
@@ -7919,21 +7918,25 @@ where
     let fp: u64 = topology_dag_layout_fingerprint(graph);
     let bkey: [u32; 4] = topology_bounds_cache_key(bounds);
     TOPOLOGY_DAG_LAYOUT_CACHE.with(|cell: &RefCell<Option<TopologyDagLayoutCacheEntry>>| {
-        let mut slot: RefMut<'_, Option<TopologyDagLayoutCacheEntry>> = cell.borrow_mut();
-        let hit: bool = slot.as_ref().is_some_and(
-            |&(cached_fp, cached_bkey, _): &TopologyDagLayoutCacheEntry| {
-                cached_fp == fp && cached_bkey == bkey
-            },
-        );
-        let entry: &TopologyDagLayoutCacheEntry = if hit {
-            match slot.as_ref() {
-                Some(cached) => cached,
-                None => slot.insert((fp, bkey, compute_topology_dag_layout(graph, bounds))),
-            }
+        if let Ok(mut slot) = cell.try_borrow_mut() {
+            let hit: bool = slot.as_ref().is_some_and(
+                |&(cached_fp, cached_bkey, _): &TopologyDagLayoutCacheEntry| {
+                    cached_fp == fp && cached_bkey == bkey
+                },
+            );
+            let entry: &TopologyDagLayoutCacheEntry = if hit {
+                match slot.as_ref() {
+                    Some(cached) => cached,
+                    None => slot.insert((fp, bkey, compute_topology_dag_layout(graph, bounds))),
+                }
+            } else {
+                slot.insert((fp, bkey, compute_topology_dag_layout(graph, bounds)))
+            };
+            visit(&entry.2)
         } else {
-            slot.insert((fp, bkey, compute_topology_dag_layout(graph, bounds)))
-        };
-        visit(&entry.2)
+            let uncached: BTreeMap<String, Rect> = compute_topology_dag_layout(graph, bounds);
+            visit(&uncached)
+        }
     })
 }
 
@@ -8221,8 +8224,9 @@ fn mount_live_topology_viewport(
     let sel_paint: Rc<RefCell<Option<String>>> = Rc::clone(&shared_sel);
     let paint_graph = move |bounds: Rect, dl: &mut DisplayList| {
         let cur_pal: ThemePalette = UiThemeState::live_tokens_untracked(tokens).get_palette();
-        let g_ref: Ref<'_, AgentCallTopologyGraph> = graph_paint.borrow();
-        let s_ref: Ref<'_, Option<String>> = sel_paint.borrow();
+        let (Ok(g_ref), Ok(s_ref)) = (graph_paint.try_borrow(), sel_paint.try_borrow()) else {
+            return;
+        };
         paint_agent_call_topology_canvas(&g_ref, s_ref.as_deref(), bounds, dl, cur_pal);
     };
     let canvas_a11y: String = t(loc, I18N_KEY_CHAT_TOPOLOGY_CANVAS_A11Y).to_string();
@@ -8340,10 +8344,11 @@ fn mount_live_topology_viewport(
                     None,
                 );
                 if let Some(bounds) = bounds_opt {
-                    let hit_id: Option<String> = {
-                        let g_ref: Ref<'_, AgentCallTopologyGraph> = graph_hit.borrow();
-                        hit_test_topology_node(&g_ref, bounds, *pt)
-                    };
+                    let hit_id: Option<String> = graph_hit.try_borrow().ok().and_then(
+                        |g_ref: Ref<'_, AgentCallTopologyGraph>| {
+                            hit_test_topology_node(&g_ref, bounds, *pt)
+                        },
+                    );
                     if hit_id.is_some() {
                         st_hit.select_topology_node(hit_id);
                     }
@@ -8367,10 +8372,11 @@ fn mount_live_topology_viewport(
                     None,
                 );
                 if let Some(bounds) = bounds_opt {
-                    let hit_id: Option<String> = {
-                        let g_ref: Ref<'_, AgentCallTopologyGraph> = graph_hit.borrow();
-                        hit_test_topology_node(&g_ref, bounds, *pt)
-                    };
+                    let hit_id: Option<String> = graph_hit.try_borrow().ok().and_then(
+                        |g_ref: Ref<'_, AgentCallTopologyGraph>| {
+                            hit_test_topology_node(&g_ref, bounds, *pt)
+                        },
+                    );
                     if hit_id.is_some() {
                         st_hit.select_topology_node(hit_id);
                     }
@@ -8397,20 +8403,28 @@ fn mount_live_topology_viewport(
             if first_sync.replace(false) {
                 return;
             }
-            let memo_changed: bool = *prev_memo_graph.borrow() != next_memo;
+            let memo_changed: bool = prev_memo_graph
+                .try_borrow()
+                .map(|g: Ref<'_, AgentCallTopologyGraph>| *g != next_memo)
+                .unwrap_or(false);
             let mut graph_changed: bool = false;
             if memo_changed {
-                *prev_memo_graph.borrow_mut() = next_memo.clone();
-                if *shared_graph.borrow() != next_memo {
-                    *shared_graph.borrow_mut() = next_memo;
+                if let Ok(mut prev_mut) = prev_memo_graph.try_borrow_mut() {
+                    *prev_mut = next_memo.clone();
+                }
+                if let Ok(mut shared_mut) = shared_graph.try_borrow_mut()
+                    && *shared_mut != next_memo
+                {
+                    *shared_mut = next_memo;
                     graph_changed = true;
                 }
             }
-            let sel_changed: bool = if *shared_sel.borrow() != next_sel {
-                *shared_sel.borrow_mut() = next_sel;
-                true
-            } else {
-                false
+            let sel_changed: bool = match shared_sel.try_borrow_mut() {
+                Ok(mut sel_mut) if *sel_mut != next_sel => {
+                    *sel_mut = next_sel;
+                    true
+                }
+                _ => false,
             };
             let theme_changed: bool = last_theme_key.replace(next_key) != next_key;
             let eff_min_w: f32 = if fill_viewport {
@@ -8423,9 +8437,9 @@ fn mount_live_topology_viewport(
             } else {
                 min_canvas_h
             };
-            let next_size: Size = {
-                let g_ref: Ref<'_, AgentCallTopologyGraph> = shared_graph.borrow();
-                compute_topology_dag_canvas_size(&g_ref, eff_min_w, eff_min_h)
+            let next_size: Size = match shared_graph.try_borrow() {
+                Ok(g_ref) => compute_topology_dag_canvas_size(&g_ref, eff_min_w, eff_min_h),
+                Err(_) => return,
             };
             let (prev_w, prev_h): (f32, f32) = last_dag_size.get();
             let size_changed: bool = (next_size.get_width() - prev_w).abs() > 0.5
@@ -11155,7 +11169,9 @@ pub(crate) fn render_chat_panel(
             .collect();
         let expanded_reasonings_init: BTreeSet<String> = expanded_reasonings_sig.get_untracked();
         if messages.is_empty() && !streaming_sig.get() {
-            msg_subtree_cache.borrow_mut().clear();
+            if let Ok(mut cache) = msg_subtree_cache.try_borrow_mut() {
+                cache.clear();
+            }
             let prefs: UserPreferences = prefs_sig.get();
             let store: ModelConfigStore = store_sig.get();
             let snaps: Vec<PluginStatusSnapshot> = snaps_sig.get();
@@ -11215,8 +11231,10 @@ pub(crate) fn render_chat_panel(
             }
         }
         let scene_cache_chk: SceneHandle = Context::current().get_scene().clone();
-        let mut prev_cache: HashMap<String, (u64, Vec<NodeId>)> =
-            take(&mut *msg_subtree_cache.borrow_mut());
+        let mut prev_cache: HashMap<String, (u64, Vec<NodeId>)> = msg_subtree_cache
+            .try_borrow_mut()
+            .map(|mut cache: RefMut<'_, HashMap<String, (u64, Vec<NodeId>)>>| take(&mut *cache))
+            .unwrap_or_default();
         let mut next_cache: HashMap<String, (u64, Vec<NodeId>)> =
             HashMap::with_capacity(visible_slice.len());
         for msg in visible_slice.iter() {
@@ -11504,7 +11522,9 @@ pub(crate) fn render_chat_panel(
                 msg_scope.dispose();
             }
         }
-        *msg_subtree_cache.borrow_mut() = next_cache;
+        if let Ok(mut cache) = msg_subtree_cache.try_borrow_mut() {
+            *cache = next_cache;
+        }
         nodes
     };
     let (init_lane_pad, init_msg_gap, _): (f32, f32, f32) =
@@ -11911,10 +11931,14 @@ pub(crate) fn render_chat_panel(
         Effect::new(move || {
             let is_live: bool = streaming_sig.get();
             if !is_live {
-                {
-                    seg_text_for_sync.borrow_mut().clear();
-                    seg_tail_for_sync.borrow_mut().clear();
-                    live_scrolls_for_sync.borrow_mut().clear();
+                if let Ok(mut text_map) = seg_text_for_sync.try_borrow_mut() {
+                    text_map.clear();
+                }
+                if let Ok(mut tail_map) = seg_tail_for_sync.try_borrow_mut() {
+                    tail_map.clear();
+                }
+                if let Ok(mut scroll_map) = live_scrolls_for_sync.try_borrow_mut() {
+                    scroll_map.clear();
                 }
                 let _: bool = live_stream_struct_sig.set_if_changed(Vec::new());
                 return;
@@ -11936,12 +11960,13 @@ pub(crate) fn render_chat_panel(
             };
             let next_struct: Vec<String> = stream_timeline_sig.with_ref(
                 |timeline: &Vec<ChatTimelineSegment>| -> Vec<String> {
-                    if !timeline.is_empty() {
+                    if !timeline.is_empty()
+                        && let (Ok(text_map), Ok(tail_map)) = (
+                            seg_text_for_sync.try_borrow(),
+                            seg_tail_for_sync.try_borrow(),
+                        )
+                    {
                         let total_segs: usize = timeline.len();
-                        let text_map: Ref<'_, BTreeMap<usize, Signal<String>>> =
-                            seg_text_for_sync.borrow();
-                        let tail_map: Ref<'_, BTreeMap<usize, Signal<bool>>> =
-                            seg_tail_for_sync.borrow();
                         for (seg_idx, seg) in timeline.iter().enumerate() {
                             let is_tail: bool = seg_idx + 1 == total_segs;
                             match seg {
@@ -12040,16 +12065,16 @@ pub(crate) fn render_chat_panel(
                     )
                 },
             );
-            if !pending_new_text.is_empty() {
-                let mut text_map: RefMut<'_, BTreeMap<usize, Signal<String>>> =
-                    seg_text_for_sync.borrow_mut();
+            if !pending_new_text.is_empty()
+                && let Ok(mut text_map) = seg_text_for_sync.try_borrow_mut()
+            {
                 for (seg_idx, initial) in pending_new_text.into_iter() {
                     let _: Option<Signal<String>> = text_map.insert(seg_idx, Signal::new(initial));
                 }
             }
-            if !pending_new_tail.is_empty() {
-                let mut tail_map: RefMut<'_, BTreeMap<usize, Signal<bool>>> =
-                    seg_tail_for_sync.borrow_mut();
+            if !pending_new_tail.is_empty()
+                && let Ok(mut tail_map) = seg_tail_for_sync.try_borrow_mut()
+            {
                 for (seg_idx, initial) in pending_new_tail.into_iter() {
                     let _: Option<Signal<bool>> = tail_map.insert(seg_idx, Signal::new(initial));
                 }
@@ -12072,10 +12097,8 @@ pub(crate) fn render_chat_panel(
         if struct_keys.is_empty() || !streaming_sig.get_untracked() {
             return Vec::new();
         }
-        {
+        if let Ok(mut map) = live_reasoning_scrolls_slot.try_borrow_mut() {
             let cur_scene: SceneHandle = Context::current().get_scene().clone();
-            let mut map: RefMut<'_, BTreeMap<String, (NodeId, Point)>> =
-                live_reasoning_scrolls_slot.borrow_mut();
             cur_scene.with_read(
                 |tree: &SceneTree| {
                     for (nid, saved_pt) in map.values_mut() {
@@ -12147,12 +12170,13 @@ pub(crate) fn render_chat_panel(
                                         live_reasoning_toggled.contains(&toggle_key);
                                     let is_expanded: bool =
                                         if is_active_tail { !toggled } else { toggled };
-                                    let seg_sig: Signal<String> = {
-                                        let mut map: RefMut<'_, BTreeMap<usize, Signal<String>>> =
-                                            seg_text_for_slot.borrow_mut();
-                                        *map.entry(seg_idx)
-                                            .or_insert_with(|| Signal::new(text.clone()))
-                                    };
+                                    let seg_sig: Signal<String> =
+                                        match seg_text_for_slot.try_borrow_mut() {
+                                            Ok(mut map) => *map
+                                                .entry(seg_idx)
+                                                .or_insert_with(|| Signal::new(text.clone())),
+                                            Err(_) => Signal::new(text.clone()),
+                                        };
                                     nodes.push(mount_reasoning_card(
                                         seg_sig,
                                         is_active_tail,
@@ -12166,18 +12190,20 @@ pub(crate) fn render_chat_panel(
                             }
                             ChatTimelineSegment::Text { markdown } => {
                                 if !markdown.trim().is_empty() {
-                                    let seg_content_sig: Signal<String> = {
-                                        let mut map: RefMut<'_, BTreeMap<usize, Signal<String>>> =
-                                            seg_text_for_slot.borrow_mut();
-                                        *map.entry(seg_idx)
-                                            .or_insert_with(|| Signal::new(markdown.clone()))
-                                    };
-                                    let seg_streaming_sig: Signal<bool> = {
-                                        let mut map: RefMut<'_, BTreeMap<usize, Signal<bool>>> =
-                                            seg_tail_for_slot.borrow_mut();
-                                        *map.entry(seg_idx)
-                                            .or_insert_with(|| Signal::new(is_active_tail))
-                                    };
+                                    let seg_content_sig: Signal<String> =
+                                        match seg_text_for_slot.try_borrow_mut() {
+                                            Ok(mut map) => *map
+                                                .entry(seg_idx)
+                                                .or_insert_with(|| Signal::new(markdown.clone())),
+                                            Err(_) => Signal::new(markdown.clone()),
+                                        };
+                                    let seg_streaming_sig: Signal<bool> =
+                                        match seg_tail_for_slot.try_borrow_mut() {
+                                            Ok(mut map) => *map
+                                                .entry(seg_idx)
+                                                .or_insert_with(|| Signal::new(is_active_tail)),
+                                            Err(_) => Signal::new(is_active_tail),
+                                        };
                                     if Some(seg_idx) == first_text_idx {
                                         let (prose_sig, openui_host): (Signal<String>, NodeId) =
                                             mount_streaming_openui_host(
@@ -12547,21 +12573,27 @@ pub(crate) fn render_chat_panel(
                 })
                 .flatten();
             let Some(head_query): Option<String> = head_opt else {
-                prev_slash_q_sync.borrow_mut().clear();
-                slash_items_sync.borrow_mut().clear();
+                if let Ok(mut prev_q) = prev_slash_q_sync.try_borrow_mut() {
+                    prev_q.clear();
+                }
+                if let Ok(mut items_mut) = slash_items_sync.try_borrow_mut() {
+                    items_mut.clear();
+                }
                 let _: bool = slash_dismissed_sig.set_if_changed(false);
                 let _: bool = slash_selected_idx.set_if_changed(0);
                 let _: bool = slash_has_matches_sig.set_if_changed(false);
                 return;
             };
-            let query_changed: bool = {
-                let mut prev_q: RefMut<'_, String> = prev_slash_q_sync.borrow_mut();
-                if *prev_q != head_query {
-                    *prev_q = head_query.clone();
-                    true
-                } else {
-                    false
+            let query_changed: bool = match prev_slash_q_sync.try_borrow_mut() {
+                Ok(mut prev_q) => {
+                    if *prev_q != head_query {
+                        *prev_q = head_query.clone();
+                        true
+                    } else {
+                        false
+                    }
                 }
+                Err(_) => false,
             };
             if query_changed {
                 let _: bool = slash_dismissed_sig.set_if_changed(false);
@@ -12625,7 +12657,9 @@ pub(crate) fn render_chat_panel(
                 ));
             }
             if merged.is_empty() {
-                slash_items_sync.borrow_mut().clear();
+                if let Ok(mut items_mut) = slash_items_sync.try_borrow_mut() {
+                    items_mut.clear();
+                }
                 let _: bool = slash_has_matches_sig.set_if_changed(false);
                 return;
             }
@@ -12633,7 +12667,9 @@ pub(crate) fn render_chat_panel(
                 .iter()
                 .map(|(c, _, inst, _): &(String, String, bool, String)| (c.clone(), *inst))
                 .collect();
-            *slash_items_sync.borrow_mut() = meta_items;
+            if let Ok(mut items_mut) = slash_items_sync.try_borrow_mut() {
+                *items_mut = meta_items;
+            }
             let cur_sel: usize = slash_selected_idx
                 .get_untracked()
                 .min(merged.len().saturating_sub(1));
@@ -12648,7 +12684,9 @@ pub(crate) fn render_chat_panel(
     let build_slash_suggestions = move || -> Vec<NodeId> {
         let merged: Vec<(String, String, bool, String)> = slash_rendered_items_sig.get();
         if merged.is_empty() {
-            slash_rows_build.borrow_mut().clear();
+            if let Ok(mut rows_mut) = slash_rows_build.try_borrow_mut() {
+                rows_mut.clear();
+            }
             slash_scroll_build.set(None);
             return Vec::new();
         }
@@ -12749,7 +12787,9 @@ pub(crate) fn render_chat_panel(
             );
             items.push(row_node);
         }
-        *slash_rows_build.borrow_mut() = items.clone();
+        if let Ok(mut rows_mut) = slash_rows_build.try_borrow_mut() {
+            *rows_mut = items.clone();
+        }
         let slash_cap_h: f32 = if is_compact {
             CHAT_SLASH_POPOVER_MAX_H_MOBILE_PX
         } else {
@@ -14651,6 +14691,9 @@ pub(crate) fn render_chat_panel(
     let jump_msgs_sig: Signal<Vec<ChatMessageData>> = state.get_chat_messages();
     let jump_stream_sig: Signal<bool> = state.get_composer_streaming();
     let active_thread_stick_sig: Signal<String> = state.get_active_thread_id();
+    let pending_scroll_restore_sig: Signal<Option<f32>> = state.get_pending_chat_scroll_restore();
+    let handle_scroll_restore: SceneHandle = ctx.get_scene().clone();
+    let stick_on_restore: Rc<Cell<bool>> = Rc::clone(&stick_to_bottom);
     let stick_on_thread: Rc<Cell<bool>> = Rc::clone(&stick_to_bottom);
     let hold_rel_on_thread: Rc<Cell<bool>> = Rc::clone(&turn_hold_released);
     let stick_for_auto_scroll: Rc<Cell<bool>> = Rc::clone(&stick_to_bottom);
@@ -14719,6 +14762,26 @@ pub(crate) fn render_chat_panel(
             if !fs_global_active_sig.get() {
                 handle_fs_park_cleanup.replace_children_safe(fs_parking_host, Vec::new());
             }
+        });
+        let _: Effect = Effect::new(move || {
+            let Some(target_y) = pending_scroll_restore_sig.get() else {
+                return;
+            };
+            let clamped_y: f32 = if target_y.is_finite() {
+                target_y.max(0.0)
+            } else {
+                0.0
+            };
+            let _: bool = pending_scroll_restore_sig.set_if_changed(None);
+            if clamped_y > 0.0 {
+                stick_on_restore.set(false);
+            }
+            handle_scroll_restore.with_write(
+                |tree: &mut SceneTree| {
+                    tree.set_scroll_offset(stream_scroll_node, Point::new(0.0, clamped_y));
+                },
+                (),
+            );
         });
         let _: Effect = Effect::new(move || {
             let _tid: String = active_thread_stick_sig.get();

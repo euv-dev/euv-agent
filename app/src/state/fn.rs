@@ -390,6 +390,42 @@ pub(crate) fn format_local_timestamp(fmt: &str) -> String {
     }
 }
 
+/// Resolves a design scheme identifier string to its canonical [`DesignScheme`] variant without silent fallback.
+///
+/// # Arguments
+///
+/// - `&str` - Lowercase or mixed-case scheme name (e.g. `"shadcn"`, `"linear"`, `"cupertino"`).
+///
+/// # Returns
+///
+/// - `Option<DesignScheme>` - Matching built-in `euv-ui` scheme, or `None` when unrecognized.
+#[must_use]
+pub(crate) fn try_resolve_design_scheme_by_name(name: &str) -> Option<DesignScheme> {
+    let trimmed: &str = name.trim();
+    DesignScheme::all()
+        .into_iter()
+        .find(|scheme: &DesignScheme| scheme.as_str().eq_ignore_ascii_case(trimmed))
+}
+
+/// Formats an actionable validation error enumerating all 17 valid built-in [`DesignScheme`] IDs.
+///
+/// # Arguments
+///
+/// - `&str` - Unrecognized design scheme identifier supplied by the caller.
+///
+/// # Returns
+///
+/// - `String` - Error message listing every supported design scheme ID.
+#[must_use]
+pub(crate) fn format_unknown_design_scheme_error(raw: &str) -> String {
+    let valid: String = DesignScheme::all()
+        .iter()
+        .map(|scheme: &DesignScheme| scheme.as_str())
+        .collect::<Vec<&str>>()
+        .join(", ");
+    format!("Unknown design scheme `{raw}`. Valid schemes: {valid}.")
+}
+
 /// Resolves a persisted design scheme identifier string to its canonical [`DesignScheme`] variant.
 ///
 /// # Arguments
@@ -401,13 +437,7 @@ pub(crate) fn format_local_timestamp(fmt: &str) -> String {
 /// - `DesignScheme` - Matching built-in `euv-ui` scheme or [`DesignScheme::Shadcn`] fallback.
 #[must_use]
 pub(crate) fn resolve_design_scheme_by_name(name: &str) -> DesignScheme {
-    let trimmed: &str = name.trim();
-    for scheme in DesignScheme::all().into_iter() {
-        if scheme.as_str().eq_ignore_ascii_case(trimmed) {
-            return scheme;
-        }
-    }
-    DesignScheme::Shadcn
+    try_resolve_design_scheme_by_name(name).unwrap_or(DesignScheme::Shadcn)
 }
 
 /// Maps a legacy [`WorkspaceCenterView`] enum variant onto its canonical microkernel plugin view ID.

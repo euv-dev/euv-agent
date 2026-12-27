@@ -1,5 +1,8 @@
 use super::*;
 
+/// Monotonic sequence counter tagging overlapping browser dynamic UI `http_fetch` GET requests.
+pub(crate) static WEB_DYNAMIC_FETCH_SEQ: AtomicU64 = AtomicU64::new(0);
+
 thread_local! {
     /// Active browser camera `MediaStream` and offscreen `<video>` capture handle.
     pub(crate) static WEB_CAMERA_HANDLE: RefCell<Option<WebLiveMediaHandle>> = const { RefCell::new(None) };
@@ -23,4 +26,6 @@ thread_local! {
     pub(crate) static WEB_COHERE_MIC_STATE: RefCell<WebCohereMicState> = RefCell::new(WebCohereMicState::default());
     /// Active browser `WebSocket` state for distributed `euv-signal/v2` multi-agent signaling.
     pub(crate) static WEB_SIGNAL_WS_STATE: RefCell<WebSignalWsState> = RefCell::new(WebSignalWsState::default());
+    /// Active browser dynamic UI `http_fetch` registry aborting superseded requests and dropping stale responses.
+    pub(crate) static WEB_DYNAMIC_FETCH_STATE: RefCell<WebDynamicFetchState> = RefCell::new(WebDynamicFetchState::default());
 }

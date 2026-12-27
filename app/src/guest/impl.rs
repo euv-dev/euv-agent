@@ -20,6 +20,9 @@ impl Default for AgentHotSwapStateV1 {
             locale: AGENT_GUEST_DEFAULT_LOCALE.to_string(),
             active_llm_stream_id: 0,
             active_voice_call_stream_id: 0,
+            chat_scroll_offset: 0.0,
+            active_overlay: String::new(),
+            focused_target: String::new(),
         }
     }
 }
@@ -207,6 +210,21 @@ impl AgentHotSwapStateV1 {
         Ok(u32::from_le_bytes([slice[0], slice[1], slice[2], slice[3]]))
     }
 
+    /// Reads one little-endian `f32` from `bytes` at `*pos`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[u8]` - Source byte buffer.
+    /// - `&mut usize` - Current byte cursor offset.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<f32, GuestAbiError>` - Decoded 32-bit floating-point number or `UnexpectedEof`.
+    fn read_f32(bytes: &[u8], pos: &mut usize) -> Result<f32, GuestAbiError> {
+        let slice: &[u8] = Self::read_bytes(bytes, pos, 4)?;
+        Ok(f32::from_le_bytes([slice[0], slice[1], slice[2], slice[3]]))
+    }
+
     /// Reads one little-endian `u64` from `bytes` at `*pos`.
     ///
     /// # Arguments
@@ -281,10 +299,18 @@ impl AgentHotSwapStateV1 {
         Self::push_str(&mut out, self.get_locale());
         out.extend_from_slice(&self.get_active_llm_stream_id().to_le_bytes());
         out.extend_from_slice(&self.get_active_voice_call_stream_id().to_le_bytes());
+        let safe_scroll: f32 = if self.get_chat_scroll_offset().is_finite() {
+            self.get_chat_scroll_offset().max(0.0)
+        } else {
+            0.0
+        };
+        out.extend_from_slice(&safe_scroll.to_le_bytes());
+        Self::push_str(&mut out, self.get_active_overlay());
+        Self::push_str(&mut out, self.get_focused_target());
         out
     }
 
-    /// Decodes a validated `AgentHotSwapStateV1` from binary wire bytes.
+    /// Decodes a validated `AgentHotSwapStateV1` from binary wire bytes, remaining backward-compatible with legacy v1 payloads lacking trailing continuity fields.
     ///
     /// # Arguments
     ///
@@ -327,6 +353,20 @@ impl AgentHotSwapStateV1 {
         let locale: String = Self::read_str(bytes, &mut pos)?;
         let active_llm_stream_id: u64 = Self::read_u64(bytes, &mut pos)?;
         let active_voice_call_stream_id: u64 = Self::read_u64(bytes, &mut pos)?;
+        let (chat_scroll_offset, active_overlay, focused_target): (f32, String, String) =
+            if pos == bytes.len() {
+                (0.0, String::new(), String::new())
+            } else {
+                let raw_scroll: f32 = Self::read_f32(bytes, &mut pos)?;
+                let safe_scroll: f32 = if raw_scroll.is_finite() {
+                    raw_scroll.max(0.0)
+                } else {
+                    0.0
+                };
+                let overlay: String = Self::read_str(bytes, &mut pos)?;
+                let focus: String = Self::read_str(bytes, &mut pos)?;
+                (safe_scroll, overlay, focus)
+            };
         if pos != bytes.len() {
             return Err(GuestAbiError::TrailingBytes(bytes.len() - pos));
         }
@@ -342,7 +382,194 @@ impl AgentHotSwapStateV1 {
             locale,
             active_llm_stream_id,
             active_voice_call_stream_id,
+            chat_scroll_offset,
+            active_overlay,
+            focused_target,
         })
+    }
+
+    /// Serializes this hot-swap snapshot into a forward-compatible JSON [`Value`].
+    ///
+    /// # Returns
+    ///
+    /// - `Value` - JSON object encoding all fields including scroll, overlay, and focus continuity.
+    #[must_use]
+    pub fn to_json_value(&self) -> Value {
+        let safe_scroll: f32 = if self.get_chat_scroll_offset().is_finite() {
+            self.get_chat_scroll_offset().max(0.0)
+        } else {
+            0.0
+        };
+        let mut obj: Map<String, Value> = Map::new();
+        let _: Option<Value> = obj.insert(
+            AGENT_HS_JSON_SCHEMA_VERSION.to_string(),
+            json!(self.get_schema_version()),
+        );
+        let _: Option<Value> = obj.insert(
+            AGENT_HS_JSON_ACTIVE_THREAD_ID.to_string(),
+            json!(self.get_active_thread_id()),
+        );
+        let _: Option<Value> = obj.insert(
+            AGENT_HS_JSON_ACTIVE_ROUTE.to_string(),
+            json!(self.get_active_route()),
+        );
+        let _: Option<Value> = obj.insert(
+            AGENT_HS_JSON_ROUTE_STACK.to_string(),
+            json!(self.get_route_stack()),
+        );
+        let _: Option<Value> = obj.insert(
+            AGENT_HS_JSON_ACTIVE_MODEL_PROFILE_ID.to_string(),
+            json!(self.get_active_model_profile_id()),
+        );
+        let _: Option<Value> = obj.insert(
+            AGENT_HS_JSON_COMPOSER_DRAFT.to_string(),
+            json!(self.get_composer_draft()),
+        );
+        let _: Option<Value> = obj.insert(
+            AGENT_HS_JSON_THEME_SCHEME_IDX.to_string(),
+            json!(self.get_theme_scheme_idx()),
+        );
+        let _: Option<Value> = obj.insert(
+            AGENT_HS_JSON_THEME_MODE_PREF.to_string(),
+            json!(self.get_theme_mode_pref()),
+        );
+        let _: Option<Value> =
+            obj.insert(AGENT_HS_JSON_LOCALE.to_string(), json!(self.get_locale()));
+        let _: Option<Value> = obj.insert(
+            AGENT_HS_JSON_ACTIVE_LLM_STREAM_ID.to_string(),
+            json!(self.get_active_llm_stream_id()),
+        );
+        let _: Option<Value> = obj.insert(
+            AGENT_HS_JSON_ACTIVE_VOICE_CALL_STREAM_ID.to_string(),
+            json!(self.get_active_voice_call_stream_id()),
+        );
+        let _: Option<Value> = obj.insert(
+            AGENT_HS_JSON_CHAT_SCROLL_OFFSET.to_string(),
+            json!(safe_scroll),
+        );
+        let _: Option<Value> = obj.insert(
+            AGENT_HS_JSON_ACTIVE_OVERLAY.to_string(),
+            json!(self.get_active_overlay()),
+        );
+        let _: Option<Value> = obj.insert(
+            AGENT_HS_JSON_FOCUSED_TARGET.to_string(),
+            json!(self.get_focused_target()),
+        );
+        Value::Object(obj)
+    }
+
+    /// Deserializes an [`AgentHotSwapStateV1`] from a JSON [`Value`], applying safe defaults for missing optional fields such as `chat_scroll_offset`, `active_overlay`, and `focused_target`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Value` - Source JSON object value.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Decoded snapshot with backward-compatible defaults.
+    #[must_use]
+    pub fn from_json_value(raw: &Value) -> Self {
+        let defaults: Self = Self::default();
+        let Some(obj) = raw.as_object() else {
+            return defaults;
+        };
+        let schema_version: u32 = obj
+            .get(AGENT_HS_JSON_SCHEMA_VERSION)
+            .and_then(Value::as_u64)
+            .and_then(|v: u64| u32::try_from(v).ok())
+            .unwrap_or(AGENT_HOT_SWAP_SCHEMA_V1);
+        let active_thread_id: String = obj
+            .get(AGENT_HS_JSON_ACTIVE_THREAD_ID)
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .unwrap_or_else(|| defaults.get_active_thread_id().clone());
+        let active_route: String = obj
+            .get(AGENT_HS_JSON_ACTIVE_ROUTE)
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .unwrap_or_else(|| defaults.get_active_route().clone());
+        let route_stack: Vec<String> = obj
+            .get(AGENT_HS_JSON_ROUTE_STACK)
+            .and_then(Value::as_array)
+            .map(|items: &Vec<Value>| {
+                items
+                    .iter()
+                    .take(AGENT_HOT_SWAP_MAX_ROUTE_STACK)
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect::<Vec<String>>()
+            })
+            .unwrap_or_default();
+        let active_model_profile_id: String = obj
+            .get(AGENT_HS_JSON_ACTIVE_MODEL_PROFILE_ID)
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .unwrap_or_default();
+        let composer_draft: String = obj
+            .get(AGENT_HS_JSON_COMPOSER_DRAFT)
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .unwrap_or_default();
+        let theme_scheme_idx: usize = obj
+            .get(AGENT_HS_JSON_THEME_SCHEME_IDX)
+            .and_then(Value::as_u64)
+            .map(|v: u64| v as usize)
+            .unwrap_or_else(|| defaults.get_theme_scheme_idx());
+        let theme_mode_pref: u8 = obj
+            .get(AGENT_HS_JSON_THEME_MODE_PREF)
+            .and_then(Value::as_u64)
+            .and_then(|v: u64| u8::try_from(v).ok())
+            .filter(|v: &u8| *v <= 2)
+            .unwrap_or_else(|| defaults.get_theme_mode_pref());
+        let locale: String = obj
+            .get(AGENT_HS_JSON_LOCALE)
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .unwrap_or_else(|| defaults.get_locale().clone());
+        let active_llm_stream_id: u64 = obj
+            .get(AGENT_HS_JSON_ACTIVE_LLM_STREAM_ID)
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        let active_voice_call_stream_id: u64 = obj
+            .get(AGENT_HS_JSON_ACTIVE_VOICE_CALL_STREAM_ID)
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        let raw_scroll: f32 = obj
+            .get(AGENT_HS_JSON_CHAT_SCROLL_OFFSET)
+            .and_then(Value::as_f64)
+            .map(|v: f64| v as f32)
+            .unwrap_or(0.0);
+        let chat_scroll_offset: f32 = if raw_scroll.is_finite() {
+            raw_scroll.max(0.0)
+        } else {
+            0.0
+        };
+        let active_overlay: String = obj
+            .get(AGENT_HS_JSON_ACTIVE_OVERLAY)
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .unwrap_or_default();
+        let focused_target: String = obj
+            .get(AGENT_HS_JSON_FOCUSED_TARGET)
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .unwrap_or_default();
+        Self {
+            schema_version,
+            active_thread_id,
+            active_route,
+            route_stack,
+            active_model_profile_id,
+            composer_draft,
+            theme_scheme_idx,
+            theme_mode_pref,
+            locale,
+            active_llm_stream_id,
+            active_voice_call_stream_id,
+            chat_scroll_offset,
+            active_overlay,
+            focused_target,
+        }
     }
 
     /// Wraps this snapshot inside a versioned `GuestSwapEnvelope` for ABI v2 hot-swap handoff.
@@ -1053,7 +1280,9 @@ impl GuestApp for AgentGuestApp {
     /// - `GuestSwapEnvelope` - Serialized state handoff envelope.
     fn snapshot_state(&self) -> GuestSwapEnvelope {
         let fallback_locale: String = self.get_state().get_locale().clone();
-        let Self { agent_state, .. } = self;
+        let Self {
+            app, agent_state, ..
+        } = self;
         let live_snap: AgentHotSwapStateV1 = match agent_state.as_ref() {
             Some(st) => {
                 let mut captured: AgentHotSwapStateV1 = st.capture_hot_swap_state();
@@ -1061,6 +1290,24 @@ impl GuestApp for AgentGuestApp {
                     && !fallback_locale.is_empty()
                 {
                     let _: &mut AgentHotSwapStateV1 = captured.set_locale(fallback_locale);
+                }
+                if captured.get_focused_target().is_empty()
+                    && let Some(real_app) = app.as_deref()
+                {
+                    let scene_focus: String = real_app.get_scene().with_read(
+                        |tree: &SceneTree| {
+                            tree.get_focus()
+                                .focused_node()
+                                .and_then(|nid: NodeId| tree.get_node(nid))
+                                .and_then(|node: &SceneNode| node.a11y_props_ref())
+                                .map(|props: &A11yProps| props.get_label().trim().to_string())
+                                .unwrap_or_default()
+                        },
+                        String::new(),
+                    );
+                    if !scene_focus.is_empty() {
+                        let _: &mut AgentHotSwapStateV1 = captured.set_focused_target(scene_focus);
+                    }
                 }
                 captured
             }

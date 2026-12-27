@@ -547,11 +547,11 @@ pub const CHAT_VOICE_NOTICE_MAX_WIDTH_PX: f32 = 320.0;
 /// Single-space separator replacing embedded line breaks in compact single-line voice notices.
 pub const CHAT_VOICE_NOTICE_LINE_SEP: &str = " ";
 
-/// Compact badge prefix shown in the Chat inspector strip when the active thread runs remotely on a paired PC.
-pub const CHAT_REMOTE_PC_BADGE_PREFIX: &str = "Remote PC: ";
+/// Compact badge prefix shown in the Chat inspector strip when the active thread runs remotely on a paired device.
+pub const CHAT_REMOTE_PC_BADGE_PREFIX: &str = "Remote Device: ";
 
-/// Accessibility label prefix for the Remote PC execution target badge pill in the Chat inspector strip.
-pub const CHAT_REMOTE_PC_A11Y_PREFIX: &str = "Remote PC execution target: ";
+/// Accessibility label prefix for the Remote Device execution target badge pill in the Chat inspector strip.
+pub const CHAT_REMOTE_PC_A11Y_PREFIX: &str = "Remote device execution target: ";
 
 /// Accessibility label for the live vision preview strip mounted above the composer when camera or screen sharing is active.
 pub const CHAT_VISION_STRIP_A11Y: &str = "Live camera and screen share preview";

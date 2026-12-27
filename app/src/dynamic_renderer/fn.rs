@@ -1984,8 +1984,11 @@ pub(crate) fn execute_dynamic_logic_ops_full(
                         let st_cb: AgentClientState = state.clone();
                         let app_id_cb: String = app_id.to_string();
                         let app_title_cb: String = app_title.to_string();
-                        web_fetch_dynamic_ui_http_get(url, move |res: Result<String, String>| {
-                            match res {
+                        let fetch_key: String = format!("{app_id_cb}:{target_owned}");
+                        web_fetch_dynamic_ui_http_get(
+                            fetch_key,
+                            url,
+                            move |res: Result<String, String>| match res {
                                 Ok(body_text) => {
                                     let parsed_val: Value = from_str::<Value>(body_text.trim())
                                         .unwrap_or(Value::String(body_text));
@@ -2007,8 +2010,8 @@ pub(crate) fn execute_dynamic_logic_ops_full(
                                         t(exec_loc, I18N_KEY_DYN_ERR_LOGIC_PREFIX);
                                     let _: bool = toast_cb.set(format!("{err_prefix}: {err_msg}"));
                                 }
-                            }
-                        });
+                            },
+                        );
                     }
                     #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
                     {

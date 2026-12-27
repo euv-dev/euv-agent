@@ -1087,6 +1087,11 @@ fn mount_plugin_card(
             t(loc, I18N_KEY_PLUGINS_PIN_SIDEBAR_A11Y),
             localized_name
         );
+        let pin_switch_slot_style: Style = style! {
+            Flex::Direction(FlexDirection::Row)
+            Flex::AlignItems(AlignItems::Center)
+            Flex::Shrink(FlexFactor::None)
+        };
         let pin_row_node: NodeId = view! {
             row {
                 style: pin_row_style
@@ -1096,7 +1101,10 @@ fn mount_plugin_card(
                     style: pin_lbl_style
                     { t(loc, I18N_KEY_PLUGINS_PIN_SIDEBAR) }
                 }
-                { pin_switch }
+                row {
+                    style: pin_switch_slot_style
+                    { pin_switch }
+                }
             }
         };
         ctx.get_scene().with_write(
@@ -1223,7 +1231,7 @@ fn mount_plugin_card(
             Width::Size(Length::Percent(100.0))
             Width::Min(Length::Number(0.0))
             Flex::Direction(FlexDirection::Row)
-            Flex::Wrap(FlexWrap::Wrap)
+            Flex::Wrap(FlexWrap::NoWrap)
             Flex::AlignItems(AlignItems::Center)
             Space::Gap(Length::Number(SPACE_XS))
         };

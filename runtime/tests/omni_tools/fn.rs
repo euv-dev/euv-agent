@@ -1311,3 +1311,167 @@ fn linux_clipboard_read_and_write_fallbacks_cover_wl_xclip_xsel_and_errors() {
     let _: Result<(), io::Error> = fs::remove_dir_all(&root);
     assert!(outcome.is_ok(), "linux clipboard fallback test panicked");
 }
+
+#[test]
+fn omni_http_tools_enforce_sandbox_network_policy_for_all_modes() {
+    let repo: PathBuf = make_temp_dir("omni-net-policy");
+    let mem_store: OmniMemoryStore = OmniMemoryStore::open(repo.join("memory.json"));
+    let engine: AgentRuntimeEngine = AgentRuntimeEngine::create(
+        repo.clone(),
+        None,
+        DevicePlatform::MacOs,
+        PermissionMode::Yolo,
+    );
+    let (base_url, handle): (String, JoinHandle<()>) = spawn_loopback_web_server();
+    let mut deny_pol: SandboxPolicy = SandboxPolicy::workspace_write(repo.clone());
+    let _: &mut SandboxPolicy = deny_pol.set_network(SandboxNetworkPolicy::DenyAll);
+    engine.set_sandbox_policy(deny_pol);
+    let (ws_deny, ws_mut): (String, bool) = try_execute_omni_tool(
+        &engine,
+        &mem_store,
+        TOOL_WEB_SEARCH,
+        &json!({"query": "rust"}),
+    )
+    .unwrap();
+    assert!(!ws_mut);
+    assert!(ws_deny.contains("network egress is denied by sandbox policy"));
+    let (wf_deny, wf_mut): (String, bool) = try_execute_omni_tool(
+        &engine,
+        &mem_store,
+        TOOL_WEB_FETCH,
+        &json!({"url": format!("{base_url}/article")}),
+    )
+    .unwrap();
+    assert!(!wf_mut);
+    assert!(wf_deny.contains("network egress is denied by sandbox policy"));
+    let (hr_deny, hr_mut): (String, bool) = try_execute_omni_tool(
+        &engine,
+        &mem_store,
+        TOOL_HTTP_REQUEST_CALL,
+        &json!({"method": "GET", "url": format!("{base_url}/article")}),
+    )
+    .unwrap();
+    assert!(!hr_mut);
+    assert!(hr_deny.contains("network egress is denied by sandbox policy"));
+    let mut loopback_pol: SandboxPolicy = SandboxPolicy::workspace_write(repo.clone());
+    let _: &mut SandboxPolicy = loopback_pol.set_network(SandboxNetworkPolicy::LoopbackOnly);
+    engine.set_sandbox_policy(loopback_pol);
+    let (ws_ext_deny, _): (String, bool) = try_execute_omni_tool(
+        &engine,
+        &mem_store,
+        TOOL_WEB_SEARCH,
+        &json!({"query": "rust"}),
+    )
+    .unwrap();
+    assert!(ws_ext_deny.contains("html.duckduckgo.com"));
+    let (wf_ext_deny, _): (String, bool) = try_execute_omni_tool(
+        &engine,
+        &mem_store,
+        TOOL_WEB_FETCH,
+        &json!({"url": "https://example.com/page"}),
+    )
+    .unwrap();
+    assert!(wf_ext_deny.contains("example.com"));
+    let (wf_bad_url, _): (String, bool) =
+        try_execute_omni_tool(&engine, &mem_store, TOOL_WEB_FETCH, &json!({"url": ""})).unwrap();
+    assert!(wf_bad_url.contains("target URL host could not be verified"));
+    let (hr_ext_deny, _): (String, bool) = try_execute_omni_tool(
+        &engine,
+        &mem_store,
+        TOOL_HTTP_REQUEST_CALL,
+        &json!({"method": "GET", "url": "https://example.com/api"}),
+    )
+    .unwrap();
+    assert!(hr_ext_deny.contains("example.com"));
+    let (wf_ok, _): (String, bool) = try_execute_omni_tool(
+        &engine,
+        &mem_store,
+        TOOL_WEB_FETCH,
+        &json!({"url": format!("{base_url}/redirect")}),
+    )
+    .unwrap();
+    let wf_val: Value = from_str::<Value>(&wf_ok).unwrap();
+    assert_eq!(wf_val["status_code"], json!(200));
+    let (ws_ok, _): (String, bool) = try_execute_omni_tool(
+        &engine,
+        &mem_store,
+        TOOL_WEB_SEARCH,
+        &json!({"query": "rust", "endpoint": format!("{base_url}/search")}),
+    )
+    .unwrap();
+    let ws_val: Value = from_str::<Value>(&ws_ok).unwrap();
+    assert_eq!(ws_val["ok"], json!(true));
+    let (hr_ok, _): (String, bool) = try_execute_omni_tool(
+        &engine,
+        &mem_store,
+        TOOL_HTTP_REQUEST_CALL,
+        &json!({"method": "GET", "url": format!("{base_url}/article")}),
+    )
+    .unwrap();
+    let hr_val: Value = from_str::<Value>(&hr_ok).unwrap();
+    assert_eq!(hr_val["ok"], json!(true));
+    let _: Result<(), Box<dyn Any + Send>> = handle.join();
+    let mut allow_hosts_pol: SandboxPolicy = SandboxPolicy::workspace_write(repo.clone());
+    let _: &mut SandboxPolicy =
+        allow_hosts_pol.set_network(SandboxNetworkPolicy::AllowHosts(vec![
+            "allowed.example.test".to_string(),
+            "*.sub.test".to_string(),
+        ]));
+    let allow_hosts_sb: SandboxEngine = SandboxEngine::new(allow_hosts_pol);
+    assert!(
+        check_omni_network_egress(
+            &allow_hosts_sb,
+            TOOL_WEB_FETCH,
+            "https://allowed.example.test/v1"
+        )
+        .is_ok()
+    );
+    assert!(
+        check_omni_network_egress(
+            &allow_hosts_sb,
+            TOOL_HTTP_REQUEST_CALL,
+            "https://api.sub.test/v1"
+        )
+        .is_ok()
+    );
+    assert!(
+        check_omni_network_egress(
+            &allow_hosts_sb,
+            TOOL_WEB_FETCH,
+            "https://blocked.example.test/v1"
+        )
+        .is_err()
+    );
+    assert!(
+        check_omni_network_egress(
+            &allow_hosts_sb,
+            TOOL_WEB_SEARCH,
+            DEFAULT_WEB_SEARCH_ENDPOINT
+        )
+        .is_err()
+    );
+    let mut restricted_pol: SandboxPolicy =
+        SandboxPolicy::restricted(repo.clone(), vec!["echo".to_string()]);
+    let _: &mut SandboxPolicy = restricted_pol.set_network(SandboxNetworkPolicy::AllowAll);
+    let restricted_sb: SandboxEngine = SandboxEngine::new(restricted_pol);
+    assert!(
+        check_omni_network_egress(&restricted_sb, TOOL_WEB_FETCH, "http://127.0.0.1:8080/x")
+            .is_err()
+    );
+    let mut allow_all_pol: SandboxPolicy = SandboxPolicy::workspace_write(repo.clone());
+    let _: &mut SandboxPolicy = allow_all_pol.set_network(SandboxNetworkPolicy::AllowAll);
+    let allow_all_sb: SandboxEngine = SandboxEngine::new(allow_all_pol);
+    assert!(
+        check_omni_network_egress(&allow_all_sb, TOOL_WEB_FETCH, "https://any.example.test/x")
+            .is_ok()
+    );
+    let (ws_err, ws_err_mut): (String, bool) =
+        try_execute_omni_tool(&engine, &mem_store, TOOL_WEB_SEARCH, &json!({"query": ""})).unwrap();
+    assert!(!ws_err_mut);
+    assert!(ws_err.contains("\"ok\":false"));
+    let (wf_err, wf_err_mut): (String, bool) =
+        try_execute_omni_tool(&engine, &mem_store, TOOL_WEB_FETCH, &json!({"url": ""})).unwrap();
+    assert!(!wf_err_mut);
+    assert!(wf_err.contains("\"ok\":false"));
+    let _: Result<(), io::Error> = fs::remove_dir_all(&repo);
+}

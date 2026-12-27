@@ -62,7 +62,7 @@ use std::{
     any::Any,
     ffi::{CStr, CString, NulError, OsString, c_char, c_float, c_void},
     fs::{OpenOptions, ReadDir},
-    io::{BufRead, BufReader, ErrorKind, Write},
+    io::{BufRead, BufReader, ErrorKind, Seek, SeekFrom, Write},
     mem::transmute,
     net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSocket},
     num::{NonZeroUsize, ParseIntError},
@@ -71,7 +71,7 @@ use std::{
         self, Child, ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus, Output, Stdio,
     },
     ptr,
-    str::{Lines, Utf8Error},
+    str::{Lines, Utf8Error, from_utf8},
     sync::{
         Condvar, Mutex, MutexGuard, PoisonError,
         atomic::AtomicUsize,
@@ -86,17 +86,16 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque},
     env,
     f32::consts::PI,
-    f64::consts,
     ffi::OsStr,
     fmt::{self, Debug, Formatter},
     fs::{self, DirEntry, File, Metadata},
-    io::{self, Cursor, Read, Seek, SeekFrom},
+    io::{self, Read},
     mem::take,
     net::{IpAddr, Ipv4Addr, Ipv6Addr},
     path::{Component, Components, Path, PathBuf},
     pin::Pin,
     slice,
-    str::{SplitWhitespace, from_utf8},
+    str::SplitWhitespace,
     sync::{
         Arc, OnceLock, Weak,
         atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering},
@@ -123,6 +122,7 @@ use {
         VAR_ARGS_JSON, VAR_PLUGIN_ID, VAR_WORKSPACE, VAR_WORKSPACE_NAME,
     },
     euv_agent_protocol::*,
+    euv_core::LocalSttModel,
     lombok_macros::{Data, Getter, GetterMut, New},
     rqrr::PreparedImage,
     serde::{Deserialize, Serialize},
@@ -131,6 +131,7 @@ use {
 };
 #[cfg(not(target_arch = "wasm32"))]
 use {
+    euv_core::{LocalSttOptions, SttTranscriptStyle},
     http_request::{
         ClientConfig, ClientConnection, HttpClient, HttpResponse, RequestBuilder, RequestError,
         RootCertStore, ServerName, StreamOwned, TLS_SERVER_ROOTS,

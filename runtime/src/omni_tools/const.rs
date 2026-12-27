@@ -37,7 +37,6 @@ pub(crate) const OMNI_WEB_USER_AGENT: &str = "Mozilla/5.0 (compatible; euv-agent
 pub(crate) const OMNI_WEB_ACCEPT: &str = "text/html,application/json,text/plain;q=0.9,*/*;q=0.8";
 
 /// Default DuckDuckGo HTML search endpoint used when no override is provided.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const DEFAULT_WEB_SEARCH_ENDPOINT: &str = "https://html.duckduckgo.com/html/";
 
 /// HTTP scheme prefix for URL validation.
@@ -112,6 +111,13 @@ pub(crate) const ERR_IMAGE_UNRECOGNIZED: &str =
 /// Diagnostic error returned when a mutating file tool is blocked in ReadOnly or Plan mode.
 pub(crate) const ERR_OMNI_READ_ONLY_DENIED: &str =
     "mutating file operation blocked in ReadOnly/Plan mode";
+
+/// Diagnostic error returned when an outbound HTTP omni tool is blocked by a `DenyAll` sandbox network policy.
+pub(crate) const ERR_OMNI_NETWORK_DENIED: &str = "network egress is denied by sandbox policy";
+
+/// Diagnostic error returned when an outbound HTTP omni tool URL lacks a verifiable host under a restricted sandbox network policy.
+pub(crate) const ERR_OMNI_NETWORK_HOST_MISSING: &str =
+    "target URL host could not be verified under sandbox network policy";
 
 /// Protected Git metadata directory segment rejected by workspace file delete/move tools.
 pub(crate) const GIT_META_DIR_NAME: &str = ".git";

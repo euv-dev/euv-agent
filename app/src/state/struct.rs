@@ -1146,6 +1146,15 @@ pub struct AgentClientState {
     /// Monotonic counter incremented to request focusing the active chat composer input (e.g. mobile swipe-up gesture).
     #[get(type(copy))]
     pub(crate) composer_focus_nonce: Signal<u64>,
+    /// Latest observed vertical scroll offset of the active chat stream in logical pixels, preserved across hot-swaps.
+    #[get(type(copy))]
+    pub(crate) chat_scroll_offset: Signal<f32>,
+    /// Pending vertical scroll offset queued for restoration onto the active chat stream after a hot-swap.
+    #[get(type(copy))]
+    pub(crate) pending_chat_scroll_restore: Signal<Option<f32>>,
+    /// Semantic focus target identifier preserved across full-app hot-swaps (e.g. `"composer"`).
+    #[get(type(copy))]
+    pub(crate) focused_target: Signal<String>,
     /// Persisted top-left logical position of the draggable minimized voice call pill, or `None` for the default top-right safe-area corner.
     #[get(type(copy))]
     pub(crate) voice_call_mini_pill_pos: Signal<Option<(f32, f32)>>,

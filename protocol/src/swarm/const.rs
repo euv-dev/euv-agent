@@ -1,3 +1,5 @@
+use super::*;
+
 /// Canonical roster name for the swarm coordinator.
 pub const SWARM_COORDINATOR_NAME: &str = "coordinator";
 
@@ -67,8 +69,8 @@ pub const ERR_SWARM_EMPTY_BODY: &str = "swarm brief and board messages cannot be
 /// Default work group title created for newly spawned worker groups.
 pub const SWARM_DEFAULT_GROUP_STATUS: &str = "active";
 
-/// Default maximum tool-calling steps allowed per sub-agent turn.
-pub const SUBAGENT_DEFAULT_MAX_TOOL_STEPS: usize = 12;
+/// Default maximum tool-calling steps allowed per sub-agent turn, aligned with `DEFAULT_MAX_TOOL_CALLS` (`1_024_000`).
+pub const SUBAGENT_DEFAULT_MAX_TOOL_STEPS: usize = DEFAULT_MAX_TOOL_CALLS;
 
 /// Minimum clamped tool-calling steps per sub-agent turn.
 pub const SUBAGENT_MIN_TOOL_STEPS: usize = 1;

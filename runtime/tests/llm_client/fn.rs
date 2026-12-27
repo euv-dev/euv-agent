@@ -6647,3 +6647,355 @@ fn non_image_attachments_preserve_empty_and_binary_file_placeholders() {
     );
     assert!(formatted.contains("[Attachment: notes.md]\nhello notes"));
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn test_provider_connection_preserves_http_status_and_falls_back_to_anthropic_messages() {
+    assert_eq!(
+        extract_http_status_from_error("Upstream HTTP 401 from `https://a/v1/models`: denied"),
+        Some(401)
+    );
+    assert_eq!(
+        extract_http_status_from_error("Upstream HTTP 403 from `https://a/v1/models`: forbidden"),
+        Some(403)
+    );
+    assert_eq!(
+        extract_http_status_from_error("Upstream HTTP 404 from `https://a/v1/models`: not found"),
+        Some(404)
+    );
+    assert_eq!(
+        extract_http_status_from_error("Upstream HTTP 405 from `https://a/v1/models`: method"),
+        Some(405)
+    );
+    assert_eq!(
+        extract_http_status_from_error("Upstream HTTP 500 from `https://a/v1/models`: oops"),
+        Some(500)
+    );
+    assert_eq!(extract_http_status_from_error("connection refused"), None);
+    let listener_403: TcpListener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr_403: SocketAddr = listener_403.local_addr().unwrap();
+    let srv_403: JoinHandle<()> = spawn(move || {
+        if let Ok((mut stream, _)) = listener_403.accept() {
+            let mut buf: [u8; 4096] = [0u8; 4096];
+            let _: Result<usize, io::Error> = stream.read(&mut buf);
+            let body: &str = r#"{"error":{"message":"forbidden key"}}"#;
+            let resp: String = format!(
+                "HTTP/1.1 403 Forbidden\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _: Result<(), io::Error> = stream.write_all(resp.as_bytes());
+        }
+    });
+    let openai_profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "probe-403".to_string(),
+        "Probe 403".to_string(),
+        ProviderWireApi::OpenAiChat,
+        format!("http://{addr_403}/v1"),
+        "sk-bad".to_string(),
+        "gpt-test".to_string(),
+    );
+    let res_403: ModelConnectionTestResult =
+        ProviderStepResponse::test_provider_connection(&openai_profile);
+    assert!(!res_403.get_ok());
+    assert_eq!(res_403.get_status_code(), 403);
+    srv_403.join().unwrap();
+    let listener_anth_ok: TcpListener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr_anth_ok: SocketAddr = listener_anth_ok.local_addr().unwrap();
+    let srv_anth_ok: JoinHandle<(String, String)> = spawn(move || {
+        let mut req1_text: String = String::new();
+        let mut req2_text: String = String::new();
+        if let Ok((mut stream, _)) = listener_anth_ok.accept() {
+            let mut buf: [u8; 4096] = [0u8; 4096];
+            let n: usize = stream.read(&mut buf).unwrap_or(0);
+            req1_text = String::from_utf8_lossy(&buf[..n]).to_string();
+            let body: &str = r#"{"error":{"message":"models unsupported"}}"#;
+            let resp: String = format!(
+                "HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _: Result<(), io::Error> = stream.write_all(resp.as_bytes());
+        }
+        if let Ok((mut stream, _)) = listener_anth_ok.accept() {
+            let mut buf: [u8; 4096] = [0u8; 4096];
+            let n: usize = stream.read(&mut buf).unwrap_or(0);
+            req2_text = String::from_utf8_lossy(&buf[..n]).to_string();
+            let body: &str =
+                r#"{"id":"msg_1","type":"message","content":[{"type":"text","text":"pong"}]}"#;
+            let resp: String = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _: Result<(), io::Error> = stream.write_all(resp.as_bytes());
+        }
+        (req1_text, req2_text)
+    });
+    let anth_ok_profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "probe-anth-ok".to_string(),
+        "Probe Anth OK".to_string(),
+        ProviderWireApi::AnthropicMessages,
+        format!("http://{addr_anth_ok}/anthropic"),
+        "sk-anth-ok".to_string(),
+        "step-5".to_string(),
+    );
+    let res_anth_ok: ModelConnectionTestResult =
+        ProviderStepResponse::test_provider_connection(&anth_ok_profile);
+    assert!(res_anth_ok.get_ok());
+    assert_eq!(res_anth_ok.get_status_code(), 200);
+    let (req1_ok, req2_ok): (String, String) = srv_anth_ok.join().unwrap();
+    assert!(req1_ok.starts_with("GET /anthropic/v1/models "));
+    assert!(req2_ok.starts_with("POST /anthropic/v1/messages "));
+    assert!(
+        req2_ok
+            .to_ascii_lowercase()
+            .contains("x-api-key: sk-anth-ok")
+    );
+    assert!(req2_ok.contains("\"max_tokens\":1"));
+    assert!(req2_ok.contains("\"ping\""));
+    let listener_anth_fail: TcpListener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr_anth_fail: SocketAddr = listener_anth_fail.local_addr().unwrap();
+    let srv_anth_fail: JoinHandle<()> = spawn(move || {
+        for status_line in ["404 Not Found", "401 Unauthorized"] {
+            if let Ok((mut stream, _)) = listener_anth_fail.accept() {
+                let mut buf: [u8; 4096] = [0u8; 4096];
+                let _: Result<usize, io::Error> = stream.read(&mut buf);
+                let body: &str = r#"{"error":{"message":"probe failed"}}"#;
+                let resp: String = format!(
+                    "HTTP/1.1 {status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _: Result<(), io::Error> = stream.write_all(resp.as_bytes());
+            }
+        }
+    });
+    let anth_fail_profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "probe-anth-fail".to_string(),
+        "Probe Anth Fail".to_string(),
+        ProviderWireApi::AnthropicMessages,
+        format!("http://{addr_anth_fail}/v1"),
+        "sk-anth-bad".to_string(),
+        "step-5".to_string(),
+    );
+    let res_anth_fail: ModelConnectionTestResult =
+        ProviderStepResponse::test_provider_connection(&anth_fail_profile);
+    assert!(!res_anth_fail.get_ok());
+    assert_eq!(res_anth_fail.get_status_code(), 401);
+    srv_anth_fail.join().unwrap();
+    let listener_anth_405: TcpListener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr_anth_405: SocketAddr = listener_anth_405.local_addr().unwrap();
+    let srv_anth_405: JoinHandle<()> = spawn(move || {
+        for (status_line, body) in [
+            (
+                "405 Method Not Allowed",
+                r#"{"error":{"message":"no get"}}"#,
+            ),
+            (
+                "200 OK",
+                r#"{"id":"msg_2","content":[{"type":"text","text":"ok"}]}"#,
+            ),
+        ] {
+            if let Ok((mut stream, _)) = listener_anth_405.accept() {
+                let mut buf: [u8; 4096] = [0u8; 4096];
+                let _: Result<usize, io::Error> = stream.read(&mut buf);
+                let resp: String = format!(
+                    "HTTP/1.1 {status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _: Result<(), io::Error> = stream.write_all(resp.as_bytes());
+            }
+        }
+    });
+    let anth_405_profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "probe-anth-405".to_string(),
+        "Probe Anth 405".to_string(),
+        ProviderWireApi::AnthropicMessages,
+        format!("http://{addr_anth_405}/v1"),
+        "sk-anth-405".to_string(),
+        "step-5".to_string(),
+    );
+    let res_anth_405: ModelConnectionTestResult =
+        ProviderStepResponse::test_provider_connection(&anth_405_profile);
+    assert!(res_anth_405.get_ok());
+    assert_eq!(res_anth_405.get_status_code(), 200);
+    srv_anth_405.join().unwrap();
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn classify_agent_call_unwraps_mcp_invoke_for_deferred_tools_without_recursion() {
+    let (cat_theme, src_theme, name_theme): (AgentCallCategory, String, String) =
+        classify_agent_call(
+            TOOL_MCP_INVOKE,
+            r#"{"tool":"client_set_theme","arguments":{"scheme":"linear","mode":"dark"}}"#,
+            &[],
+        );
+    assert_eq!(cat_theme, AgentCallCategory::ClientControl);
+    assert_eq!(src_theme, CALL_SOURCE_CLIENT);
+    assert_eq!(name_theme, TOOL_CLIENT_SET_THEME);
+    let (cat_web, src_web, name_web): (AgentCallCategory, String, String) = classify_agent_call(
+        TOOL_MCP_INVOKE,
+        r#"{"tool":"web_search","arguments":{"query":"euv-agent"}}"#,
+        &[],
+    );
+    assert_eq!(cat_web, AgentCallCategory::ToolCall);
+    assert_eq!(src_web, CALL_SOURCE_BUILTIN);
+    assert_eq!(name_web, TOOL_WEB_SEARCH);
+    let (cat_mcp, src_mcp, name_mcp): (AgentCallCategory, String, String) = classify_agent_call(
+        TOOL_MCP_INVOKE,
+        r#"{"tool":"mcp__blender__get_scene","arguments":{}}"#,
+        &[],
+    );
+    assert_eq!(cat_mcp, AgentCallCategory::McpCall);
+    assert_eq!(src_mcp, "blender");
+    assert_eq!(name_mcp, "get_scene");
+    let (cat_skill, src_skill, name_skill): (AgentCallCategory, String, String) =
+        classify_agent_call(
+            TOOL_MCP_INVOKE,
+            r#"{"tool":"load_skill","arguments":{"skill_id":"rust-audit"}}"#,
+            &[],
+        );
+    assert_eq!(cat_skill, AgentCallCategory::SkillLoad);
+    assert_eq!(src_skill, CALL_SOURCE_SKILL);
+    assert_eq!(name_skill, "rust-audit");
+    let (cat_rec, src_rec, name_rec): (AgentCallCategory, String, String) = classify_agent_call(
+        TOOL_MCP_INVOKE,
+        r#"{"tool":"mcp_invoke","arguments":{}}"#,
+        &[],
+    );
+    assert_eq!(cat_rec, AgentCallCategory::ToolCall);
+    assert_eq!(src_rec, CALL_SOURCE_BUILTIN);
+    assert_eq!(name_rec, TOOL_MCP_INVOKE);
+    let (cat_empty, src_empty, name_empty): (AgentCallCategory, String, String) =
+        classify_agent_call(TOOL_MCP_INVOKE, "{}", &[]);
+    assert_eq!(cat_empty, AgentCallCategory::ToolCall);
+    assert_eq!(src_empty, CALL_SOURCE_BUILTIN);
+    assert_eq!(name_empty, TOOL_MCP_INVOKE);
+    let (cat_str_args, src_str_args, name_str_args): (AgentCallCategory, String, String) =
+        classify_agent_call(
+            TOOL_MCP_INVOKE,
+            r#"{"tool":"client_set_theme","arguments":"{\"scheme\":\"linear\"}"}"#,
+            &[],
+        );
+    assert_eq!(cat_str_args, AgentCallCategory::ClientControl);
+    assert_eq!(src_str_args, CALL_SOURCE_CLIENT);
+    assert_eq!(name_str_args, TOOL_CLIENT_SET_THEME);
+    let (cat_no_args, src_no_args, name_no_args): (AgentCallCategory, String, String) =
+        classify_agent_call(TOOL_MCP_INVOKE, r#"{"tool":"client_set_theme"}"#, &[]);
+    assert_eq!(cat_no_args, AgentCallCategory::ClientControl);
+    assert_eq!(src_no_args, CALL_SOURCE_CLIENT);
+    assert_eq!(name_no_args, TOOL_CLIENT_SET_THEME);
+    let (cat_bad_json, src_bad_json, name_bad_json): (AgentCallCategory, String, String) =
+        classify_agent_call(TOOL_MCP_INVOKE, "not-valid-json", &[]);
+    assert_eq!(cat_bad_json, AgentCallCategory::ToolCall);
+    assert_eq!(src_bad_json, CALL_SOURCE_BUILTIN);
+    assert_eq!(name_bad_json, TOOL_MCP_INVOKE);
+    let (cat_blank, src_blank, name_blank): (AgentCallCategory, String, String) =
+        classify_agent_call(TOOL_MCP_INVOKE, r#"{"tool":"   "}"#, &[]);
+    assert_eq!(cat_blank, AgentCallCategory::ToolCall);
+    assert_eq!(src_blank, CALL_SOURCE_BUILTIN);
+    assert_eq!(name_blank, TOOL_MCP_INVOKE);
+    assert_eq!(
+        extract_http_status_from_error(&format!("{LLM_ERR_UPSTREAM_HTTP_PREFIX}999 broken")),
+        None
+    );
+    assert_eq!(
+        extract_http_status_from_error(&format!("{LLM_ERR_UPSTREAM_HTTP_PREFIX}42 broken")),
+        None
+    );
+    assert_eq!(
+        extract_http_status_from_error(&format!("{LLM_ERR_UPSTREAM_HTTP_PREFIX}422 invalid")),
+        Some(422)
+    );
+    let listener_anth_422: TcpListener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr_anth_422: SocketAddr = listener_anth_422.local_addr().unwrap();
+    let srv_anth_422: JoinHandle<()> = spawn(move || {
+        if let Ok((mut stream, _)) = listener_anth_422.accept() {
+            let mut buf: [u8; 4096] = [0u8; 4096];
+            let _: Result<usize, io::Error> = stream.read(&mut buf);
+            let body: &str = r#"{"error":{"message":"unprocessable"}}"#;
+            let resp: String = format!(
+                "HTTP/1.1 422 Unprocessable Entity\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _: Result<(), io::Error> = stream.write_all(resp.as_bytes());
+        }
+    });
+    let anth_422_profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "probe-anth-422".to_string(),
+        "Probe Anth 422".to_string(),
+        ProviderWireApi::AnthropicMessages,
+        format!("http://{addr_anth_422}/v1"),
+        "sk-anth-422".to_string(),
+        "step-5".to_string(),
+    );
+    let res_anth_422: ModelConnectionTestResult =
+        ProviderStepResponse::test_provider_connection(&anth_422_profile);
+    assert!(!res_anth_422.get_ok());
+    assert_eq!(res_anth_422.get_status_code(), 422);
+    srv_anth_422.join().unwrap();
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn anthropic_messages_payload_temperature_reasoning_and_prompt_contracts() {
+    let mut profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "anth-temp".to_string(),
+        "Anth Temp".to_string(),
+        ProviderWireApi::AnthropicMessages,
+        "https://api.example.com/v1".to_string(),
+        "sk-anth".to_string(),
+        "step-5".to_string(),
+    );
+    let _: &mut ModelProviderProfile = profile
+        .set_temperature(0.35)
+        .set_reasoning_effort(ReasoningEffort::Default);
+    let msgs: Vec<LlmChatMessage> = vec![LlmChatMessage::new(
+        LlmMessageRole::User,
+        "hello".to_string(),
+    )];
+    let (url_def, body_def): (String, Value) =
+        build_provider_request_payload(&profile, &msgs, &[], false);
+    assert_eq!(url_def, "https://api.example.com/v1/messages");
+    let temp_val: f64 = body_def
+        .get(JKEY_TEMPERATURE)
+        .and_then(|v: &Value| v.as_f64())
+        .unwrap();
+    assert!((temp_val - 0.35).abs() < 1e-4);
+    assert!(body_def.get("thinking").is_none());
+    let _: &mut ModelProviderProfile = profile.set_reasoning_effort(ReasoningEffort::Medium);
+    let (_url_med, body_med): (String, Value) =
+        build_provider_request_payload(&profile, &msgs, &[], false);
+    assert!(body_med.get(JKEY_TEMPERATURE).is_none());
+    assert_eq!(body_med["thinking"]["type"], json!("enabled"));
+    assert!(BUILTIN_AGENT_EXECUTION_PROMPT.contains("tool_search"));
+    assert!(BUILTIN_AGENT_EXECUTION_PROMPT.contains("mcp_invoke"));
+    for scheme in [
+        "shadcn",
+        "cupertino",
+        "material",
+        "fluent",
+        "antdesign",
+        "bootstrap",
+        "daisyui",
+        "geist",
+        "heroui",
+        "linear",
+        "mantine",
+        "monochrome",
+        "notion",
+        "park",
+        "radix",
+        "stripe",
+        "supabase",
+    ] {
+        assert!(
+            PARAM_DESC_THEME_SCHEME.contains(scheme),
+            "missing scheme `{scheme}` in PARAM_DESC_THEME_SCHEME"
+        );
+    }
+    for fake in ["catppuccin", "nord", "tokyo_night"] {
+        assert!(
+            !PARAM_DESC_THEME_SCHEME.contains(fake),
+            "fake scheme `{fake}` must not appear in PARAM_DESC_THEME_SCHEME"
+        );
+    }
+}
