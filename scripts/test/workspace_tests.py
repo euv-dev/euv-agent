@@ -46,6 +46,8 @@ APP_SWEEP_PATTERNS = (
     "multi_viewport",
 )
 RUNTIME_SERIAL_FILTERS = (
+    "tests::http_retry::",
+    "tests::omni_tools::",
     "tests::sandbox::",
     "tests::voice::",
     "tests::voice_backends_cov::",
