@@ -2367,12 +2367,10 @@ fn transcribe_local_cohere(
             model_path.display()
         ));
     }
-    let transcript: String = CohereTranscribeModel::transcribe_wav_file(
-        &model_path,
-        audio_path,
-        config.get_stt_language().as_str(),
-        true,
-    )?;
+    let stt_opts: LocalSttOptions =
+        LocalSttOptions::new(config.get_stt_language().clone(), SttTranscriptStyle::Clean);
+    let transcript: String =
+        LocalSttModel::transcribe_wav_file(&model_path, audio_path, &stt_opts)?;
     Ok(VoiceTranscriptionResult::new(
         model_id.to_string(),
         config.get_stt_language().clone(),

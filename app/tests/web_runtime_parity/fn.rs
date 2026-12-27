@@ -114,3 +114,55 @@ fn web_remote_endpoint_and_capture_scaling_helpers_are_deterministic() {
     );
     assert_eq!(compute_web_capture_scaled_dims(0, 0, 1280), (1, 1));
 }
+
+#[test]
+fn web_dynamic_fetch_dedup_aborts_superseded_requests_and_drops_stale_responses() {
+    let seq_counter: AtomicU64 = AtomicU64::new(0);
+    let seq1: u64 = web_dynamic_fetch_next_seq(&seq_counter);
+    let seq2: u64 = web_dynamic_fetch_next_seq(&seq_counter);
+    let seq3: u64 = web_dynamic_fetch_next_seq(&seq_counter);
+    assert_eq!(seq1, 1);
+    assert_eq!(seq2, 2);
+    assert_eq!(seq3, 3);
+    let wrap_counter: AtomicU64 = AtomicU64::new(u64::MAX);
+    let wrapped: u64 = web_dynamic_fetch_next_seq(&wrap_counter);
+    assert_eq!(wrapped, 1);
+    let mut active: BTreeMap<String, (u64, &'static str)> = BTreeMap::new();
+    let prev_none: Option<(u64, &'static str)> =
+        web_dynamic_fetch_register_slot(&mut active, "app-1:results".to_string(), seq1, "ctrl-1");
+    assert!(prev_none.is_none());
+    assert!(web_dynamic_fetch_is_current(&active, "app-1:results", seq1));
+    let superseded: Option<(u64, &'static str)> =
+        web_dynamic_fetch_register_slot(&mut active, "app-1:results".to_string(), seq2, "ctrl-2");
+    assert_eq!(superseded, Some((seq1, "ctrl-1")));
+    let parallel_other: Option<(u64, &'static str)> =
+        web_dynamic_fetch_register_slot(&mut active, "app-1:weather".to_string(), seq3, "ctrl-3");
+    assert!(parallel_other.is_none());
+    assert!(!web_dynamic_fetch_is_current(
+        &active,
+        "app-1:results",
+        seq1
+    ));
+    assert!(!web_dynamic_fetch_take_if_current(
+        &mut active,
+        "app-1:results",
+        seq1
+    ));
+    assert!(web_dynamic_fetch_is_current(&active, "app-1:results", seq2));
+    assert!(web_dynamic_fetch_take_if_current(
+        &mut active,
+        "app-1:results",
+        seq2
+    ));
+    assert!(!web_dynamic_fetch_take_if_current(
+        &mut active,
+        "app-1:results",
+        seq2
+    ));
+    assert!(web_dynamic_fetch_take_if_current(
+        &mut active,
+        "app-1:weather",
+        seq3
+    ));
+    assert!(active.is_empty());
+}

@@ -306,7 +306,16 @@ class AgentGitHooksTests(unittest.TestCase):
         self.assertNotIn("runs-on: macos-latest", clients_wf)
         self.assertIn("CARGO_PROFILE_RELEASE_OPT_LEVEL: '1'", clients_wf)
         self.assertIn("CARGO_PROFILE_RELEASE_LTO: 'false'", clients_wf)
+        package_apple_job = re.split(r"^  [a-z0-9-]+:$", workflow.split("\n  package-apple:\n", 1)[1], maxsplit=1, flags=re.MULTILINE)[0]
+        self.assertIn("timeout-minutes: 240", package_apple_job)
+        self.assertIn("CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'", package_apple_job)
+        build_native_job = re.split(r"^  [a-z0-9-]+:$", clients_wf.split("\n  build-native:\n", 1)[1], maxsplit=1, flags=re.MULTILINE)[0]
+        self.assertIn('export EUV_BUILD_VERSION="$VERSION"', build_native_job)
+        self.assertIn("euv/target/cli-fast/euv${{ matrix.ext }}", build_native_job)
         build_apple_job = re.split(r"^  [a-z0-9-]+:$", clients_wf.split("\n  build-apple:\n", 1)[1], maxsplit=1, flags=re.MULTILINE)[0]
+        self.assertIn("timeout-minutes: 240", build_apple_job)
+        self.assertIn("euv/target/cli-fast/euv", build_apple_job)
+        self.assertIn('export EUV_BUILD_VERSION="$VERSION"', build_apple_job)
         self.assertIn("CARGO_PROFILE_RELEASE_LTO: thin", build_apple_job)
 
     def test_release_never_replaces_an_existing_version(self) -> None:
@@ -545,8 +554,8 @@ class AgentGitHooksTests(unittest.TestCase):
             "cargo clippy --workspace --all-targets -- -D warnings",
             "cargo test --profile fast -p euv-agent-app --lib --no-run --message-format=json",
             "fake-app-tests --nocapture --test-threads=1 --exact tests::demo::test_ok",
-            "cargo test --profile fast -p euv-agent-runtime --lib -- --nocapture --test-threads=1 tests::sandbox:: tests::voice:: tests::voice_backends_cov:: tests::voice_installer_cov::",
-            "--skip tests::sandbox:: --skip tests::voice:: --skip tests::voice_backends_cov:: --skip tests::voice_installer_cov::",
+            "cargo test --profile fast -p euv-agent-runtime --lib -- --nocapture --test-threads=1 tests::http_retry:: tests::omni_tools:: tests::sandbox:: tests::voice:: tests::voice_backends_cov:: tests::voice_installer_cov::",
+            "--skip tests::http_retry:: --skip tests::omni_tools:: --skip tests::sandbox:: --skip tests::voice:: --skip tests::voice_backends_cov:: --skip tests::voice_installer_cov::",
             "cargo test --profile fast --workspace --exclude euv-agent-app --exclude euv-agent-runtime --lib",
             "cargo run --profile fast -p euv-agent-app -- --headless --software --workspace .",
             "crate coverage",
@@ -580,8 +589,8 @@ class AgentGitHooksTests(unittest.TestCase):
             "cargo clippy --workspace --all-targets",
             "cargo test --profile fast -p euv-agent-app --lib --no-run",
             "fake-app-tests",
-            "cargo test --profile fast -p euv-agent-runtime --lib -- --nocapture --test-threads=1 tests::sandbox::",
-            "--skip tests::sandbox::",
+            "cargo test --profile fast -p euv-agent-runtime --lib -- --nocapture --test-threads=1 tests::http_retry::",
+            "--skip tests::http_retry::",
             "cargo test --profile fast --workspace --exclude euv-agent-app --exclude euv-agent-runtime --lib",
             "cargo run --profile fast -p euv-agent-app",
             "crate coverage",

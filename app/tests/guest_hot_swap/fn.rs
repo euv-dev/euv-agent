@@ -786,3 +786,127 @@ fn guest_app_syncs_clear_color_from_restored_and_live_theme_changes() {
     assert_eq!(unmounted.restore_state(unmounted_env), Ok(()));
     assert!(unmounted.render(640.0, 480.0, 1.0, &mut dl));
 }
+
+#[test]
+fn agent_hot_swap_state_v1_preserves_scroll_overlay_focus_and_decodes_legacy_payloads() {
+    let _ui_guard: MutexGuard<'_, ()> = lock_ui_runtime();
+    ReactiveRuntime::reset();
+    ThemeTokens::set_reduced_motion(true);
+    let mut snap: AgentHotSwapStateV1 = AgentHotSwapStateV1::default();
+    let _: &mut AgentHotSwapStateV1 = snap
+        .set_active_thread_id("thread-continuity-1".to_string())
+        .set_active_route(VIEW_ID_CORE_CHAT.to_string())
+        .set_chat_scroll_offset(428.5)
+        .set_active_overlay(OVERLAY_KEY_SETTINGS_MODAL.to_string())
+        .set_focused_target(HOT_SWAP_FOCUS_COMPOSER.to_string());
+    let encoded: Vec<u8> = snap.encode_bytes();
+    let decoded: AgentHotSwapStateV1 =
+        AgentHotSwapStateV1::decode_bytes(&encoded).expect("decode v1 with continuity fields");
+    assert_eq!(decoded.get_chat_scroll_offset(), 428.5);
+    assert_eq!(decoded.get_active_overlay(), OVERLAY_KEY_SETTINGS_MODAL);
+    assert_eq!(decoded.get_focused_target(), HOT_SWAP_FOCUS_COMPOSER);
+    assert_eq!(decoded, snap);
+    let json_val: Value = snap.to_json_value();
+    let from_json: AgentHotSwapStateV1 = AgentHotSwapStateV1::from_json_value(&json_val);
+    assert_eq!(from_json, snap);
+    let legacy_json: Value = json!({
+        "schema_version": 1,
+        "active_thread_id": "legacy-thread",
+        "active_route": "core.chat",
+        "route_stack": [],
+        "active_model_profile_id": "gpt-4.1",
+        "composer_draft": "legacy draft",
+        "theme_scheme_idx": 0,
+        "theme_mode_pref": 2,
+        "locale": "en",
+        "active_llm_stream_id": 0,
+        "active_voice_call_stream_id": 0
+    });
+    let from_legacy_json: AgentHotSwapStateV1 = AgentHotSwapStateV1::from_json_value(&legacy_json);
+    assert_eq!(from_legacy_json.get_active_thread_id(), "legacy-thread");
+    assert_eq!(from_legacy_json.get_chat_scroll_offset(), 0.0);
+    assert!(from_legacy_json.get_active_overlay().is_empty());
+    assert!(from_legacy_json.get_focused_target().is_empty());
+    let suffix_len: usize =
+        4 + 4 + OVERLAY_KEY_SETTINGS_MODAL.len() + 4 + HOT_SWAP_FOCUS_COMPOSER.len();
+    let legacy_bin: &[u8] = &encoded[..encoded.len() - suffix_len];
+    let decoded_legacy_bin: AgentHotSwapStateV1 =
+        AgentHotSwapStateV1::decode_bytes(legacy_bin).expect("decode legacy v1 binary payload");
+    assert_eq!(
+        decoded_legacy_bin.get_active_thread_id(),
+        "thread-continuity-1"
+    );
+    assert_eq!(decoded_legacy_bin.get_chat_scroll_offset(), 0.0);
+    assert!(decoded_legacy_bin.get_active_overlay().is_empty());
+    assert!(decoded_legacy_bin.get_focused_target().is_empty());
+    let mut init: GuestHostInit = GuestHostInit::default();
+    let _: &mut GuestHostInit = init
+        .set_viewport_width(1024.0)
+        .set_viewport_height(720.0)
+        .set_scale_factor(1.0)
+        .set_locale("en".to_string())
+        .set_app_version("0.10.7".to_string());
+    let guest_v1: AgentGuestApp = AgentGuestApp::init(init.clone());
+    if let Some(st) = guest_v1.agent_state.as_ref() {
+        st.handle_chat_scroll(312.25, 24.0, false, false);
+        st.push_overlay(OverlayLayer::SettingsModal);
+        st.request_composer_focus();
+    }
+    let env: GuestSwapEnvelope = guest_v1.snapshot_state();
+    drop(guest_v1);
+    ReactiveRuntime::reset();
+    ThemeTokens::set_reduced_motion(true);
+    let mut guest_v2: AgentGuestApp = AgentGuestApp::init(init);
+    assert_eq!(guest_v2.restore_state(env), Ok(()));
+    assert_eq!(guest_v2.get_state().get_chat_scroll_offset(), 312.25);
+    assert_eq!(
+        guest_v2.get_state().get_active_overlay(),
+        OVERLAY_KEY_SETTINGS_MODAL
+    );
+    assert_eq!(
+        guest_v2.get_state().get_focused_target(),
+        HOT_SWAP_FOCUS_COMPOSER
+    );
+    let restored_st: &AgentClientState =
+        guest_v2.agent_state.as_ref().expect("mounted agent state");
+    assert_eq!(restored_st.get_chat_scroll_offset().get_untracked(), 312.25);
+    assert!(restored_st.get_settings_modal_open().get_untracked());
+    assert_eq!(
+        restored_st.get_focused_target().get_untracked(),
+        HOT_SWAP_FOCUS_COMPOSER
+    );
+    assert!(restored_st.get_composer_focus_nonce().get_untracked() >= 1);
+    let _: bool = restored_st
+        .get_pending_chat_scroll_restore()
+        .set(Some(f32::NAN));
+    let _: bool = restored_st
+        .get_pending_chat_scroll_restore()
+        .set(Some(128.0));
+    let _: bool = restored_st.get_pending_chat_scroll_restore().set(Some(0.0));
+    ThemeTokens::set_reduced_motion(false);
+}
+
+#[test]
+fn overlay_layer_wire_key_round_trips_all_variants_and_rejects_unknown() {
+    let variants: [OverlayLayer; 10] = [
+        OverlayLayer::TabletHistoryDrawer,
+        OverlayLayer::MobileFilesDrawer,
+        OverlayLayer::SettingsModal,
+        OverlayLayer::CodeViewer,
+        OverlayLayer::CommandPalette,
+        OverlayLayer::VoiceCallOverlay,
+        OverlayLayer::ExportModal,
+        OverlayLayer::AttachModal,
+        OverlayLayer::TopologyFullscreenModal,
+        OverlayLayer::ChartFullscreenModal,
+    ];
+    for layer in variants {
+        let key: &'static str = layer.as_wire_key();
+        assert!(!key.is_empty());
+        assert_eq!(OverlayLayer::from_wire_key(key), Some(layer));
+        let padded: String = format!("  {key}\n");
+        assert_eq!(OverlayLayer::from_wire_key(&padded), Some(layer));
+    }
+    assert_eq!(OverlayLayer::from_wire_key(""), None);
+    assert_eq!(OverlayLayer::from_wire_key("unknown_overlay"), None);
+}

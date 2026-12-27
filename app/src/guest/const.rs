@@ -63,3 +63,45 @@ pub(crate) const AGENT_GUEST_STREAM_KIND_HTTP: &str = "http";
 
 /// Stream category tag for host-managed realtime voice call audio streams preserved across hot-swaps.
 pub(crate) const AGENT_GUEST_STREAM_KIND_AUDIO: &str = "audio";
+
+/// JSON field key `schema_version` for [`AgentHotSwapStateV1`].
+pub(crate) const AGENT_HS_JSON_SCHEMA_VERSION: &str = "schema_version";
+
+/// JSON field key `active_thread_id` for [`AgentHotSwapStateV1`].
+pub(crate) const AGENT_HS_JSON_ACTIVE_THREAD_ID: &str = "active_thread_id";
+
+/// JSON field key `active_route` for [`AgentHotSwapStateV1`].
+pub(crate) const AGENT_HS_JSON_ACTIVE_ROUTE: &str = "active_route";
+
+/// JSON field key `route_stack` for [`AgentHotSwapStateV1`].
+pub(crate) const AGENT_HS_JSON_ROUTE_STACK: &str = "route_stack";
+
+/// JSON field key `active_model_profile_id` for [`AgentHotSwapStateV1`].
+pub(crate) const AGENT_HS_JSON_ACTIVE_MODEL_PROFILE_ID: &str = "active_model_profile_id";
+
+/// JSON field key `composer_draft` for [`AgentHotSwapStateV1`].
+pub(crate) const AGENT_HS_JSON_COMPOSER_DRAFT: &str = "composer_draft";
+
+/// JSON field key `theme_scheme_idx` for [`AgentHotSwapStateV1`].
+pub(crate) const AGENT_HS_JSON_THEME_SCHEME_IDX: &str = "theme_scheme_idx";
+
+/// JSON field key `theme_mode_pref` for [`AgentHotSwapStateV1`].
+pub(crate) const AGENT_HS_JSON_THEME_MODE_PREF: &str = "theme_mode_pref";
+
+/// JSON field key `locale` for [`AgentHotSwapStateV1`].
+pub(crate) const AGENT_HS_JSON_LOCALE: &str = "locale";
+
+/// JSON field key `active_llm_stream_id` for [`AgentHotSwapStateV1`].
+pub(crate) const AGENT_HS_JSON_ACTIVE_LLM_STREAM_ID: &str = "active_llm_stream_id";
+
+/// JSON field key `active_voice_call_stream_id` for [`AgentHotSwapStateV1`].
+pub(crate) const AGENT_HS_JSON_ACTIVE_VOICE_CALL_STREAM_ID: &str = "active_voice_call_stream_id";
+
+/// JSON field key `chat_scroll_offset` for [`AgentHotSwapStateV1`].
+pub(crate) const AGENT_HS_JSON_CHAT_SCROLL_OFFSET: &str = "chat_scroll_offset";
+
+/// JSON field key `active_overlay` for [`AgentHotSwapStateV1`].
+pub(crate) const AGENT_HS_JSON_ACTIVE_OVERLAY: &str = "active_overlay";
+
+/// JSON field key `focused_target` for [`AgentHotSwapStateV1`].
+pub(crate) const AGENT_HS_JSON_FOCUSED_TARGET: &str = "focused_target";

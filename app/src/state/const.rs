@@ -1045,6 +1045,39 @@ pub const LOG_SRC_HOT_UPDATE: &str = "hot_update";
 /// Maximum recent incoming and outgoing distributed signaling relay entries retained in reactive UI state.
 pub const SIGNAL_MAX_RELAY_LOG_ENTRIES: usize = 120;
 
+/// Semantic hot-swap focus target key representing the primary Chat composer input.
+pub const HOT_SWAP_FOCUS_COMPOSER: &str = "composer";
+
+/// Canonical wire key for [`OverlayLayer::TabletHistoryDrawer`].
+pub const OVERLAY_KEY_TABLET_HISTORY_DRAWER: &str = "tablet_history_drawer";
+
+/// Canonical wire key for [`OverlayLayer::MobileFilesDrawer`].
+pub const OVERLAY_KEY_MOBILE_FILES_DRAWER: &str = "mobile_files_drawer";
+
+/// Canonical wire key for [`OverlayLayer::SettingsModal`].
+pub const OVERLAY_KEY_SETTINGS_MODAL: &str = "settings_modal";
+
+/// Canonical wire key for [`OverlayLayer::CodeViewer`].
+pub const OVERLAY_KEY_CODE_VIEWER: &str = "code_viewer";
+
+/// Canonical wire key for [`OverlayLayer::CommandPalette`].
+pub const OVERLAY_KEY_COMMAND_PALETTE: &str = "command_palette";
+
+/// Canonical wire key for [`OverlayLayer::VoiceCallOverlay`].
+pub const OVERLAY_KEY_VOICE_CALL_OVERLAY: &str = "voice_call_overlay";
+
+/// Canonical wire key for [`OverlayLayer::ExportModal`].
+pub const OVERLAY_KEY_EXPORT_MODAL: &str = "export_modal";
+
+/// Canonical wire key for [`OverlayLayer::AttachModal`].
+pub const OVERLAY_KEY_ATTACH_MODAL: &str = "attach_modal";
+
+/// Canonical wire key for [`OverlayLayer::TopologyFullscreenModal`].
+pub const OVERLAY_KEY_TOPOLOGY_FULLSCREEN_MODAL: &str = "topology_fullscreen_modal";
+
+/// Canonical wire key for [`OverlayLayer::ChartFullscreenModal`].
+pub const OVERLAY_KEY_CHART_FULLSCREEN_MODAL: &str = "chart_fullscreen_modal";
+
 /// Compile-time override version injected via `EUV_BUILD_VERSION` when packaging releases.
 pub(crate) const AGENT_BUILD_VERSION_OVERRIDE: Option<&str> = option_env!("EUV_BUILD_VERSION");
 

@@ -481,6 +481,15 @@ def make_agent_fixture(root: Path) -> None:
         #[cfg(test)]
         mod tests {
             use super::*;
+            mod omni_tools {
+                use super::*;
+                #[test]
+                fn path_mutation() {
+                    record("START", "runtime:omni_tools", "runtime-serial");
+                    std::thread::sleep(std::time::Duration::from_millis(140));
+                    record("END", "runtime:omni_tools", "runtime-serial");
+                }
+            }
             mod sandbox {
                 use super::*;
                 #[test]
@@ -806,6 +815,7 @@ class WorkspaceSchedulerTests(unittest.TestCase):
                 "app:perf",
                 "app:first",
                 "app:second",
+                "runtime:omni_tools",
                 "runtime:sandbox",
                 "runtime:voice",
                 "runtime:parallel-a",
@@ -836,11 +846,17 @@ class WorkspaceSchedulerTests(unittest.TestCase):
             for start_b, end_b, group_b in groups[index + 1 :]:
                 self.assertTrue(end_a <= start_b or end_b <= start_a, f"{group_a} overlapped {group_b}")
 
-        self.assertTrue(
-            interval("runtime:sandbox")[1] <= interval("runtime:voice")[0]
-            or interval("runtime:voice")[1] <= interval("runtime:sandbox")[0],
-            "env-mutating runtime tests overlapped despite --test-threads=1",
-        )
+        serial_runtime = [
+            interval("runtime:omni_tools"),
+            interval("runtime:sandbox"),
+            interval("runtime:voice"),
+        ]
+        for index, (start_a, end_a) in enumerate(serial_runtime):
+            for start_b, end_b in serial_runtime[index + 1 :]:
+                self.assertTrue(
+                    end_a <= start_b or end_b <= start_a,
+                    "env-mutating runtime tests overlapped despite --test-threads=1",
+                )
         self.assertLess(
             interval("app:first")[0],
             interval("app:second")[1],
@@ -972,6 +988,35 @@ class WorkspaceSchedulerTests(unittest.TestCase):
                 "/tmp/target/fast/deps/euv_agent_app-abcd",
                 "/tmp/target/fast/deps/plain_lib-ef01",
             ],
+        )
+
+    def test_runtime_env_mutating_modules_are_covered_by_serial_filters(self) -> None:
+        repo_root = SCHEDULER.resolve().parents[2]
+        if not (repo_root / "runtime" / "Cargo.toml").is_file():
+            return
+        runtime_tests = repo_root / "runtime" / "tests"
+        self.assertTrue(runtime_tests.is_dir(), f"missing {runtime_tests}")
+        helpers = runpy.run_path(str(SCHEDULER))
+        serial_filters = set(helpers["RUNTIME_SERIAL_FILTERS"])
+        import re
+
+        env_mutation = re.compile(r"\b(?:set_var|remove_var|set_current_dir)\s*\(")
+        missing: list[str] = []
+        matched_modules: set[str] = set()
+        for module_dir in sorted(p for p in runtime_tests.iterdir() if p.is_dir()):
+            if any(
+                env_mutation.search(rs_file.read_text(encoding="utf-8"))
+                for rs_file in module_dir.rglob("*.rs")
+            ):
+                matched_modules.add(module_dir.name)
+                expected_filter = f"tests::{module_dir.name}::"
+                if expected_filter not in serial_filters:
+                    missing.append(expected_filter)
+        self.assertTrue(matched_modules, "expected at least one env-mutating runtime test module")
+        self.assertEqual(
+            missing,
+            [],
+            f"runtime test modules mutating process env must be in RUNTIME_SERIAL_FILTERS: {missing}",
         )
 
 

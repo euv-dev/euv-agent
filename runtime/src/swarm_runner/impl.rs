@@ -2170,7 +2170,7 @@ impl SubAgentProfileLookup {
 
 /// Guardrail enforcement helpers for [`SubAgentContractGuard`].
 impl SubAgentContractGuard {
-    /// Derives a [`SubAgentContractGuard`] from a scoped [`WorkContract`] and [`SubAgentProfile`], applying the strictest non-zero round cap and clamping delegation depth to at least `1`.
+    /// Derives a [`SubAgentContractGuard`] from a scoped [`WorkContract`] and [`SubAgentProfile`], inheriting `contract.max_tool_rounds` (or `SUBAGENT_DEFAULT_MAX_TOOL_STEPS`) for unpinned/default profiles while honoring any explicit smaller positive per-profile override, and clamping delegation depth to at least `1`.
     ///
     /// # Arguments
     ///
@@ -2191,8 +2191,10 @@ impl SubAgentContractGuard {
         let contract_rounds: usize = contract.get_max_tool_rounds();
         let profile_steps: usize = profile.get_max_tool_steps();
         let max_tool_rounds: usize = match (contract_rounds, profile_steps) {
+            (0, 0) => SUBAGENT_DEFAULT_MAX_TOOL_STEPS,
             (0, p) => p,
             (c, 0) => c,
+            (c, p) if p == SUBAGENT_DEFAULT_MAX_TOOL_STEPS => c,
             (c, p) => c.min(p),
         };
         let depth: u8 = contract.get_depth().max(1);

@@ -1,5 +1,4 @@
 mod backends;
-mod cohere;
 mod installer;
 mod pipeline;
 #[cfg(not(target_arch = "wasm32"))]
@@ -8,7 +7,7 @@ mod types;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use sherpa_ffi::*;
-pub use {cohere::*, installer::*, types::*};
+pub use {installer::*, types::*};
 
 pub(crate) use backends::*;
 #[cfg(not(target_arch = "wasm32"))]

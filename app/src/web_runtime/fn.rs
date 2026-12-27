@@ -3744,19 +3744,135 @@ pub(crate) fn web_speech_start_continuous_stt_with_error<FInterim, FFinal, FErro
     });
 }
 
-/// Executes an asynchronous browser HTTP GET request for dynamic UI `http_fetch` effects and delivers the bounded response body on the UI loop.
+/// Allocates the next non-zero monotonic request sequence number for dynamic UI `http_fetch` deduplication.
 ///
 /// # Arguments
 ///
+/// - `&AtomicU64` - Monotonic sequence counter.
+///
+/// # Returns
+///
+/// - `u64` - Strictly non-zero sequence number assigned to the new request.
+#[cfg(any(test, all(target_arch = "wasm32", not(feature = "guest-wasm"))))]
+#[must_use]
+pub(crate) fn web_dynamic_fetch_next_seq(counter: &AtomicU64) -> u64 {
+    let raw: u64 = counter.fetch_add(1, Ordering::AcqRel).wrapping_add(1);
+    if raw == 0 {
+        counter.fetch_add(1, Ordering::AcqRel).wrapping_add(1)
+    } else {
+        raw
+    }
+}
+
+/// Registers an active dynamic UI `http_fetch` request slot under `key`, returning any superseded `(prev_seq, prev_handle)` so the caller can abort the stale request.
+///
+/// # Arguments
+///
+/// - `&mut BTreeMap<String, (u64, T)>` - Active request map keyed by deduplication key.
+/// - `String` - Deduplication key scoping overlapping fetches.
+/// - `u64` - Monotonic sequence number assigned to the new request.
+/// - `T` - Request cancellation handle (for example `Option<AbortController>`).
+///
+/// # Returns
+///
+/// - `Option<(u64, T)>` - Previously active `(seq, handle)` superseded by this request, if any.
+#[cfg(any(test, all(target_arch = "wasm32", not(feature = "guest-wasm"))))]
+#[must_use]
+pub(crate) fn web_dynamic_fetch_register_slot<T>(
+    active: &mut BTreeMap<String, (u64, T)>,
+    key: String,
+    seq: u64,
+    handle: T,
+) -> Option<(u64, T)> {
+    active.insert(key, (seq, handle))
+}
+
+/// Returns `true` while `seq` remains the latest registered request sequence for `key`.
+///
+/// # Arguments
+///
+/// - `&BTreeMap<String, (u64, T)>` - Active request map keyed by deduplication key.
+/// - `&str` - Deduplication key identifying the request lane.
+/// - `u64` - Candidate request sequence number.
+///
+/// # Returns
+///
+/// - `bool` - `true` when `seq` still matches the active slot for `key`.
+#[cfg(any(test, all(target_arch = "wasm32", not(feature = "guest-wasm"))))]
+#[must_use]
+pub(crate) fn web_dynamic_fetch_is_current<T>(
+    active: &BTreeMap<String, (u64, T)>,
+    key: &str,
+    seq: u64,
+) -> bool {
+    active
+        .get(key)
+        .is_some_and(|(cur_seq, _): &(u64, T)| *cur_seq == seq)
+}
+
+/// Atomically claims completion for `seq` on `key`, removing the active slot and returning `true` only when no newer request has superseded it.
+///
+/// # Arguments
+///
+/// - `&mut BTreeMap<String, (u64, T)>` - Active request map keyed by deduplication key.
+/// - `&str` - Deduplication key identifying the request lane.
+/// - `u64` - Candidate request sequence number.
+///
+/// # Returns
+///
+/// - `bool` - `true` when `seq` was still current and removed; `false` when stale.
+#[cfg(any(test, all(target_arch = "wasm32", not(feature = "guest-wasm"))))]
+#[must_use]
+pub(crate) fn web_dynamic_fetch_take_if_current<T>(
+    active: &mut BTreeMap<String, (u64, T)>,
+    key: &str,
+    seq: u64,
+) -> bool {
+    if web_dynamic_fetch_is_current(active, key, seq) {
+        let _: Option<(u64, T)> = active.remove(key);
+        true
+    } else {
+        false
+    }
+}
+
+/// Executes an asynchronous browser HTTP GET request for dynamic UI `http_fetch` effects, aborting any superseded in-flight request for the same key and dropping stale responses on the UI loop.
+///
+/// # Arguments
+///
+/// - `String` - Deduplication key scoping overlapping requests (falls back to `url` when empty).
 /// - `String` - Validated `http://` or `https://` endpoint URL.
 /// - `F` - Completion callback receiving `Ok(body_text)` or `Err(diagnostic)`.
 #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
-pub(crate) fn web_fetch_dynamic_ui_http_get<F>(url: String, on_done: F)
+pub(crate) fn web_fetch_dynamic_ui_http_get<F>(dedup_key: String, url: String, on_done: F)
 where
     F: FnOnce(Result<String, String>) + 'static,
 {
+    let effective_key: String = if dedup_key.trim().is_empty() {
+        url.clone()
+    } else {
+        dedup_key
+    };
+    let req_seq: u64 = web_dynamic_fetch_next_seq(&WEB_DYNAMIC_FETCH_SEQ);
+    let abort_ctrl: Option<AbortController> = AbortController::new().ok();
+    let superseded_ctrl: Option<AbortController> =
+        WEB_DYNAMIC_FETCH_STATE.with(|slot: &RefCell<WebDynamicFetchState>| {
+            slot.try_borrow_mut()
+                .ok()
+                .and_then(|mut guard: RefMut<'_, WebDynamicFetchState>| {
+                    web_dynamic_fetch_register_slot(
+                        &mut guard.active,
+                        effective_key.clone(),
+                        req_seq,
+                        abort_ctrl.clone(),
+                    )
+                })
+                .and_then(|(_, prev): (u64, Option<AbortController>)| prev)
+        });
+    if let Some(prev_ctrl) = superseded_ctrl {
+        prev_ctrl.abort();
+    }
     spawn_local(async move {
-        let abort_ctrl: Option<AbortController> = AbortController::new().ok();
         let resp: Response = match web_fetch_response(
             WEB_DYNAMIC_FETCH_METHOD_GET,
             &url,
@@ -3768,20 +3884,74 @@ where
         {
             Ok(r) => r,
             Err(err) => {
-                on_done(Err(err));
-                Context::notify_frame_needed();
+                let still_current: bool =
+                    WEB_DYNAMIC_FETCH_STATE.with(|slot: &RefCell<WebDynamicFetchState>| {
+                        slot.try_borrow_mut()
+                            .map(|mut guard: RefMut<'_, WebDynamicFetchState>| {
+                                web_dynamic_fetch_take_if_current(
+                                    &mut guard.active,
+                                    &effective_key,
+                                    req_seq,
+                                )
+                            })
+                            .unwrap_or(false)
+                    });
+                if still_current {
+                    on_done(Err(err));
+                    Context::notify_frame_needed();
+                }
                 return;
             }
         };
+        let still_active_before_body: bool =
+            WEB_DYNAMIC_FETCH_STATE.with(|slot: &RefCell<WebDynamicFetchState>| {
+                slot.try_borrow()
+                    .map(|guard: Ref<'_, WebDynamicFetchState>| {
+                        web_dynamic_fetch_is_current(&guard.active, &effective_key, req_seq)
+                    })
+                    .unwrap_or(false)
+            });
+        if !still_active_before_body {
+            return;
+        }
         let status: u16 = resp.status();
         let body: String = match web_response_text(&resp).await {
             Ok(text) => text,
             Err(err) => {
-                on_done(Err(err));
-                Context::notify_frame_needed();
+                let still_current: bool =
+                    WEB_DYNAMIC_FETCH_STATE.with(|slot: &RefCell<WebDynamicFetchState>| {
+                        slot.try_borrow_mut()
+                            .map(|mut guard: RefMut<'_, WebDynamicFetchState>| {
+                                web_dynamic_fetch_take_if_current(
+                                    &mut guard.active,
+                                    &effective_key,
+                                    req_seq,
+                                )
+                            })
+                            .unwrap_or(false)
+                    });
+                if still_current {
+                    on_done(Err(err));
+                    Context::notify_frame_needed();
+                }
                 return;
             }
         };
+        let still_current: bool =
+            WEB_DYNAMIC_FETCH_STATE.with(|slot: &RefCell<WebDynamicFetchState>| {
+                slot.try_borrow_mut()
+                    .map(|mut guard: RefMut<'_, WebDynamicFetchState>| {
+                        web_dynamic_fetch_take_if_current(
+                            &mut guard.active,
+                            &effective_key,
+                            req_seq,
+                        )
+                    })
+                    .unwrap_or(false)
+            });
+        if !still_current {
+            return;
+        }
         if !(200..300).contains(&status) {
             let preview: String = body.chars().take(160).collect();
             on_done(Err(format!("HTTP {status}: {preview}")));
@@ -4050,7 +4220,8 @@ pub(crate) fn web_cohere_download_and_load_model<FProg, FDone>(
         on_progress(WEB_COHERE_PROGRESS_LOADING.to_string());
         Context::notify_frame_needed();
         let outcome: Result<usize, String> =
-            CohereTranscribeModel::load_wasm_cached_bytes(&model_id, &weights_bytes);
+            LocalSttModel::load_cached_bytes(&model_id, &weights_bytes)
+                .map(|model: Arc<LocalSttModel>| model.supported_languages().len());
         on_done(outcome);
         Context::notify_frame_needed();
     });
@@ -4289,12 +4460,11 @@ pub(crate) fn web_cohere_stop_mic_dictation_and_transcribe<FDone>(
                     .get_channel_data(0)
                     .map_err(|err: JsValue| js_error_to_string(&err))?;
                 let src_rate: u32 = audio_buf.sample_rate().round().max(1.0) as u32;
-                let pcm16k: Vec<f32> = CohereTranscribeModel::resample_mono_linear(
-                    &mono,
-                    src_rate,
-                    WEB_COHERE_SAMPLE_RATE_HZ,
-                );
-                CohereTranscribeModel::transcribe_wasm_cached_pcm(&pcm16k, &lang_clone, true)
+                let pcm16k: Vec<f32> =
+                    LocalSttModel::resample_mono_linear(&mono, src_rate, WEB_COHERE_SAMPLE_RATE_HZ);
+                let stt_opts: LocalSttOptions =
+                    LocalSttOptions::new(lang_clone, SttTranscriptStyle::Clean);
+                LocalSttModel::transcribe_cached_pcm(&pcm16k, &stt_opts)
             }
             .await;
             if let Some(cb) = done_slot.borrow_mut().take() {

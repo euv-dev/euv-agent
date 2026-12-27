@@ -122,6 +122,7 @@ where
     } else {
         style! {
             Width::Size(Length::FitContent)
+            Width::Max(Length::Percent(100.0))
             Height::Size(Length::Number(SKILLS_PILL_HEIGHT_PX))
             Flex::Direction(FlexDirection::Row)
             Flex::AlignItems(AlignItems::Center)
@@ -130,6 +131,7 @@ where
             Paint::Background(idle_bg)
             Paint::Border(Border::new(geo.get_border_width(), border_col))
             Paint::Radius(Length::Number(btn_rad))
+            Layout::Overflow(Overflow::Hidden)
             Interact::Cursor(CursorIcon::Pointer)
             Flex::Shrink(FlexFactor::None)
         }
@@ -683,8 +685,9 @@ fn mount_skill_conflict_card(
     };
     let top_row_style: Style = style! {
         Width::Size(Length::Percent(100.0))
+        Width::Min(Length::Number(0.0))
         Flex::Direction(FlexDirection::Row)
-        Flex::Wrap(FlexWrap::Wrap)
+        Flex::Wrap(FlexWrap::NoWrap)
         Flex::AlignItems(AlignItems::Center)
         Flex::JustifyContent(JustifyContent::SpaceBetween)
         Space::Gap(Length::Number(SPACE_XS))
@@ -693,6 +696,17 @@ fn mount_skill_conflict_card(
         Text::Size(Length::Number(13.0))
         Text::Weight(FontWeight::SemiBold)
         Text::Color(pal.get_foreground())
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Flex::Basis(Length::Number(0.0))
+        Width::Min(Length::Number(0.0))
+        Layout::Overflow(Overflow::Hidden)
+        Text::Overflow(TextOverflow::Ellipsis)
+    };
+    let badge_slot_style: Style = style! {
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Flex::Shrink(FlexFactor::None)
     };
     let sub_style: Style = style! {
         Width::Size(Length::Percent(100.0))
@@ -729,7 +743,10 @@ fn mount_skill_conflict_card(
                     style: title_style
                     { title_text }
                 }
-                { scope_badge }
+                row {
+                    style: badge_slot_style
+                    { scope_badge }
+                }
             }
             text {
                 style: sub_style
@@ -894,8 +911,9 @@ fn mount_cross_scope_duplicate_card(
     };
     let top_style: Style = style! {
         Width::Size(Length::Percent(100.0))
+        Width::Min(Length::Number(0.0))
         Flex::Direction(FlexDirection::Row)
-        Flex::Wrap(FlexWrap::Wrap)
+        Flex::Wrap(FlexWrap::NoWrap)
         Flex::AlignItems(AlignItems::Center)
         Flex::JustifyContent(JustifyContent::SpaceBetween)
         Space::Gap(Length::Number(SPACE_XS))
@@ -904,6 +922,17 @@ fn mount_cross_scope_duplicate_card(
         Text::Size(Length::Number(12.5))
         Text::Weight(FontWeight::SemiBold)
         Text::Color(pal.get_foreground())
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Flex::Basis(Length::Number(0.0))
+        Width::Min(Length::Number(0.0))
+        Layout::Overflow(Overflow::Hidden)
+        Text::Overflow(TextOverflow::Ellipsis)
+    };
+    let dup_badge_slot_style: Style = style! {
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Flex::Shrink(FlexFactor::None)
     };
     let row_style: Style = style! {
         Width::Size(Length::Percent(100.0))
@@ -921,7 +950,10 @@ fn mount_cross_scope_duplicate_card(
                     style: title_style
                     { title_text }
                 }
-                { dup_badge }
+                row {
+                    style: dup_badge_slot_style
+                    { dup_badge }
+                }
             }
             row {
                 style: row_style
@@ -997,7 +1029,9 @@ fn mount_managed_skill_card(
     let title_btn_style: Style = style! {
         Flex::Grow(FlexFactor::One)
         Flex::Shrink(FlexFactor::One)
+        Flex::Basis(Length::Number(0.0))
         Width::Min(Length::Number(0.0))
+        Layout::Overflow(Overflow::Hidden)
         Flex::Direction(FlexDirection::Row)
         Flex::AlignItems(AlignItems::Center)
         Space::Padding(Edges::new(3.0, 6.0, 3.0, 6.0))
@@ -1040,6 +1074,7 @@ fn mount_managed_skill_card(
         Flex::Direction(FlexDirection::Row)
         Flex::Wrap(FlexWrap::Wrap)
         Flex::AlignItems(AlignItems::Center)
+        Width::Max(Length::Percent(100.0))
         Space::Gap(Length::Number(4.0))
         Flex::Shrink(FlexFactor::None)
     };
@@ -1082,6 +1117,7 @@ fn mount_managed_skill_card(
     }
     let top_row_style: Style = style! {
         Width::Size(Length::Percent(100.0))
+        Width::Min(Length::Number(0.0))
         Flex::Direction(FlexDirection::Row)
         Flex::Wrap(FlexWrap::Wrap)
         Flex::AlignItems(AlignItems::Center)
@@ -1118,7 +1154,7 @@ fn mount_managed_skill_card(
         Width::Size(Length::Percent(100.0))
         Width::Min(Length::Number(0.0))
         Flex::Direction(FlexDirection::Row)
-        Flex::Wrap(FlexWrap::Wrap)
+        Flex::Wrap(FlexWrap::NoWrap)
         Flex::AlignItems(AlignItems::Center)
         Space::Gap(Length::Number(6.0))
     };
@@ -1352,7 +1388,7 @@ pub(crate) fn render_skills_manager_section(
             scope_label.to_string(),
             t(card_loc, I18N_KEY_SKILLS_A11Y_TOGGLE_SCOPE).to_string(),
             EuvTone::Neutral,
-            true,
+            false,
             live_tok,
             on_toggle_scope,
         );
@@ -1364,15 +1400,18 @@ pub(crate) fn render_skills_manager_section(
             t(card_loc, I18N_KEY_SKILLS_BTN_REFRESH).to_string(),
             t(card_loc, I18N_KEY_SKILLS_A11Y_REFRESH).to_string(),
             EuvTone::Neutral,
-            true,
+            false,
             live_tok,
             on_refresh,
         );
         vec![scope_btn, refresh_btn]
     };
     let hdr_controls_style: Style = style! {
-        Width::Size(Length::Percent(100.0))
+        Width::Size(Length::FitContent)
+        Width::Max(Length::Percent(100.0))
+        Width::Min(Length::Number(0.0))
         Flex::Direction(FlexDirection::Row)
+        Flex::Wrap(FlexWrap::Wrap)
         Flex::AlignItems(AlignItems::Center)
         Space::Gap(Length::Number(SPACE_XS))
         Flex::Shrink(FlexFactor::None)
@@ -1629,6 +1668,7 @@ pub(crate) fn render_skills_manager_section(
     };
     let card_hdr_row_style: Style = style! {
         Width::Size(Length::Percent(100.0))
+        Width::Min(Length::Number(0.0))
         Flex::Direction(FlexDirection::Row)
         Flex::Wrap(FlexWrap::Wrap)
         Flex::AlignItems(AlignItems::Center)

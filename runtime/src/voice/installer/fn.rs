@@ -587,7 +587,7 @@ pub(crate) fn list_installed_voice_models(models_dir: &Path) -> Vec<String> {
         }
     }
     #[cfg(target_arch = "wasm32")]
-    if let Some(wasm_model_id) = CohereTranscribeModel::loaded_wasm_model_id()
+    if let Some(wasm_model_id) = LocalSttModel::cached_model_id()
         && !installed.iter().any(|id: &String| id == &wasm_model_id)
     {
         installed.push(wasm_model_id);

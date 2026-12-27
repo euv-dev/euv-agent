@@ -17,7 +17,7 @@ crate-type = ["rlib"]
 
 [features]
 default = []
-guest-wasm = []
+guest-wasm = ["euv-core/guest-wasm"]
 
 [dependencies]
 euv-agent-kernel = { workspace = true }
@@ -27,6 +27,7 @@ rqrr = { workspace = true }
 serde = { workspace = true }
 tokio = { workspace = true }
 chrono = { workspace = true }
+euv-core = { workspace = true }
 serde_json = { workspace = true }
 lombok-macros = { workspace = true }
 sparse-engram = { workspace = true }

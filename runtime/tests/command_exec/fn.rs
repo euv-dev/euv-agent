@@ -258,11 +258,22 @@ fn parallel_resumable_download_retries_transient_errors_and_resumes_from_checkpo
                     let f1_c: Arc<AtomicBool> = Arc::clone(&f1_bg);
                     let c3_c: Arc<AtomicUsize> = Arc::clone(&c3_bg);
                     let _: JoinHandle<()> = spawn(move || {
+                        let _: Result<(), io::Error> = stream.set_nonblocking(false);
                         let _: Result<(), io::Error> =
                             stream.set_read_timeout(Some(Duration::from_secs(2)));
-                        let mut buf: [u8; 2048] = [0u8; 2048];
-                        let n: usize = stream.read(&mut buf).unwrap_or(0);
-                        let req_str: String = String::from_utf8_lossy(&buf[..n]).into_owned();
+                        let mut req_buf: Vec<u8> = Vec::with_capacity(512);
+                        let mut tmp: [u8; 512] = [0u8; 512];
+                        while req_buf.len() < 4096 {
+                            let n: usize = stream.read(&mut tmp).unwrap_or(0);
+                            if n == 0 {
+                                break;
+                            }
+                            req_buf.extend_from_slice(&tmp[..n]);
+                            if req_buf.windows(4).any(|w: &[u8]| w == b"\r\n\r\n") {
+                                break;
+                            }
+                        }
+                        let req_str: String = String::from_utf8_lossy(&req_buf).into_owned();
                         let mut range_pair: Option<(usize, usize)> = None;
                         for line in req_str.lines() {
                             if line.to_ascii_lowercase().starts_with("range:")

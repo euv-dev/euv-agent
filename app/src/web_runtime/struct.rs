@@ -144,3 +144,10 @@ pub(crate) struct WebSignalWsState {
     pub(crate) on_error_cb: Option<Closure<dyn FnMut(ErrorEvent)>>,
     pub(crate) on_close_cb: Option<Closure<dyn FnMut(CloseEvent)>>,
 }
+
+/// Active browser dynamic UI `http_fetch` registry tracking per-key monotonic sequence numbers and abort handles.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+#[derive(Default)]
+pub(crate) struct WebDynamicFetchState {
+    pub(crate) active: BTreeMap<String, (u64, Option<AbortController>)>,
+}

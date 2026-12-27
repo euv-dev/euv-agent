@@ -3,7 +3,6 @@ mod analytics;
 mod bridge;
 mod bridge_interop;
 mod chat_modes;
-mod cohere_stt;
 mod command_exec;
 mod common;
 mod config_store;
@@ -48,6 +47,6 @@ use std::{
 use super::*;
 #[cfg(not(target_arch = "wasm32"))]
 use super::{scheduler::shared_scheduler_runtime, swarm_runner::shared_subagent_runtime};
-use common::r#fn::{init_sample_git_repo, make_temp_dir};
+use common::r#fn::{drain_http_request, init_sample_git_repo, make_temp_dir};
 use euv_agent_kernel::{DynamicImportOutcome, SamplePluginKind};
 use serde_json::json;

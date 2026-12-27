@@ -202,3 +202,43 @@ fn subagent_dispatch_and_task_record_preserve_parent_child_thread_lineage_and_pe
     assert_eq!(rec_back.try_get_parent_thread_id(), Some("thread-root"));
     assert_eq!(rec_back.try_get_child_thread_id(), Some("thread-child-1"));
 }
+
+#[test]
+fn subagent_default_max_tool_steps_aligns_with_user_preference_default() {
+    assert_eq!(SUBAGENT_DEFAULT_MAX_TOOL_STEPS, DEFAULT_MAX_TOOL_CALLS);
+    assert_eq!(SUBAGENT_DEFAULT_MAX_TOOL_STEPS, 1_024_000);
+    let default_profile: SubAgentProfile = SubAgentProfile::default();
+    assert_eq!(default_profile.get_max_tool_steps(), DEFAULT_MAX_TOOL_CALLS);
+    let zero_steps_profile: SubAgentProfile = SubAgentProfile::new(
+        "worker-zero".to_string(),
+        "worker-zero".to_string(),
+        "Implementer".to_string(),
+        SwarmWorkspaceMode::Inherit,
+        false,
+    )
+    .sanitized();
+    assert_eq!(
+        zero_steps_profile.get_max_tool_steps(),
+        DEFAULT_MAX_TOOL_CALLS
+    );
+    let mut pinned_profile: SubAgentProfile = SubAgentProfile::new(
+        "worker-pinned".to_string(),
+        "worker-pinned".to_string(),
+        "Reviewer".to_string(),
+        SwarmWorkspaceMode::Inherit,
+        true,
+    );
+    let _: &mut SubAgentProfile = pinned_profile.set_max_tool_steps(25);
+    assert_eq!(pinned_profile.sanitized().get_max_tool_steps(), 25);
+    let starter: SubAgentProfile = SwarmSession::starter_subagent_template(SUBAGENT_TEMPLATE_CODER);
+    assert_eq!(starter.get_max_tool_steps(), DEFAULT_MAX_TOOL_CALLS);
+    let mut directive: AiSubAgentDirective = AiSubAgentDirective::default();
+    let _: &mut AiSubAgentDirective = directive
+        .set_name("helper-1".to_string())
+        .set_role("Builder".to_string())
+        .set_brief("Investigate module".to_string());
+    assert_eq!(
+        directive.to_subagent_profile().get_max_tool_steps(),
+        DEFAULT_MAX_TOOL_CALLS
+    );
+}

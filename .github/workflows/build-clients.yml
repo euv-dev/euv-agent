@@ -108,6 +108,12 @@ jobs:
         with:
           lane: clients-native-${{ matrix.target }}-release
 
+      - name: Cache euv-cli binary
+        uses: actions/cache@v4
+        with:
+          path: euv/target/cli-fast/euv${{ matrix.ext }}
+          key: euv-cli-fast-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('euv-agent/.github/actions/checkout-siblings/revisions.lock') }}
+
       - name: Build release native client
         id: package
         shell: bash
@@ -115,6 +121,7 @@ jobs:
           set -euo pipefail
           VERSION="$(python -B scripts/package_version.py)"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          export EUV_BUILD_VERSION="$VERSION"
           if [ "${{ matrix.cli_target }}" = "linux" ]; then
             export EUV_LINUX_GLIBC="2.28"
             export EUV_LINUX_DEB_EXTRA_DEPENDS="libxkbcommon0"
@@ -132,7 +139,9 @@ jobs:
           else
             cargo build --release --target "${{ matrix.target }}" -p euv-agent-app --bin euv-agent
           fi
-          RUSTFLAGS="" cargo build --manifest-path ../euv/Cargo.toml --profile cli-fast -p euv-cli --bin euv
+          if [ ! -x "../euv/target/cli-fast/euv${{ matrix.ext }}" ]; then
+            RUSTFLAGS="" cargo build --manifest-path ../euv/Cargo.toml --profile cli-fast -p euv-cli --bin euv
+          fi
           BIN_PATH="target/${{ matrix.target }}/release/euv-agent${{ matrix.ext }}"
           test -f "${BIN_PATH}"
           if [ "${{ matrix.cli_target }}" = "linux" ]; then
@@ -225,7 +234,7 @@ jobs:
 
   build-apple:
     runs-on: macos-15-intel
-    timeout-minutes: 150
+    timeout-minutes: 240
     steps:
       - name: Checkout euv-agent
         uses: actions/checkout@v4
@@ -253,6 +262,12 @@ jobs:
         with:
           lane: clients-macos-ios-apple-macos15-intel-pr-fast-release
 
+      - name: Cache euv-cli binary
+        uses: actions/cache@v4
+        with:
+          path: euv/target/cli-fast/euv
+          key: euv-cli-fast-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('euv-agent/.github/actions/checkout-siblings/revisions.lock') }}
+
       - name: Build release macOS clients
         id: package
         shell: bash
@@ -260,7 +275,10 @@ jobs:
           set -euo pipefail
           VERSION="$(python3 -B scripts/package_version.py)"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          cargo build --manifest-path ../euv/Cargo.toml --profile cli-fast -p euv-cli --bin euv
+          export EUV_BUILD_VERSION="$VERSION"
+          if [ ! -x "../euv/target/cli-fast/euv" ]; then
+            cargo build --manifest-path ../euv/Cargo.toml --profile cli-fast -p euv-cli --bin euv
+          fi
           HOST_ARCH="$(uname -m)"
           if [ "${HOST_ARCH}" = "arm64" ] || [ "${HOST_ARCH}" = "aarch64" ]; then
             MACOS_ENTRIES=(

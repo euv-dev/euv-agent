@@ -1805,3 +1805,48 @@ fn attention_gated_scheduler_defers_while_typing_or_compacting_and_requeues_inte
         OutboxDeliveryLevel::L2Interrupt
     );
 }
+
+#[test]
+fn subagent_contract_guard_inherits_configured_max_tool_calls_unless_profile_overrides() {
+    let default_profile: SubAgentProfile = SubAgentProfile::default();
+    assert_eq!(default_profile.get_max_tool_steps(), DEFAULT_MAX_TOOL_CALLS);
+    let mut default_contract: WorkContract = WorkContract::new(
+        "t-default".to_string(),
+        "worker-a".to_string(),
+        AgentCoordinationRole::Builder,
+        "Run full audit".to_string(),
+    );
+    let _: &mut WorkContract = default_contract.set_max_tool_rounds(DEFAULT_MAX_TOOL_CALLS);
+    let guard_default: SubAgentContractGuard =
+        SubAgentContractGuard::from_contract_and_profile(&default_contract, &default_profile);
+    assert_eq!(guard_default.get_max_tool_rounds(), DEFAULT_MAX_TOOL_CALLS);
+    let mut higher_contract: WorkContract = default_contract.clone();
+    let _: &mut WorkContract = higher_contract.set_max_tool_rounds(2_048_000);
+    let guard_higher: SubAgentContractGuard =
+        SubAgentContractGuard::from_contract_and_profile(&higher_contract, &default_profile);
+    assert_eq!(guard_higher.get_max_tool_rounds(), 2_048_000);
+    let mut lower_contract: WorkContract = default_contract.clone();
+    let _: &mut WorkContract = lower_contract.set_max_tool_rounds(256);
+    let guard_lower: SubAgentContractGuard =
+        SubAgentContractGuard::from_contract_and_profile(&lower_contract, &default_profile);
+    assert_eq!(guard_lower.get_max_tool_rounds(), 256);
+    let mut pinned_profile: SubAgentProfile = default_profile.clone();
+    let _: &mut SubAgentProfile = pinned_profile.set_max_tool_steps(8);
+    let guard_pinned: SubAgentContractGuard =
+        SubAgentContractGuard::from_contract_and_profile(&default_contract, &pinned_profile);
+    assert_eq!(guard_pinned.get_max_tool_rounds(), 8);
+    let zero_contract: WorkContract = WorkContract::new(
+        "t-zero".to_string(),
+        "worker-b".to_string(),
+        AgentCoordinationRole::Builder,
+        "Zero cap fallback".to_string(),
+    );
+    let mut zero_profile: SubAgentProfile = default_profile;
+    let _: &mut SubAgentProfile = zero_profile.set_max_tool_steps(0);
+    let guard_zero_both: SubAgentContractGuard =
+        SubAgentContractGuard::from_contract_and_profile(&zero_contract, &zero_profile);
+    assert_eq!(
+        guard_zero_both.get_max_tool_rounds(),
+        DEFAULT_MAX_TOOL_CALLS
+    );
+}

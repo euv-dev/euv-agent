@@ -39,3 +39,38 @@ pub(crate) fn init_sample_git_repo(repo_dir: &Path) {
         .output()
         .unwrap();
 }
+
+pub(crate) fn drain_http_request(stream: &mut TcpStream) -> String {
+    let _: Result<(), io::Error> = stream.set_read_timeout(Some(Duration::from_secs(5)));
+    let mut raw: Vec<u8> = Vec::new();
+    let mut chunk: [u8; 4096] = [0_u8; 4096];
+    let mut header_end: Option<usize> = None;
+    let mut content_len: usize = 0;
+    loop {
+        let n: usize = match stream.read(&mut chunk) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => n,
+        };
+        raw.extend_from_slice(&chunk[..n]);
+        if header_end.is_none()
+            && let Some(pos) = raw.windows(4).position(|w: &[u8]| w == b"\r\n\r\n")
+        {
+            let end_idx: usize = pos + 4;
+            header_end = Some(end_idx);
+            let header_str: String = String::from_utf8_lossy(&raw[..end_idx]).to_string();
+            for line in header_str.lines() {
+                if let Some((k, v)) = line.split_once(':')
+                    && k.trim().eq_ignore_ascii_case("content-length")
+                {
+                    content_len = v.trim().parse::<usize>().unwrap_or(0);
+                }
+            }
+        }
+        if let Some(end_idx) = header_end
+            && raw.len() >= end_idx.saturating_add(content_len)
+        {
+            break;
+        }
+    }
+    String::from_utf8_lossy(&raw).into_owned()
+}

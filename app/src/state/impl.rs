@@ -1,5 +1,55 @@
 use super::*;
 
+/// Wire-key serialization helpers for [`OverlayLayer`] continuity across full-app hot-swaps.
+impl OverlayLayer {
+    /// Returns the canonical stable wire key representing this overlay layer.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Stable lowercase overlay key.
+    #[must_use]
+    pub fn as_wire_key(&self) -> &'static str {
+        match self {
+            Self::TabletHistoryDrawer => OVERLAY_KEY_TABLET_HISTORY_DRAWER,
+            Self::MobileFilesDrawer => OVERLAY_KEY_MOBILE_FILES_DRAWER,
+            Self::SettingsModal => OVERLAY_KEY_SETTINGS_MODAL,
+            Self::CodeViewer => OVERLAY_KEY_CODE_VIEWER,
+            Self::CommandPalette => OVERLAY_KEY_COMMAND_PALETTE,
+            Self::VoiceCallOverlay => OVERLAY_KEY_VOICE_CALL_OVERLAY,
+            Self::ExportModal => OVERLAY_KEY_EXPORT_MODAL,
+            Self::AttachModal => OVERLAY_KEY_ATTACH_MODAL,
+            Self::TopologyFullscreenModal => OVERLAY_KEY_TOPOLOGY_FULLSCREEN_MODAL,
+            Self::ChartFullscreenModal => OVERLAY_KEY_CHART_FULLSCREEN_MODAL,
+        }
+    }
+
+    /// Parses a canonical wire key back into its corresponding [`OverlayLayer`].
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Wire key string captured in [`AgentHotSwapStateV1`].
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Self>` - Matching overlay layer, or `None` when empty or unrecognized.
+    #[must_use]
+    pub fn from_wire_key(raw: &str) -> Option<Self> {
+        match raw.trim() {
+            OVERLAY_KEY_TABLET_HISTORY_DRAWER => Some(Self::TabletHistoryDrawer),
+            OVERLAY_KEY_MOBILE_FILES_DRAWER => Some(Self::MobileFilesDrawer),
+            OVERLAY_KEY_SETTINGS_MODAL => Some(Self::SettingsModal),
+            OVERLAY_KEY_CODE_VIEWER => Some(Self::CodeViewer),
+            OVERLAY_KEY_COMMAND_PALETTE => Some(Self::CommandPalette),
+            OVERLAY_KEY_VOICE_CALL_OVERLAY => Some(Self::VoiceCallOverlay),
+            OVERLAY_KEY_EXPORT_MODAL => Some(Self::ExportModal),
+            OVERLAY_KEY_ATTACH_MODAL => Some(Self::AttachModal),
+            OVERLAY_KEY_TOPOLOGY_FULLSCREEN_MODAL => Some(Self::TopologyFullscreenModal),
+            OVERLAY_KEY_CHART_FULLSCREEN_MODAL => Some(Self::ChartFullscreenModal),
+            _ => None,
+        }
+    }
+}
+
 /// Hysteresis state machine helpers for [`ChromeScrollAutoHideTracker`].
 impl ChromeScrollAutoHideTracker {
     /// Clears accumulated scroll deltas and suppresses `ticks` subsequent downward coasting events after a reveal.
@@ -1172,6 +1222,9 @@ impl AgentClientState {
             last_vision_refresh: Rc::new(Cell::new(None)),
             chrome_hidden: Signal::new(false),
             composer_focus_nonce: Signal::new(0),
+            chat_scroll_offset: Signal::new(0.0),
+            pending_chat_scroll_restore: Signal::new(None),
+            focused_target: Signal::new(String::new()),
             voice_call_mini_pill_pos: Signal::new(None),
             topology_fullscreen_open: Signal::new(false),
             chart_fullscreen_open: Signal::new(false),
@@ -15481,6 +15534,11 @@ impl AgentClientState {
                                 profile.set_model_profile_id(default_worker_id.to_string());
                         }
                     }
+                    let configured_max_tool_calls: usize = envelope
+                        .get_client_config()
+                        .get_preferences()
+                        .sanitized()
+                        .get_max_tool_calls();
                     let charter: TaskCharter = TaskCharter::new(dispatch_req.get_brief().clone());
                     let mut contract: WorkContract =
                         CoordinationBlackboard::build_subagent_work_contract(
@@ -15492,6 +15550,7 @@ impl AgentClientState {
                             Vec::new(),
                         );
                     let _: &mut WorkContract = contract
+                        .set_max_tool_rounds(configured_max_tool_calls)
                         .set_user_words(dispatch_req.get_brief().clone())
                         .set_depth(1);
                     let envelope_perm: PermissionMode =
@@ -16366,7 +16425,9 @@ impl AgentClientState {
             let Self {
                 pending_voice_rxs, ..
             } = self;
-            pending_voice_rxs.borrow_mut().push(rx);
+            if let Ok(mut list) = pending_voice_rxs.try_borrow_mut() {
+                list.push(rx);
+            }
         }
         let _: bool = self.get_voice_busy().set_if_changed(true);
         let _: bool = self.get_voice_is_speaking().set_if_changed(true);
@@ -16382,9 +16443,9 @@ impl AgentClientState {
                     active_voice_downloads,
                     ..
                 } = self;
-                let _: bool = active_voice_downloads
-                    .borrow_mut()
-                    .insert(active_tts_id.clone());
+                if let Ok(mut set) = active_voice_downloads.try_borrow_mut() {
+                    let _: bool = set.insert(active_tts_id.clone());
+                }
             }
             let _: bool = self
                 .get_voice_downloading_model_id()
@@ -16593,7 +16654,7 @@ impl AgentClientState {
         if self.get_voice_is_recording().get_untracked() {
             return;
         }
-        if !CohereTranscribeModel::is_wasm_cached_ready() {
+        if !LocalSttModel::is_cached_ready() {
             let active_id: String = self
                 .get_voice_config()
                 .get_untracked()
@@ -16881,8 +16942,11 @@ impl AgentClientState {
                 ..
             } = self;
             active_voice_downloads
-                .borrow_mut()
-                .insert(VOICE_RUNTIME_DOWNLOAD_KEY.to_string())
+                .try_borrow_mut()
+                .map(|mut set: RefMut<'_, BTreeSet<String>>| {
+                    set.insert(VOICE_RUNTIME_DOWNLOAD_KEY.to_string())
+                })
+                .unwrap_or(false)
         };
         if !inserted {
             let _: bool = self
@@ -16896,7 +16960,9 @@ impl AgentClientState {
             let Self {
                 pending_voice_rxs, ..
             } = self;
-            pending_voice_rxs.borrow_mut().push(rx);
+            if let Ok(mut list) = pending_voice_rxs.try_borrow_mut() {
+                list.push(rx);
+            }
         }
         let _: bool = self.get_voice_busy().set_if_changed(true);
         let _: bool = self
@@ -16960,7 +17026,10 @@ impl AgentClientState {
                 active_voice_downloads,
                 ..
             } = self;
-            active_voice_downloads.borrow_mut().insert(owned_id.clone())
+            active_voice_downloads
+                .try_borrow_mut()
+                .map(|mut set: RefMut<'_, BTreeSet<String>>| set.insert(owned_id.clone()))
+                .unwrap_or(false)
         };
         if !inserted {
             let _: bool = self
@@ -16974,7 +17043,9 @@ impl AgentClientState {
             let Self {
                 pending_voice_rxs, ..
             } = self;
-            pending_voice_rxs.borrow_mut().push(rx);
+            if let Ok(mut list) = pending_voice_rxs.try_borrow_mut() {
+                list.push(rx);
+            }
         }
         let _: bool = self.get_voice_busy().set_if_changed(true);
         let _: bool = self
@@ -17119,8 +17190,9 @@ impl AgentClientState {
             let Self {
                 pending_voice_rxs, ..
             } = self;
-            let mut list: RefMut<'_, Vec<Receiver<VoiceAsyncEvent>>> =
-                pending_voice_rxs.borrow_mut();
+            let Ok(mut list) = pending_voice_rxs.try_borrow_mut() else {
+                return false;
+            };
             let mut keep: Vec<Receiver<VoiceAsyncEvent>> = Vec::with_capacity(list.len());
             for rx in list.drain(..) {
                 let mut channel_open: bool = true;
@@ -17180,10 +17252,12 @@ impl AgentClientState {
                             active_voice_downloads,
                             ..
                         } = self;
-                        let mut set: RefMut<'_, BTreeSet<String>> =
-                            active_voice_downloads.borrow_mut();
-                        let _: bool = set.remove(VOICE_RUNTIME_DOWNLOAD_KEY);
-                        set.iter().next().cloned()
+                        active_voice_downloads.try_borrow_mut().ok().and_then(
+                            |mut set: RefMut<'_, BTreeSet<String>>| {
+                                let _: bool = set.remove(VOICE_RUNTIME_DOWNLOAD_KEY);
+                                set.iter().next().cloned()
+                            },
+                        )
                     };
                     let _: bool = self
                         .get_voice_downloading_model_id()
@@ -17214,10 +17288,12 @@ impl AgentClientState {
                             active_voice_downloads,
                             ..
                         } = self;
-                        let mut set: RefMut<'_, BTreeSet<String>> =
-                            active_voice_downloads.borrow_mut();
-                        let _: bool = set.remove(VOICE_RUNTIME_DOWNLOAD_KEY);
-                        set.iter().next().cloned()
+                        active_voice_downloads.try_borrow_mut().ok().and_then(
+                            |mut set: RefMut<'_, BTreeSet<String>>| {
+                                let _: bool = set.remove(VOICE_RUNTIME_DOWNLOAD_KEY);
+                                set.iter().next().cloned()
+                            },
+                        )
                     };
                     let _: bool = self
                         .get_voice_downloading_model_id()
@@ -17248,10 +17324,12 @@ impl AgentClientState {
                             active_voice_downloads,
                             ..
                         } = self;
-                        let mut set: RefMut<'_, BTreeSet<String>> =
-                            active_voice_downloads.borrow_mut();
-                        let _: bool = set.remove(res.get_model_id().as_str());
-                        set.iter().next().cloned()
+                        active_voice_downloads.try_borrow_mut().ok().and_then(
+                            |mut set: RefMut<'_, BTreeSet<String>>| {
+                                let _: bool = set.remove(res.get_model_id().as_str());
+                                set.iter().next().cloned()
+                            },
+                        )
                     };
                     let _: bool = self
                         .get_voice_downloading_model_id()
@@ -17306,7 +17384,10 @@ impl AgentClientState {
                             active_voice_downloads,
                             ..
                         } = self;
-                        active_voice_downloads.borrow().iter().next().cloned()
+                        active_voice_downloads
+                            .try_borrow()
+                            .ok()
+                            .and_then(|set: Ref<'_, BTreeSet<String>>| set.iter().next().cloned())
                     };
                     let _: bool = self
                         .get_voice_downloading_model_id()
@@ -17395,10 +17476,12 @@ impl AgentClientState {
                             active_voice_downloads,
                             ..
                         } = self;
-                        let mut set: RefMut<'_, BTreeSet<String>> =
-                            active_voice_downloads.borrow_mut();
-                        let _: bool = set.remove(model_id.as_str());
-                        set.iter().next().cloned()
+                        active_voice_downloads.try_borrow_mut().ok().and_then(
+                            |mut set: RefMut<'_, BTreeSet<String>>| {
+                                let _: bool = set.remove(model_id.as_str());
+                                set.iter().next().cloned()
+                            },
+                        )
                     };
                     let _: bool = self
                         .get_voice_downloading_model_id()
@@ -17436,10 +17519,12 @@ impl AgentClientState {
                             active_voice_downloads,
                             ..
                         } = self;
-                        let mut set: RefMut<'_, BTreeSet<String>> =
-                            active_voice_downloads.borrow_mut();
-                        let _: bool = set.remove(model_id.as_str());
-                        set.iter().next().cloned()
+                        active_voice_downloads.try_borrow_mut().ok().and_then(
+                            |mut set: RefMut<'_, BTreeSet<String>>| {
+                                let _: bool = set.remove(model_id.as_str());
+                                set.iter().next().cloned()
+                            },
+                        )
                     };
                     let _: bool = self
                         .get_voice_downloading_model_id()
@@ -19640,6 +19725,11 @@ impl AgentClientState {
                     let bg_blackboard: CoordinationBlackboard = self.coordination_blackboard();
                     let bg_parent_snapshot: Option<FrozenPromptSnapshot> =
                         self.committed_thread_prompt_snapshot(parent_thread_id);
+                    let bg_max_tool_calls: usize = self
+                        .get_user_preferences()
+                        .get_untracked()
+                        .sanitized()
+                        .get_max_tool_calls();
                     let bg_billing: PendingSubAgentBillingQueue = {
                         let Self {
                             pending_subagent_billing,
@@ -19662,6 +19752,7 @@ impl AgentClientState {
                                     Vec::new(),
                                 );
                             let _: &mut WorkContract = contract
+                                .set_max_tool_rounds(bg_max_tool_calls)
                                 .set_user_words(dispatch_req.get_brief().clone())
                                 .set_depth(1);
                             let worker_model_id: String = bg_profile.get_model_profile_id().clone();
@@ -20522,7 +20613,9 @@ impl AgentClientState {
             }
             ClientControlAction::SetTheme { scheme, mode } => {
                 if let Some(ref scheme_raw) = scheme {
-                    let resolved: DesignScheme = resolve_design_scheme_by_name(scheme_raw);
+                    let Some(resolved) = try_resolve_design_scheme_by_name(scheme_raw) else {
+                        return Err(format_unknown_design_scheme_error(scheme_raw));
+                    };
                     self.select_design_scheme(resolved);
                 }
                 if let Some(ref mode_raw) = mode {
@@ -20547,6 +20640,11 @@ impl AgentClientState {
                 }))
             }
             ClientControlAction::UpdatePreferences(patch) => {
+                if let Some(scheme_raw) = patch.try_get_design_scheme()
+                    && try_resolve_design_scheme_by_name(scheme_raw).is_none()
+                {
+                    return Err(format_unknown_design_scheme_error(scheme_raw));
+                }
                 let cur: UserPreferences = self.get_user_preferences().get_untracked();
                 let mut next: UserPreferences = patch.apply_to_preferences(&cur);
                 let _: &mut UserPreferences = next
@@ -21965,6 +22063,12 @@ impl AgentClientState {
         composer_focused: bool,
         suppress_post_toggle: bool,
     ) {
+        let safe_scroll_y: f32 = if scroll_y.is_finite() {
+            scroll_y.max(0.0)
+        } else {
+            0.0
+        };
+        let _: bool = self.get_chat_scroll_offset().set_if_changed(safe_scroll_y);
         let enabled: bool = self.active_device_platform().is_mobile()
             && self
                 .get_user_preferences()
@@ -22004,6 +22108,9 @@ impl AgentClientState {
     ///
     /// Requests focusing the active chat composer input (e.g. mobile swipe-up gesture to summon the soft keyboard).
     pub fn request_composer_focus(&self) {
+        let _: bool = self
+            .get_focused_target()
+            .set_if_changed(HOT_SWAP_FOCUS_COMPOSER.to_string());
         let next: u64 = self
             .get_composer_focus_nonce()
             .get_untracked()
@@ -24066,7 +24173,7 @@ impl AgentClientState {
         }
     }
 
-    /// Captures a serializable `AgentHotSwapStateV1` snapshot preserving active session, route stack, model, draft, theme, locale, and live stream handles.
+    /// Captures a serializable `AgentHotSwapStateV1` snapshot preserving active session, route stack, model, draft, theme, locale, live stream handles, scroll offset, active overlay, and focus target.
     ///
     /// # Returns
     ///
@@ -24082,6 +24189,36 @@ impl AgentClientState {
             .into_iter()
             .map(|entry: RouteEntry| entry.get_view_id().clone())
             .collect();
+        let raw_scroll_y: f32 = self.get_chat_scroll_offset().get_untracked();
+        let safe_scroll_y: f32 = if raw_scroll_y.is_finite() {
+            raw_scroll_y.max(0.0)
+        } else {
+            0.0
+        };
+        let top_overlay_key: String = self
+            .get_overlay_stack()
+            .get_untracked()
+            .last()
+            .copied()
+            .or_else(|| {
+                [
+                    OverlayLayer::ChartFullscreenModal,
+                    OverlayLayer::TopologyFullscreenModal,
+                    OverlayLayer::VoiceCallOverlay,
+                    OverlayLayer::ExportModal,
+                    OverlayLayer::AttachModal,
+                    OverlayLayer::CommandPalette,
+                    OverlayLayer::CodeViewer,
+                    OverlayLayer::SettingsModal,
+                    OverlayLayer::MobileFilesDrawer,
+                    OverlayLayer::TabletHistoryDrawer,
+                ]
+                .into_iter()
+                .find(|layer: &OverlayLayer| self.overlay_signal(*layer).get_untracked())
+            })
+            .map(|layer: OverlayLayer| layer.as_wire_key().to_string())
+            .unwrap_or_default();
+        let focus_target: String = self.get_focused_target().get_untracked().trim().to_string();
         let _: &mut AgentHotSwapStateV1 = snap
             .set_active_thread_id(self.get_active_thread_id().get_untracked())
             .set_active_route(self.get_active_plugin_view_id().get_untracked())
@@ -24094,7 +24231,10 @@ impl AgentClientState {
             .set_active_llm_stream_id(self.get_active_llm_stream_handle().get_untracked())
             .set_active_voice_call_stream_id(
                 self.get_active_voice_call_stream_handle().get_untracked(),
-            );
+            )
+            .set_chat_scroll_offset(safe_scroll_y)
+            .set_active_overlay(top_overlay_key)
+            .set_focused_target(focus_target);
         snap
     }
 
@@ -24158,6 +24298,31 @@ impl AgentClientState {
         let _: bool = self
             .get_active_voice_call_stream_handle()
             .set_if_changed(snap.get_active_voice_call_stream_id());
+        let raw_scroll_y: f32 = snap.get_chat_scroll_offset();
+        let safe_scroll_y: f32 = if raw_scroll_y.is_finite() {
+            raw_scroll_y.max(0.0)
+        } else {
+            0.0
+        };
+        let _: bool = self.get_chat_scroll_offset().set_if_changed(safe_scroll_y);
+        let _: bool = self
+            .get_pending_chat_scroll_restore()
+            .set(if safe_scroll_y > 0.0 {
+                Some(safe_scroll_y)
+            } else {
+                None
+            });
+        self.dismiss_all_overlays();
+        if let Some(layer) = OverlayLayer::from_wire_key(snap.get_active_overlay().trim()) {
+            self.push_overlay(layer);
+        }
+        let target_focus: String = snap.get_focused_target().trim().to_string();
+        let _: bool = self
+            .get_focused_target()
+            .set_if_changed(target_focus.clone());
+        if target_focus == HOT_SWAP_FOCUS_COMPOSER {
+            self.request_composer_focus();
+        }
     }
 
     /// Serializes the active agent state into a versioned `GuestSwapEnvelope` for `App` native-to-guest swaps.

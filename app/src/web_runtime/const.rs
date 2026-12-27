@@ -10,7 +10,7 @@ pub const ERR_WEB_NO_WINDOW: &str = "Browser window object is unavailable.";
 
 /// Guidance message emitted when a synchronous background schedule executor runs inside a Web browser tab.
 #[cfg(target_arch = "wasm32")]
-pub const MSG_WEB_SCHEDULE_DIRECT_HINT: &str = "Run scheduled prompts directly in Web Chat or pair with a local euv-agent PC for background execution";
+pub const MSG_WEB_SCHEDULE_DIRECT_HINT: &str = "Run scheduled prompts directly in Web Chat or pair with a local euv-agent device for background execution";
 
 /// Browser `localStorage` key persisting the unified [`ClientConfigBundle`] (model profiles, preferences, voice, peer, plugins, schedules, subagents).
 #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
@@ -427,7 +427,7 @@ pub(crate) const WEB_COHERE_HEADER_CONTENT_LENGTH: &str = "content-length";
 #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_COHERE_GGUF_MAGIC: [u8; 4] = *b"GGUF";
 
-/// Target sample rate in Hz expected by `CohereTranscribeModel::transcribe_wasm_cached_pcm`.
+/// Target sample rate in Hz expected by `LocalSttModel::transcribe_cached_pcm`.
 #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_COHERE_SAMPLE_RATE_HZ: u32 = 16_000;
 

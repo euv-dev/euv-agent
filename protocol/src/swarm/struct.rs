@@ -148,7 +148,7 @@ pub struct SubAgentProfile {
     /// Optional allow-list of permitted tool names (empty permits all workspace/plugin tools).
     #[new(skip)]
     pub(crate) allowed_tools: Vec<String>,
-    /// Maximum tool-calling iterations permitted per turn (`1..=64`, default `12`).
+    /// Maximum tool-calling iterations permitted per turn (`1..=10_000_000`, default `1_024_000`).
     #[new(skip)]
     #[get(type(copy))]
     pub(crate) max_tool_steps: usize,
