@@ -327,6 +327,7 @@ fn run_interactive_agent(app: &mut App, state: &AgentClientState) -> FrameStats 
     state.persist_threads_store_sync();
     state.stop_local_peer_host();
     state.stop_local_a2a_server();
+    state.stop_signal_session();
     last_stats
 }
 

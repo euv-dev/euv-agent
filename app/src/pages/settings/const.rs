@@ -780,3 +780,36 @@ pub(crate) const SET_AGENT_NUM_FIELD_MIN_PX: f32 = 120.0;
 
 /// Placeholder for numeric compaction keep-ratio percentage input (`10 - 80`).
 pub(crate) const SET_FIELD_COMPACT_KEEP_RATIO_PLACEHOLDER: &str = "10 - 80";
+
+/// Technical protocol placeholder for the CLI hot-update server URL input.
+pub(crate) const SET_HOT_UPDATE_URL_PLACEHOLDER: &str = "http://127.0.0.1:8787";
+
+/// Technical protocol placeholder for the distributed signaling server base URL input.
+pub(crate) const SET_SIGNAL_SERVER_PLACEHOLDER: &str = "https://devhub.vip";
+
+/// Technical code placeholder for distributed signaling join codes or invite URIs.
+pub(crate) const SET_SIGNAL_JOIN_CODE_PLACEHOLDER: &str = "XXXX-XXXX / euv-agent://signal?...";
+
+/// Logical height in pixels of the GPU-drawn vector distributed network topology canvas.
+pub(crate) const SET_SIGNAL_TOPO_CANVAS_H_PX: f32 = 220.0;
+
+/// Logical edge dimension in pixels of the distributed signaling QR invite canvas.
+pub(crate) const SET_SIGNAL_QR_PX: f32 = 168.0;
+
+/// Maximum recent relay activity rows shown inline in the Distributed Signaling studio.
+pub(crate) const SET_SIGNAL_RELAY_PREVIEW_LIMIT: usize = 8;
+
+/// Maximum characters kept for a compact node label rendered beneath a topology graph node.
+pub(crate) const SET_SIGNAL_NODE_LABEL_MAX_CHARS: usize = 14;
+
+/// Node circle radius in logical pixels inside the vector distributed topology graph canvas.
+pub(crate) const SET_SIGNAL_NODE_RADIUS_PX: f32 = 16.0;
+
+/// Online member status indicator accent color inside the vector topology graph.
+pub(crate) const SET_SIGNAL_COLOR_ONLINE: Color = Color::rgb(34, 197, 94);
+
+/// Offline member status indicator accent color inside the vector topology graph.
+pub(crate) const SET_SIGNAL_COLOR_OFFLINE: Color = Color::rgb(148, 163, 184);
+
+/// Direct LAN / WebRTC fast-path edge stroke color inside the vector topology graph.
+pub(crate) const SET_SIGNAL_COLOR_DIRECT_EDGE: Color = Color::rgb(59, 130, 246);

@@ -530,6 +530,7 @@ public final class EuvBackgroundWorkService extends Service {{
             }}
             Intent launchIntent = new Intent(this, EuvActivity.class);
             launchIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            launchIntent.putExtra("euv_notification_route", "euv-agent://updates");
             int piFlags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
             PendingIntent pendingIntent = PendingIntent.getActivity(this, 0, launchIntent, piFlags);
             Notification.Builder nb = Build.VERSION.SDK_INT >= 26
@@ -685,6 +686,7 @@ public final class EuvScreenCaptureService extends Service {{
             }}
             Intent launchIntent = new Intent(this, EuvActivity.class);
             launchIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            launchIntent.putExtra("euv_notification_route", "euv-agent://chat");
             int piFlags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
             PendingIntent pendingIntent = PendingIntent.getActivity(this, 1, launchIntent, piFlags);
             Notification.Builder nb = Build.VERSION.SDK_INT >= 26
@@ -1824,14 +1826,15 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeDecodeQrLum
                 '                    case "notify_progress": {\n'
                 "                        NotificationManager nm = (NotificationManager) act.getSystemService(Context.NOTIFICATION_SERVICE);\n"
                 "                        if (nm == null) { break; }\n"
-                '                        String[] parts = a1.split("\\\\|", 4);\n'
+                '                        String[] parts = a1.split("\\\\|", 5);\n'
                 '                        String rawId = (parts.length > 0 && !parts[0].isEmpty()) ? parts[0] : "euv-update";\n'
                 "                        int pct = -1;\n"
                 "                        if (parts.length > 1) {\n"
                 "                            try { pct = Integer.parseInt(parts[1]); } catch (NumberFormatException ignored) { pct = -1; }\n"
                 "                        }\n"
                 '                        String state = (parts.length > 2) ? parts[2] : "active";\n'
-                '                        String title = (parts.length > 3 && !parts[3].isEmpty()) ? parts[3] : "Updating";\n'
+                '                        String targetRoute = (parts.length > 4) ? parts[3] : "";\n'
+                '                        String title = (parts.length > 4 && !parts[4].isEmpty()) ? parts[4] : ((parts.length > 3 && !parts[3].isEmpty()) ? parts[3] : "Updating");\n'
                 "                        int nid = 40000 + (rawId.hashCode() & 0x0FFF);\n"
                 '                        if ("cancel".equals(state)) { nm.cancel(nid); break; }\n'
                 '                        if (Build.VERSION.SDK_INT >= 26) {\n'
@@ -1842,10 +1845,16 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeDecodeQrLum
                 "                        }\n"
                 '                        boolean ongoing = "active".equals(state);\n'
                 "                        int icon = ongoing ? android.R.drawable.stat_sys_download : android.R.drawable.stat_sys_download_done;\n"
+                "                        Intent launchIntent = new Intent(act, EuvActivity.class);\n"
+                "                        launchIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);\n"
+                '                        if (targetRoute != null && !targetRoute.isEmpty()) { launchIntent.putExtra("euv_notification_route", targetRoute); }\n'
+                "                        int piFlags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;\n"
+                "                        PendingIntent pi = PendingIntent.getActivity(act, nid, launchIntent, piFlags);\n"
                 "                        Notification.Builder b = (Build.VERSION.SDK_INT >= 26\n"
                 "                            ? new Notification.Builder(act, DOWNLOAD_CHANNEL_ID)\n"
                 "                            : new Notification.Builder(act))\n"
                 "                            .setSmallIcon(icon).setContentTitle(title).setContentText(a2)\n"
+                "                            .setContentIntent(pi)\n"
                 "                            .setOnlyAlertOnce(true).setOngoing(ongoing).setAutoCancel(!ongoing);\n"
                 "                        if (ongoing) { b.setProgress(100, pct >= 0 ? Math.min(100, pct) : 0, pct < 0); }\n"
                 "                        nm.notify(nid, b.build());\n"

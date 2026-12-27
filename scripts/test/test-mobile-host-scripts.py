@@ -247,6 +247,13 @@ class MobileHostScriptsTests(unittest.TestCase):
             self.assertIn("startAndroidLivePcmCapture", bridge)
             self.assertIn("readAndroidLivePcmFrame", bridge)
             self.assertIn("extractBundledVoiceModelsIfPresent", activity)
+            bg_service = (pkg_dir / "EuvBackgroundWorkService.java").read_text(encoding="utf-8")
+            self.assertIn('"euv_notification_route", "euv-agent://updates"', bg_service)
+            self.assertIn("nativeDeepLink", bridge)
+            self.assertIn("dispatchDeepLink", activity)
+            self.assertIn("euv_ios_deep_link", main_m)
+            self.assertIn("euv_ios_deep_link", ios_lib)
+            self.assertIn('@"euv_deep_link"', main_m)
 
     def test_bundle_stt_model_staging_and_validation(self) -> None:
         android_mod = _load_module("euv_agent_build_android_apk_stt", ANDROID_SCRIPT)

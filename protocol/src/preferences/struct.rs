@@ -142,4 +142,16 @@ pub struct UserPreferences {
     /// Ordered plugin view identifiers explicitly pinned by the user to appear as sidebar shortcuts.
     #[serde(default)]
     pub(crate) pinned_sidebar_plugin_ids: Vec<String>,
+    /// Persisted distributed signaling server base URL (defaults to `https://devhub.vip`).
+    #[serde(default = "default_signaling_server_url")]
+    pub(crate) signaling_server_url: String,
+    /// Optional configured CLI hot-update server base URL (`EUV_UPDATE_URL` overrides on boot).
+    #[serde(default)]
+    pub(crate) hot_update_url: String,
+    /// Configured project identifier for matching-URL CLI hot updates.
+    #[serde(default = "default_hot_update_project")]
+    pub(crate) hot_update_project: String,
+    /// Configured channel name for matching-URL CLI hot updates.
+    #[serde(default = "default_hot_update_channel")]
+    pub(crate) hot_update_channel: String,
 }

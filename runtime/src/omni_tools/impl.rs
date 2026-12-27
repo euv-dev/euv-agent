@@ -285,4 +285,17 @@ impl OmniMemoryStore {
     pub fn encode_base64_standard(input: &[u8]) -> String {
         encode_base64_standard(input)
     }
+
+    /// Registers a cross-platform host notification handler used by `send_notification` before OS CLI fallbacks.
+    ///
+    /// # Arguments
+    ///
+    /// - `Option<OmniNotificationHandler>` - Clickable notification callback (`None` restores OS CLI fallback only).
+    pub fn set_notification_handler(handler: Option<OmniNotificationHandler>) {
+        let lock: &RwLock<Option<OmniNotificationHandler>> =
+            OMNI_NOTIFICATION_HANDLER.get_or_init(|| RwLock::new(None));
+        if let Some(mut guard) = try_safe_rwlock_write(lock) {
+            *guard = handler;
+        }
+    }
 }

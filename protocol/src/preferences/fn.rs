@@ -90,6 +90,36 @@ pub(crate) fn default_sandbox_require_os_isolation() -> bool {
     DEFAULT_SANDBOX_REQUIRE_OS_ISOLATION
 }
 
+/// Returns the default distributed signaling server base URL (`https://devhub.vip`) for serde deserialization.
+///
+/// # Returns
+///
+/// - `String` - Default signaling server URL.
+#[must_use]
+pub(crate) fn default_signaling_server_url() -> String {
+    DEFAULT_SIGNALING_SERVER_URL.to_string()
+}
+
+/// Returns the default hot-update project identifier for serde deserialization.
+///
+/// # Returns
+///
+/// - `String` - Default hot-update project name.
+#[must_use]
+pub(crate) fn default_hot_update_project() -> String {
+    DEFAULT_HOT_UPDATE_PROJECT.to_string()
+}
+
+/// Returns the default hot-update channel name for serde deserialization.
+///
+/// # Returns
+///
+/// - `String` - Default hot-update channel name.
+#[must_use]
+pub(crate) fn default_hot_update_channel() -> String {
+    DEFAULT_HOT_UPDATE_CHANNEL.to_string()
+}
+
 /// Trims, rejects empty or NUL-containing entries, and deduplicates a persisted path list while preserving order.
 ///
 /// # Arguments

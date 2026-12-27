@@ -2103,7 +2103,7 @@ fn synthesize_local_neural_to_wav(
     }
     #[cfg(target_os = "android")]
     {
-        return Err(ERR_VOICE_ANDROID_SELINUX_WX.to_string());
+        return Err(ERR_VOICE_OS_TTS_UNAVAILABLE.to_string());
     }
     #[cfg(not(target_os = "android"))]
     {
@@ -2398,7 +2398,7 @@ fn transcribe_local_cohere(
 ///
 /// - `Result<VoiceTranscriptionResult, String>` - Transcribed UTF-8 text or actionable diagnostic.
 #[cfg(not(target_arch = "wasm32"))]
-fn transcribe_local_onnx(
+pub(crate) fn transcribe_local_onnx(
     audio_path: &Path,
     config: &VoiceConfig,
     spec: Option<&BuiltInVoiceModelSpec>,

@@ -574,9 +574,9 @@ dependencies = [
 
 [[package]]
 name = "euv"
-version = "0.77.14"
+version = "0.77.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d74feccd3caeafc2e10bdab8d1e727eba550830c6e413b94b59fcda1d1e3938a"
+checksum = "f6f645301e5dbf4bb5a68b85b618a7e40e024f7d12ea796750ebf2fe103751c7"
 dependencies = [
  "console_error_panic_hook",
  "euv-core",
@@ -589,7 +589,7 @@ dependencies = [
 
 [[package]]
 name = "euv-agent-app"
-version = "0.10.5"
+version = "0.10.6"
 dependencies = [
  "chrono",
  "console_error_panic_hook",
@@ -612,7 +612,7 @@ dependencies = [
 
 [[package]]
 name = "euv-agent-kernel"
-version = "0.10.5"
+version = "0.10.6"
 dependencies = [
  "euv-agent-protocol",
  "lombok-macros 12.3.0",
@@ -622,7 +622,7 @@ dependencies = [
 
 [[package]]
 name = "euv-agent-plugins"
-version = "0.10.5"
+version = "0.10.6"
 dependencies = [
  "euv-agent-kernel",
  "euv-agent-protocol",
@@ -635,7 +635,7 @@ dependencies = [
 
 [[package]]
 name = "euv-agent-protocol"
-version = "0.10.5"
+version = "0.10.6"
 dependencies = [
  "flate2",
  "lombok-macros 12.3.0",
@@ -646,7 +646,7 @@ dependencies = [
 
 [[package]]
 name = "euv-agent-runtime"
-version = "0.10.5"
+version = "0.10.6"
 dependencies = [
  "chrono",
  "euv-agent-kernel",
@@ -662,9 +662,9 @@ dependencies = [
 
 [[package]]
 name = "euv-automation"
-version = "0.77.14"
+version = "0.77.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "432ce5542b0f2ec906066299a913188485d451511fdc374482c663429f48f92b"
+checksum = "8c2b6111ef4aeb2a2cd0be590231c34031b1a998d221e44211c90c36625b850c"
 dependencies = [
  "euv",
  "euv-ui",
@@ -677,14 +677,14 @@ dependencies = [
 
 [[package]]
 name = "euv-core"
-version = "0.77.14"
+version = "0.77.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f84634a1de3197ecdbfbec2942b636bd739d84ba5afa4b24af34351984759544"
+checksum = "de14cca1a88d33518e8a8e042614fac59923cfd372d8b3bd2ca9e6ec49e015aa"
 dependencies = [
  "compare_version",
  "js-sys",
  "lombok-macros 14.0.0",
- "raw-ptr-cast",
+ "raw-ptr-cast 14.0.0",
  "serde",
  "serde_json",
  "tokio",
@@ -695,9 +695,9 @@ dependencies = [
 
 [[package]]
 name = "euv-macros"
-version = "0.77.14"
+version = "0.77.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c67620009b7b7b47ee65f45f4fd8e8692cd0e985d503a112f19add29feb88978"
+checksum = "89f4e011e17609df060a924a36b3ef715beb1148888d4c4e91641c7f67c51a22"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -706,9 +706,9 @@ dependencies = [
 
 [[package]]
 name = "euv-ui"
-version = "0.77.14"
+version = "0.77.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ceaece042ccfb67f92c2e5172d48f1ed1854f32a7d72a7a4969f2145e35b70ca"
+checksum = "8734920a6cd153a30f09de98c8be47d2b1efd398679f050afc1274c1e7f91d83"
 dependencies = [
  "euv",
  "flate2",
@@ -1110,27 +1110,27 @@ dependencies = [
 
 [[package]]
 name = "http-compress"
-version = "24.0.2"
+version = "24.92.0"
 dependencies = [
  "brotli",
  "flate2",
- "raw-ptr-cast",
+ "raw-ptr-cast 17.92.0",
  "twox-hash",
 ]
 
 [[package]]
 name = "http-constant"
-version = "24.0.2"
+version = "24.92.0"
 
 [[package]]
 name = "http-request"
-version = "24.0.2"
+version = "24.92.0"
 dependencies = [
  "bytes",
  "h2",
  "http",
  "http-type",
- "lombok-macros 14.0.0",
+ "lombok-macros 17.92.0",
  "rustls",
  "rustls-pki-types",
  "serde",
@@ -1141,13 +1141,13 @@ dependencies = [
 
 [[package]]
 name = "http-type"
-version = "24.0.2"
+version = "24.92.0"
 dependencies = [
  "hex",
  "http-compress",
  "http-constant",
- "lombok-macros 14.0.0",
- "raw-ptr-cast",
+ "lombok-macros 17.92.0",
+ "raw-ptr-cast 17.92.0",
  "serde",
  "serde-xml-rs",
  "serde_json",
@@ -1457,6 +1457,17 @@ name = "lombok-macros"
 version = "14.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "086e4db04c67990ec3aee239444a7f62ae2061ddbe148a5f49b4c085b13923a3"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
+name = "lombok-macros"
+version = "17.92.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8d3d84eaf235bc17ecc1eb6bd299a028c3008e589a272edb0467aa109ef41684"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1976,6 +1987,12 @@ name = "raw-ptr-cast"
 version = "14.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0f30d98713227d14f245c4c3849cefea7009fb1c4899f2087004ff61369cde8b"
+
+[[package]]
+name = "raw-ptr-cast"
+version = "17.92.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3845a2249bdf1961b62a5f38d48beb4bf244fcb4355f8046e0050f9d4efe561f"
 
 [[package]]
 name = "raw-window-handle"

@@ -3368,3 +3368,455 @@ pub(crate) fn derive_first_user_thread_title(msg: &ChatMessageData) -> String {
         .join(", ");
     take_graphemes(joined.trim(), THREAD_TITLE_MAX_CHARS).replace('\n', " ")
 }
+
+/// Extracts an integer percentage (`0..=100`) from a human-readable voice download progress caption such as `"42% (28 / 67 MB)"`.
+///
+/// # Arguments
+///
+/// - `&str` - Progress caption emitted by a background download task.
+///
+/// # Returns
+///
+/// - `Option<u8>` - Clamped percentage `0..=100` when a leading or inline `%` token is present.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub(crate) fn parse_progress_percent_from_text(message: &str) -> Option<u8> {
+    let pct_idx: usize = message.find('%')?;
+    let prefix: &str = message[..pct_idx].trim_end();
+    let digit_start: usize = prefix
+        .rfind(|ch: char| !ch.is_ascii_digit())
+        .map(|idx: usize| idx + 1)
+        .unwrap_or(0);
+    let raw_digits: &str = &prefix[digit_start..];
+    if raw_digits.is_empty() {
+        return None;
+    }
+    raw_digits
+        .parse::<u16>()
+        .ok()
+        .map(|val: u16| val.min(100) as u8)
+}
+
+/// Resolves the sibling `signal_networks.json` persistence path beside `client_config_path`.
+///
+/// # Arguments
+///
+/// - `&Path` - Active unified client configuration file path (`~/.euv-agent/config.json`).
+///
+/// # Returns
+///
+/// - `PathBuf` - Destination JSON path for persisted distributed signaling network memberships.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub(crate) fn resolve_signal_store_path(client_config_path: &Path) -> PathBuf {
+    let parent: &Path = client_config_path
+        .parent()
+        .filter(|dir: &&Path| !dir.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    parent.join(SIGNAL_STORE_FILE_NAME)
+}
+
+/// Maps a zero-based UI selector index (`0..=3`) to its corresponding [`SignalTopologyMode`].
+///
+/// # Arguments
+///
+/// - `usize` - Zero-based topology mode selector index.
+///
+/// # Returns
+///
+/// - `SignalTopologyMode` - Resolved topology mode (`Direct`, `HubSpoke`, `Mesh`, or `Hybrid`).
+#[must_use]
+pub(crate) fn signal_topology_mode_from_index(idx: usize) -> SignalTopologyMode {
+    match idx {
+        0 => SignalTopologyMode::Direct,
+        1 => SignalTopologyMode::HubSpoke,
+        2 => SignalTopologyMode::Mesh,
+        _ => SignalTopologyMode::Hybrid,
+    }
+}
+
+/// Maps a [`SignalTopologyMode`] to its zero-based UI selector index (`0..=3`).
+///
+/// # Arguments
+///
+/// - `SignalTopologyMode` - Topology mode variant.
+///
+/// # Returns
+///
+/// - `usize` - Zero-based selector index.
+#[must_use]
+pub(crate) fn signal_topology_mode_index(mode: SignalTopologyMode) -> usize {
+    match mode {
+        SignalTopologyMode::Direct => 0,
+        SignalTopologyMode::HubSpoke => 1,
+        SignalTopologyMode::Mesh => 2,
+        SignalTopologyMode::Hybrid => 3,
+    }
+}
+
+/// Maps a zero-based UI selector index (`0..=4`) to its corresponding [`SignalNodeRole`].
+///
+/// # Arguments
+///
+/// - `usize` - Zero-based role selector index.
+///
+/// # Returns
+///
+/// - `SignalNodeRole` - Resolved node role (`Hub`, `Agent`, `Worker`, `Controller`, or `Relay`).
+#[must_use]
+pub(crate) fn signal_node_role_from_index(idx: usize) -> SignalNodeRole {
+    match idx {
+        0 => SignalNodeRole::Hub,
+        1 => SignalNodeRole::Agent,
+        2 => SignalNodeRole::Worker,
+        3 => SignalNodeRole::Controller,
+        _ => SignalNodeRole::Relay,
+    }
+}
+
+/// Maps a [`SignalNodeRole`] to its zero-based UI selector index (`0..=4`).
+///
+/// # Arguments
+///
+/// - `SignalNodeRole` - Node role variant.
+///
+/// # Returns
+///
+/// - `usize` - Zero-based selector index.
+#[must_use]
+pub(crate) fn signal_node_role_index(role: SignalNodeRole) -> usize {
+    match role {
+        SignalNodeRole::Hub => 0,
+        SignalNodeRole::Agent => 1,
+        SignalNodeRole::Worker => 2,
+        SignalNodeRole::Controller => 3,
+        SignalNodeRole::Relay => 4,
+    }
+}
+
+/// Converts a [`DevicePlatform`] into the concise wire platform identifier advertised in signaling networks.
+///
+/// # Arguments
+///
+/// - `DevicePlatform` - Active runtime device platform enum.
+///
+/// # Returns
+///
+/// - `&'static str` - Lowercase platform tag (`macos`, `linux`, `windows`, `android`, `ios`, `web`).
+#[must_use]
+pub(crate) fn signal_platform_tag(platform: DevicePlatform) -> &'static str {
+    match platform {
+        DevicePlatform::MacOs => SIGNAL_PLATFORM_MACOS,
+        DevicePlatform::Linux => SIGNAL_PLATFORM_LINUX,
+        DevicePlatform::Windows => SIGNAL_PLATFORM_WINDOWS,
+        DevicePlatform::Android => SIGNAL_PLATFORM_ANDROID,
+        DevicePlatform::Ios => SIGNAL_PLATFORM_IOS,
+        DevicePlatform::IpadOs => SIGNAL_PLATFORM_IPADOS,
+        DevicePlatform::HarmonyOs => SIGNAL_PLATFORM_HARMONYOS,
+        DevicePlatform::Web => SIGNAL_PLATFORM_WEB,
+    }
+}
+
+/// Parses an `euv-agent://<host>[?<query>]` deep-link URI into `(lowercase_host, raw_query)`.
+///
+/// # Arguments
+///
+/// - `&str` - Raw incoming deep-link or notification target URI.
+///
+/// # Returns
+///
+/// - `Option<(String, String)>` - Lowercase target host segment and optional query string when scheme matches `euv-agent://`.
+#[must_use]
+pub(crate) fn parse_agent_deep_link(raw_uri: &str) -> Option<(String, String)> {
+    let trimmed: &str = raw_uri.trim();
+    let lower_prefix: String = trimmed
+        .chars()
+        .take(DEEP_LINK_SCHEME_PREFIX.len())
+        .collect::<String>()
+        .to_ascii_lowercase();
+    if lower_prefix.as_str() != DEEP_LINK_SCHEME_PREFIX {
+        return None;
+    }
+    let remainder: &str = &trimmed[DEEP_LINK_SCHEME_PREFIX.len()..];
+    let (head, query): (&str, &str) = match remainder.split_once('?') {
+        Some((h, q)) => (h, q),
+        None => (remainder, ""),
+    };
+    let host: String = head
+        .trim_matches('/')
+        .split('/')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    if host.is_empty() {
+        return None;
+    }
+    Some((host, query.trim().to_string()))
+}
+
+/// Resolves an optional `EUV_UPDATE_URL` environment variable override trimmed of trailing slashes.
+///
+/// # Returns
+///
+/// - `Option<String>` - Normalized environment hot-update URL when configured on native targets.
+#[must_use]
+pub(crate) fn resolve_hot_update_env_url() -> Option<String> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        env::var(AGENT_HOT_UPDATE_ENV_URL)
+            .ok()
+            .map(|raw: String| raw.trim().trim_end_matches('/').to_string())
+            .filter(|val: &String| !val.is_empty())
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        None
+    }
+}
+
+/// Resolves an optional `EUV_UPDATE_PROJECT` environment variable override.
+///
+/// # Returns
+///
+/// - `Option<String>` - Trimmed project slug when configured on native targets.
+#[must_use]
+pub(crate) fn resolve_hot_update_env_project() -> Option<String> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        env::var(AGENT_HOT_UPDATE_ENV_PROJECT)
+            .ok()
+            .map(|raw: String| raw.trim().to_string())
+            .filter(|val: &String| !val.is_empty())
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        None
+    }
+}
+
+/// Resolves an optional `EUV_UPDATE_CHANNEL` environment variable override.
+///
+/// # Returns
+///
+/// - `Option<String>` - Trimmed channel name when configured on native targets.
+#[must_use]
+pub(crate) fn resolve_hot_update_env_channel() -> Option<String> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        env::var(AGENT_HOT_UPDATE_ENV_CHANNEL)
+            .ok()
+            .map(|raw: String| raw.trim().to_string())
+            .filter(|val: &String| !val.is_empty())
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        None
+    }
+}
+
+/// Resolves the HMAC-SHA256 verification key bytes used for `euv` CLI hot-update feeds.
+///
+/// # Returns
+///
+/// - `Vec<u8>` - Verification key bytes from `EUV_UPDATE_SIGNING_KEY`, fallback `EUV_OTA_SIGNING_KEY`, or `"euv-dev-ota-key-2026"`.
+#[must_use]
+pub(crate) fn resolve_hot_update_verify_key() -> Vec<u8> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        for env_key in [
+            AGENT_HOT_UPDATE_ENV_SIGNING_KEY,
+            AGENT_HOT_UPDATE_ENV_SIGNING_KEY_LEGACY,
+        ] {
+            if let Ok(raw) = env::var(env_key) {
+                let trimmed: &str = raw.trim();
+                if !trimmed.is_empty() {
+                    return trimmed.as_bytes().to_vec();
+                }
+            }
+        }
+    }
+    AGENT_HOT_UPDATE_DEFAULT_VERIFY_KEY.as_bytes().to_vec()
+}
+
+/// Resolves an optional forward HTTP proxy URL from `EUV_PROXY_URL`, `HTTPS_PROXY`, or `HTTP_PROXY`.
+///
+/// # Returns
+///
+/// - `Option<String>` - Trimmed proxy URL when configured on native targets.
+#[must_use]
+pub(crate) fn resolve_hot_update_env_proxy_url() -> Option<String> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        for env_key in [
+            AGENT_HOT_UPDATE_ENV_PROXY_URL,
+            AGENT_HOT_UPDATE_ENV_HTTPS_PROXY,
+            AGENT_HOT_UPDATE_ENV_HTTP_PROXY,
+        ] {
+            if let Ok(raw) = env::var(env_key) {
+                let trimmed: &str = raw.trim().trim_end_matches('/');
+                if !trimmed.is_empty() {
+                    return Some(trimmed.to_string());
+                }
+            }
+        }
+        None
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        None
+    }
+}
+
+/// Resolves an optional on-device hot-update cache directory override from `EUV_UPDATE_CACHE_DIR`.
+///
+/// # Returns
+///
+/// - `Option<PathBuf>` - Configured cache directory path when set on native targets.
+#[must_use]
+pub(crate) fn resolve_hot_update_env_cache_dir() -> Option<PathBuf> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        env::var(AGENT_HOT_UPDATE_ENV_CACHE_DIR)
+            .ok()
+            .map(|raw: String| raw.trim().to_string())
+            .filter(|val: &String| !val.is_empty())
+            .map(PathBuf::from)
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        None
+    }
+}
+
+/// Constructs a production-configured Full-App ABI v2 `UpdateClientConfig` aligned with `euv` CLI hot-update defaults and proxy/cache environment overrides.
+///
+/// # Arguments
+///
+/// - `String` - Hot-update server base URL.
+/// - `String` - Target project slug.
+/// - `String` - Target release channel name.
+/// - `Vec<u8>` - HMAC-SHA256 verification key bytes.
+///
+/// # Returns
+///
+/// - `UpdateClientConfig` - Complete client configuration with non-zero ABI, timeouts, budgets, proxy, and cache directory.
+#[must_use]
+pub(crate) fn build_hot_update_client_config(
+    server_url: String,
+    project: String,
+    channel: String,
+    verify_key: Vec<u8>,
+) -> UpdateClientConfig {
+    let mut proxy_cfg: HotUpdateProxyConfig = HotUpdateProxyConfig::new(
+        server_url,
+        resolve_hot_update_env_proxy_url(),
+        None,
+        channel,
+        true,
+        AGENT_HOT_UPDATE_POLL_FALLBACK_SECS,
+    );
+    if let Some(cache_dir) = resolve_hot_update_env_cache_dir() {
+        let _: &mut HotUpdateProxyConfig = proxy_cfg.set_cache_dir(Some(cache_dir));
+    }
+    proxy_cfg.to_full_app_client_config(project, verify_key)
+}
+
+/// Parses an optional topology mode wire label (`direct`, `hub_spoke`, `mesh`, `hybrid`) with fallback to `Mesh`.
+///
+/// # Arguments
+///
+/// - `Option<&str>` - Optional raw topology mode name.
+///
+/// # Returns
+///
+/// - `SignalTopologyMode` - Parsed topology mode.
+#[must_use]
+pub(crate) fn parse_signal_topology_mode(raw: Option<&str>) -> SignalTopologyMode {
+    raw.and_then(SignalTopologyMode::from_token)
+        .unwrap_or(SignalTopologyMode::Mesh)
+}
+
+/// Parses an optional node role wire label (`hub`, `agent`, `worker`, `controller`, `relay`) with a caller-specified fallback.
+///
+/// # Arguments
+///
+/// - `Option<&str>` - Optional raw node role label.
+/// - `SignalNodeRole` - Fallback role when missing or unrecognized.
+///
+/// # Returns
+///
+/// - `SignalNodeRole` - Parsed node role.
+#[must_use]
+pub(crate) fn parse_signal_node_role(
+    raw: Option<&str>,
+    default_role: SignalNodeRole,
+) -> SignalNodeRole {
+    raw.and_then(SignalNodeRole::from_token)
+        .unwrap_or(default_role)
+}
+
+/// Parses an optional route scope wire label (`unicast`, `multicast`, `broadcast`, `hub`, `role`).
+///
+/// # Arguments
+///
+/// - `Option<&str>` - Optional raw scope label.
+/// - `bool` - Whether an explicit target node ID was supplied.
+/// - `bool` - Whether an explicit target role was supplied.
+///
+/// # Returns
+///
+/// - `SignalRouteScope` - Resolved relay delivery scope.
+#[must_use]
+pub(crate) fn parse_signal_route_scope(
+    raw: Option<&str>,
+    has_target_node: bool,
+    has_target_role: bool,
+) -> SignalRouteScope {
+    if let Some(label) = raw.map(str::trim).filter(|s: &&str| !s.is_empty()) {
+        let lower: String = label.to_ascii_lowercase();
+        if lower == SIGNAL_SCOPE_UNICAST {
+            return SignalRouteScope::Unicast;
+        }
+        if lower == SIGNAL_SCOPE_ROLE {
+            return SignalRouteScope::Role;
+        }
+        if lower == SIGNAL_SCOPE_BROADCAST {
+            return SignalRouteScope::Broadcast;
+        }
+        if lower == SIGNAL_TARGET_HUB_LABEL {
+            return SignalRouteScope::Hub;
+        }
+    }
+    if has_target_node {
+        SignalRouteScope::Unicast
+    } else if has_target_role {
+        SignalRouteScope::Role
+    } else {
+        SignalRouteScope::Broadcast
+    }
+}
+
+/// Extracts a concise human-readable summary string from an incoming distributed relay JSON payload.
+///
+/// # Arguments
+///
+/// - `&Value` - Forwarded JSON payload value.
+///
+/// # Returns
+///
+/// - `String` - Concise text summary suitable for the activity feed and OS notifications.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+#[must_use]
+pub(crate) fn summarize_signal_relay_payload(payload: &Value) -> String {
+    if let Some(text) = payload
+        .get(SIGNAL_PAYLOAD_KEY_TEXT)
+        .and_then(|val: &Value| val.as_str())
+    {
+        return text.to_string();
+    }
+    if let Some(text) = payload.as_str() {
+        return text.to_string();
+    }
+    payload.to_string()
+}

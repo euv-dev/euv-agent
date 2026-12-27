@@ -269,3 +269,9 @@ pub(crate) type DynamicUiStateMap = BTreeMap<String, Value>;
 
 /// Shared UI-thread map of per-`app_id` reactive state signals for dynamic `LiveEuvApp` blocks.
 pub(crate) type DynamicUiStateSignals = Rc<RefCell<BTreeMap<String, Signal<DynamicUiStateMap>>>>;
+
+/// UI-thread shared slot holding the active distributed multi-agent signaling WebSocket session.
+pub(crate) type SignalMeshSessionSlot = Rc<RefCell<Option<SignalMeshSession>>>;
+
+/// UI-thread shared slot holding the bound `DynamicUpdateHub` for CLI hot-update SSE push polling.
+pub(crate) type BoundDynamicHubSlot = Rc<RefCell<Option<DynamicUpdateHub>>>;

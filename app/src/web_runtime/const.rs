@@ -32,6 +32,26 @@ pub(crate) const WEB_STORAGE_KEY_PAIRED_PCS: &str = "euv_agent_paired_pcs_v1";
 #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_STORAGE_KEY_COLD_START_RECOVERY: &str = "euv_agent_cold_start_recovery_v1";
 
+/// Browser `localStorage` key persisting the [`SignalNetworkStore`] distributed signaling memberships.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_STORAGE_KEY_SIGNAL_NETWORKS: &str = "euv_agent_signal_networks_v1";
+
+/// Diagnostic returned when a browser `WebSocket` session cannot be opened.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_SIGNAL_ERR_CONNECT_FAILED: &str = "Failed to open browser signaling WebSocket";
+
+/// Diagnostic returned when attempting to send a signaling frame while disconnected in the browser.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_SIGNAL_ERR_NOT_OPEN: &str = "Browser signaling WebSocket is not open.";
+
+/// Diagnostic emitted when a browser signaling WebSocket encounters a transport error.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_SIGNAL_ERR_SOCKET: &str = "Signaling WebSocket transport error.";
+
+/// Status caption emitted when the browser signaling WebSocket closes.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_SIGNAL_CLOSED_NOTICE: &str = "Signaling WebSocket closed.";
+
 /// MIME content type assigned to Markdown browser download blobs.
 #[cfg(any(test, all(target_arch = "wasm32", not(feature = "guest-wasm"))))]
 pub(crate) const WEB_EXPORT_MIME_MD: &str = "text/markdown;charset=utf-8";

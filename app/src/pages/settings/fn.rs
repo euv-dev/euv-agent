@@ -1358,6 +1358,7 @@ fn mount_app_updates_section(state: &AgentClientState, tokens: ThemeTokens) -> N
         Text::Overflow(TextOverflow::Wrap)
     };
     let no_shrink: Style = settings_no_shrink_style();
+    let hot_update_row: NodeId = mount_hot_update_endpoint_section(state, tokens);
     view! {
         EuvSection {
             title: t(loc, I18N_KEY_SETTINGS_SEC_UPDATES).to_string()
@@ -1365,6 +1366,7 @@ fn mount_app_updates_section(state: &AgentClientState, tokens: ThemeTokens) -> N
             tokens: tokens
             style: no_shrink
             { update_host }
+            { hot_update_row }
             slot {
                 id: RELEASE_HOT_UPDATE_SLOT
                 row {
@@ -1374,6 +1376,137 @@ fn mount_app_updates_section(state: &AgentClientState, tokens: ThemeTokens) -> N
                         { t(loc, I18N_KEY_SETTINGS_UPD_SLOT_FALLBACK) }
                     }
                 }
+            }
+        }
+    }
+}
+
+/// Mounts the compact CLI Hot-Update Server endpoint configuration row inside Settings -> General -> Updates.
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `ThemeTokens` - Active resolved design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted CLI hot-update endpoint configuration block.
+#[must_use]
+fn mount_hot_update_endpoint_section(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
+    let loc: AppLocale = state.active_locale_untracked();
+    let url_sig: Signal<String> = state.get_hot_update_url_input();
+    let status_sig: Signal<String> = state.get_hot_update_status();
+    let url_input: NodeId = view! {
+        EuvInput {
+            value: url_sig
+            placeholder: SET_HOT_UPDATE_URL_PLACEHOLDER.to_string()
+            tokens: tokens
+        }
+    };
+    let url_field: NodeId = view! {
+        EuvField {
+            label: t(loc, I18N_KEY_SETTINGS_HOT_UPDATE_URL_LABEL).to_string()
+            error: String::new()
+            control: url_input
+            tokens: tokens
+        }
+    };
+    let st_conn: AgentClientState = state.clone();
+    let on_connect = move |_: &Event| {
+        let raw_url: String = st_conn.get_hot_update_url_input().get_untracked();
+        let prefs: UserPreferences = st_conn.get_user_preferences().get_untracked();
+        st_conn.configure_hot_update_endpoint(
+            &raw_url,
+            prefs.get_hot_update_project(),
+            prefs.get_hot_update_channel(),
+        );
+    };
+    let st_disc: AgentClientState = state.clone();
+    let on_disconnect = move |_: &Event| {
+        let prefs: UserPreferences = st_disc.get_user_preferences().get_untracked();
+        st_disc.configure_hot_update_endpoint(
+            "",
+            prefs.get_hot_update_project(),
+            prefs.get_hot_update_channel(),
+        );
+    };
+    let connect_btn: NodeId = view! {
+        EuvButton {
+            label: t(loc, I18N_KEY_PAIR_BTN_CONNECT).to_string()
+            tokens: tokens
+            small()
+            on_click: on_connect
+        }
+    };
+    let disconnect_btn: NodeId = view! {
+        EuvButton {
+            label: t(loc, I18N_KEY_PAIR_BTN_DISCONNECT).to_string()
+            tokens: tokens
+            outline()
+            small()
+            on_click: on_disconnect
+        }
+    };
+    let st_badge_loc: AgentClientState = state.clone();
+    let build_hot_status = move || -> Vec<NodeId> {
+        let cur_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
+        let cur_loc: AppLocale = st_badge_loc.active_locale_untracked();
+        let status_text: String = status_sig.get();
+        let display_label: String =
+            if status_text.trim().is_empty() || status_text == HOT_UPDATE_STATUS_IDLE {
+                t(cur_loc, I18N_KEY_STATUS_DISCONNECTED).to_string()
+            } else {
+                status_text.clone()
+            };
+        let tone: EuvTone = if status_text.starts_with(HOT_UPDATE_STATUS_CONNECTED_PREFIX)
+            || status_text.starts_with(HOT_UPDATE_STATUS_APPLIED_PREFIX)
+        {
+            EuvTone::Success
+        } else {
+            EuvTone::Neutral
+        };
+        vec![view! {
+            EuvBadge {
+                label: display_label
+                tone: tone
+                tokens: cur_tok
+            }
+        }]
+    };
+    let badge_host_style: Style = style! {
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Flex::Shrink(FlexFactor::One)
+        Width::Min(Length::Number(0.0))
+    };
+    let badge_host: NodeId = view! {
+        row {
+            style: badge_host_style
+            bind_children: build_hot_status
+        }
+    };
+    let controls_row_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Space::Gap(Length::Number(SPACE_XS))
+        Flex::Shrink(FlexFactor::None)
+    };
+    let wrap_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Space::Gap(Length::Number(SPACE_XS))
+        Flex::Shrink(FlexFactor::None)
+    };
+    view! {
+        column {
+            style: wrap_style
+            { url_field }
+            row {
+                style: controls_row_style
+                { connect_btn }
+                { disconnect_btn }
+                { badge_host }
             }
         }
     }
@@ -6620,6 +6753,7 @@ fn mount_extensions_sync_tab(state: &AgentClientState, tokens: ThemeTokens) -> N
             tokens: tokens
         }
     };
+    let signal_section: NodeId = mount_distributed_signal_section(state, tokens);
     let col_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Column)
@@ -6629,9 +6763,939 @@ fn mount_extensions_sync_tab(state: &AgentClientState, tokens: ThemeTokens) -> N
     view! {
         column {
             style: col_style
+            { signal_section }
             { mcp_a2a_collapse }
             { pairing_collapse }
             { storage_collapse }
+        }
+    }
+}
+
+/// Computes deterministic `(x, y)` node center coordinates for the GPU-drawn distributed topology graph canvas.
+///
+/// # Arguments
+///
+/// - `&SignalTopologySnapshot` - Live distributed topology snapshot.
+/// - `Rect` - Canvas drawing bounds in logical pixels.
+///
+/// # Returns
+///
+/// - `Vec<(String, Point)>` - Ordered `(node_id, center_point)` pairs matching `topology.get_nodes()`.
+#[must_use]
+fn compute_signal_topology_positions(
+    topology: &SignalTopologySnapshot,
+    bounds: Rect,
+) -> Vec<(String, Point)> {
+    let nodes: &[SignalNodeInfo] = topology.get_nodes();
+    let count: usize = nodes.len();
+    if count == 0 {
+        return Vec::new();
+    }
+    let cx: f32 = bounds.get_x() + bounds.get_width() * 0.5;
+    let cy: f32 = bounds.get_y() + bounds.get_height() * 0.5;
+    let rx: f32 = (bounds.get_width() * 0.36).max(36.0);
+    let ry: f32 = (bounds.get_height() * 0.34).max(32.0);
+    let mut positions: Vec<(String, Point)> = Vec::with_capacity(count);
+    if count == 1 {
+        positions.push((nodes[0].get_node_id().clone(), Point::new(cx, cy)));
+        return positions;
+    }
+    match topology.get_topology_mode() {
+        SignalTopologyMode::Direct => {
+            for (idx, node) in nodes.iter().enumerate() {
+                let offset_x: f32 = if idx % 2 == 0 { -rx * 0.58 } else { rx * 0.58 };
+                positions.push((node.get_node_id().clone(), Point::new(cx + offset_x, cy)));
+            }
+        }
+        SignalTopologyMode::HubSpoke => {
+            let hub_id: &str = topology.get_hub_node_id().as_str();
+            let mut spoke_indices: Vec<usize> = Vec::with_capacity(count);
+            for (idx, node) in nodes.iter().enumerate() {
+                if node.get_node_id().as_str() == hub_id || node.get_role() == SignalNodeRole::Hub {
+                    positions.push((node.get_node_id().clone(), Point::new(cx, cy)));
+                } else {
+                    spoke_indices.push(idx);
+                }
+            }
+            let spoke_total: usize = spoke_indices.len().max(1);
+            for (spoke_rank, node_idx) in spoke_indices.into_iter().enumerate() {
+                let angle: f32 = -PI * 0.5 + TAU * (spoke_rank as f32) / (spoke_total as f32);
+                let px: f32 = cx + rx * angle.cos();
+                let py: f32 = cy + ry * angle.sin();
+                positions.push((nodes[node_idx].get_node_id().clone(), Point::new(px, py)));
+            }
+        }
+        SignalTopologyMode::Hybrid => {
+            let mut hubs: Vec<usize> = Vec::new();
+            let mut peers: Vec<usize> = Vec::new();
+            for (idx, node) in nodes.iter().enumerate() {
+                if node.get_role() == SignalNodeRole::Hub {
+                    hubs.push(idx);
+                } else {
+                    peers.push(idx);
+                }
+            }
+            let hub_total: usize = hubs.len().max(1);
+            for (rank, node_idx) in hubs.into_iter().enumerate() {
+                let angle: f32 = -PI * 0.5 + TAU * (rank as f32) / (hub_total as f32);
+                let px: f32 = cx + rx * 0.38 * angle.cos();
+                let py: f32 = cy + ry * 0.38 * angle.sin();
+                positions.push((nodes[node_idx].get_node_id().clone(), Point::new(px, py)));
+            }
+            let peer_total: usize = peers.len().max(1);
+            for (rank, node_idx) in peers.into_iter().enumerate() {
+                let angle: f32 = -PI * 0.25 + TAU * (rank as f32) / (peer_total as f32);
+                let px: f32 = cx + rx * 0.88 * angle.cos();
+                let py: f32 = cy + ry * 0.88 * angle.sin();
+                positions.push((nodes[node_idx].get_node_id().clone(), Point::new(px, py)));
+            }
+        }
+        SignalTopologyMode::Mesh => {
+            for (idx, node) in nodes.iter().enumerate() {
+                let angle: f32 = -PI * 0.5 + TAU * (idx as f32) / (count as f32);
+                let px: f32 = cx + rx * angle.cos();
+                let py: f32 = cy + ry * angle.sin();
+                positions.push((node.get_node_id().clone(), Point::new(px, py)));
+            }
+        }
+    }
+    positions
+}
+
+/// Looks up the precomputed canvas point for `id` in `coords`.
+///
+/// # Arguments
+///
+/// - `&[(String, Point)]` - Computed `(node_id, center_point)` topology coordinates.
+/// - `&str` - Node identifier to locate.
+///
+/// # Returns
+///
+/// - `Option<Point>` - Matching node center point if present.
+fn lookup_signal_topology_pos(coords: &[(String, Point)], id: &str) -> Option<Point> {
+    coords
+        .iter()
+        .find(|(nid, _): &&(String, Point)| nid.as_str() == id)
+        .map(|(_, pt): &(String, Point)| *pt)
+}
+
+/// Paints the live vector distributed multi-agent network topology graph onto a GPU `DisplayList`.
+///
+/// # Arguments
+///
+/// - `&SignalTopologySnapshot` - Live topology snapshot (`nodes`, `edges`, `topology_mode`).
+/// - `&str` - Local device's own `node_id` highlighted with the theme primary ring.
+/// - `ThemeTokens` - Live Light/Dark theme tokens.
+/// - `Rect` - Logical canvas bounds.
+/// - `&mut DisplayList` - Destination GPU vector display list.
+fn draw_signal_topology_canvas(
+    topology: &SignalTopologySnapshot,
+    self_node_id: &str,
+    tokens: ThemeTokens,
+    bounds: Rect,
+    dl: &mut DisplayList,
+) {
+    let pal: ThemePalette = tokens.get_palette();
+    let geo: ThemeGeometry = tokens.get_geometry();
+    dl.push(DrawCommand::PushClip(bounds));
+    dl.push(DrawCommand::FillRoundedRect {
+        rect: bounds,
+        color: pal.get_muted(),
+        radius: CornerRadius::all(geo.get_radius_md()),
+        border: Border::new(geo.get_border_width(), pal.get_border()),
+    });
+    let coords: Vec<(String, Point)> = compute_signal_topology_positions(topology, bounds);
+    for edge in topology.get_edges().iter() {
+        let Some(from_pt) = lookup_signal_topology_pos(&coords, edge.get_from_node_id().as_str())
+        else {
+            continue;
+        };
+        let Some(to_pt) = lookup_signal_topology_pos(&coords, edge.get_to_node_id().as_str())
+        else {
+            continue;
+        };
+        let (edge_color, edge_width): (Color, f32) = match edge.get_transport() {
+            SignalLinkTransport::DirectLan | SignalLinkTransport::WebRtc => {
+                (SET_SIGNAL_COLOR_DIRECT_EDGE, 2.2)
+            }
+            SignalLinkTransport::SignalRelay => (pal.get_border(), 1.4),
+        };
+        dl.push(DrawCommand::Line {
+            from: from_pt,
+            to: to_pt,
+            color: edge_color,
+            width: edge_width,
+        });
+    }
+    let mut role_style: TextStyle = TextStyle::default();
+    let _: &mut TextStyle = role_style
+        .set_font_size(10.5)
+        .set_color(pal.get_foreground());
+    let mut label_style: TextStyle = TextStyle::default();
+    let _: &mut TextStyle = label_style
+        .set_font_size(10.0)
+        .set_color(pal.get_muted_foreground());
+    let node_r: f32 = SET_SIGNAL_NODE_RADIUS_PX;
+    for node in topology.get_nodes().iter() {
+        let Some(center) = lookup_signal_topology_pos(&coords, node.get_node_id().as_str()) else {
+            continue;
+        };
+        let is_self: bool = node.get_node_id().as_str() == self_node_id;
+        let ring_color: Color = if is_self {
+            pal.get_primary()
+        } else if node.get_online() {
+            SET_SIGNAL_COLOR_ONLINE
+        } else {
+            SET_SIGNAL_COLOR_OFFLINE
+        };
+        let node_rect: Rect = Rect::new(
+            center.get_x() - node_r,
+            center.get_y() - node_r,
+            node_r * 2.0,
+            node_r * 2.0,
+        );
+        dl.push(DrawCommand::FillRoundedRect {
+            rect: node_rect,
+            color: pal.get_card(),
+            radius: CornerRadius::all(node_r),
+            border: Border::new(if is_self { 2.4 } else { 1.6 }, ring_color),
+        });
+        let role_initial: &str = match node.get_role() {
+            SignalNodeRole::Hub => "H",
+            SignalNodeRole::Agent => "A",
+            SignalNodeRole::Worker => "W",
+            SignalNodeRole::Controller => "C",
+            SignalNodeRole::Relay => "R",
+        };
+        dl.push(DrawCommand::TextRun {
+            rect: Rect::new(center.get_x() - 4.0, center.get_y() - 6.5, 12.0, 14.0),
+            text: role_initial.to_string(),
+            style: role_style,
+        });
+        let status_dot_color: Color = if node.get_online() {
+            SET_SIGNAL_COLOR_ONLINE
+        } else {
+            SET_SIGNAL_COLOR_OFFLINE
+        };
+        dl.push(DrawCommand::Circle {
+            center: Point::new(
+                center.get_x() + node_r * 0.72,
+                center.get_y() - node_r * 0.72,
+            ),
+            radius: 3.6,
+            color: status_dot_color,
+        });
+        let raw_name: &str = node.get_metadata().get_device_name().as_str();
+        let caption: String = take_graphemes(raw_name, SET_SIGNAL_NODE_LABEL_MAX_CHARS).to_string();
+        dl.push(DrawCommand::TextRun {
+            rect: Rect::new(
+                (center.get_x() - 42.0).max(bounds.get_x() + 4.0),
+                center.get_y() + node_r + 3.0,
+                84.0,
+                14.0,
+            ),
+            text: caption,
+            style: label_style,
+        });
+    }
+    dl.push(DrawCommand::PopClip);
+}
+
+/// Mounts the Distributed Multi-Agent Signaling & Topology studio (`euv-signal/v2`, backed by `https://devhub.vip`).
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `ThemeTokens` - Active resolved design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted `EuvSection` for creating, joining, visualizing, and messaging distributed agent networks.
+#[must_use]
+fn mount_distributed_signal_section(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
+    let loc: AppLocale = state.active_locale_untracked();
+    let loc_sig: Signal<AppLocale> = state.get_active_locale();
+    let srv_sig: Signal<String> = state.get_signal_server_url_input();
+    let net_name_sig: Signal<String> = state.get_signal_network_name_input();
+    let mode_idx_sig: Signal<usize> = state.get_signal_mode_idx();
+    let role_idx_sig: Signal<usize> = state.get_signal_role_idx();
+    let join_code_sig: Signal<String> = state.get_signal_join_code_input();
+    let relay_msg_sig: Signal<String> = state.get_signal_relay_input();
+    let relay_target_sig: Signal<String> = state.get_signal_relay_target_input();
+    let connected_sig: Signal<bool> = state.get_signal_connected();
+    let topo_sig: Signal<Option<SignalTopologySnapshot>> = state.get_signal_topology();
+    let notice_sig: Signal<String> = state.get_signal_status_notice();
+    let active_code_sig: Signal<String> = state.get_signal_join_code();
+    let qr_uri_sig: Signal<String> = state.get_signal_invite_qr_uri();
+    let qr_mat_sig: Signal<Option<QrCodeMatrix>> = state.get_signal_invite_qr_matrix();
+    let self_id_sig: Signal<String> = state.get_signal_self_node_id();
+    let self_role_sig: Signal<SignalNodeRole> = state.get_signal_self_role();
+    let saved_sig: Signal<Vec<SavedSignalNetworkProfile>> = state.get_signal_saved_networks();
+    let relay_log_sig: Signal<Vec<SignalRelayLogEntry>> = state.get_signal_relay_log();
+    let (pair_row_style, pair_cell_style): (Style, Style) =
+        settings_pair_row_styles(SET_PAIR_FIELD_MIN_PX);
+    let srv_input: NodeId = view! {
+        EuvInput {
+            value: srv_sig
+            placeholder: SET_SIGNAL_SERVER_PLACEHOLDER.to_string()
+            tokens: tokens
+        }
+    };
+    let srv_field: NodeId = view! {
+        EuvField {
+            label: t(loc, I18N_KEY_SIGNAL_FIELD_SERVER).to_string()
+            error: String::new()
+            control: srv_input
+            tokens: tokens
+        }
+    };
+    let name_input: NodeId = view! {
+        EuvInput {
+            value: net_name_sig
+            placeholder: t(loc, I18N_KEY_SIGNAL_FIELD_NETWORK_NAME).to_string()
+            tokens: tokens
+        }
+    };
+    let name_field: NodeId = view! {
+        EuvField {
+            label: t(loc, I18N_KEY_SIGNAL_FIELD_NETWORK_NAME).to_string()
+            error: String::new()
+            control: name_input
+            tokens: tokens
+        }
+    };
+    let mode_opts: Vec<String> = vec![
+        t(loc, I18N_KEY_SIGNAL_MODE_DIRECT).to_string(),
+        t(loc, I18N_KEY_SIGNAL_MODE_HUB_SPOKE).to_string(),
+        t(loc, I18N_KEY_SIGNAL_MODE_MESH).to_string(),
+        t(loc, I18N_KEY_SIGNAL_MODE_HYBRID).to_string(),
+    ];
+    let mode_seg: NodeId = view! {
+        EuvSegmented {
+            options: mode_opts
+            selected: mode_idx_sig
+            tokens: tokens
+        }
+    };
+    let mode_field: NodeId = view! {
+        EuvField {
+            label: t(loc, I18N_KEY_SIGNAL_FIELD_TOPOLOGY).to_string()
+            error: String::new()
+            control: mode_seg
+            tokens: tokens
+        }
+    };
+    let role_opts: Vec<String> = vec![
+        t(loc, I18N_KEY_SIGNAL_ROLE_HUB).to_string(),
+        t(loc, I18N_KEY_SIGNAL_ROLE_AGENT).to_string(),
+        t(loc, I18N_KEY_SIGNAL_ROLE_WORKER).to_string(),
+        t(loc, I18N_KEY_SIGNAL_ROLE_CONTROLLER).to_string(),
+        t(loc, I18N_KEY_SIGNAL_ROLE_RELAY).to_string(),
+    ];
+    let role_seg: NodeId = view! {
+        EuvSegmented {
+            options: role_opts
+            selected: role_idx_sig
+            tokens: tokens
+        }
+    };
+    let role_field: NodeId = view! {
+        EuvField {
+            label: t(loc, I18N_KEY_SIGNAL_FIELD_ROLE).to_string()
+            error: String::new()
+            control: role_seg
+            tokens: tokens
+        }
+    };
+    let st_create: AgentClientState = state.clone();
+    let on_create = move |_: &Event| {
+        let name: String = st_create.get_signal_network_name_input().get_untracked();
+        let mode: SignalTopologyMode =
+            signal_topology_mode_from_index(st_create.get_signal_mode_idx().get_untracked());
+        let role: SignalNodeRole =
+            signal_node_role_from_index(st_create.get_signal_role_idx().get_untracked());
+        if let Err(err) = st_create.create_signal_network(&name, mode, role, None) {
+            let _: bool = st_create.get_signal_status_notice().set_if_changed(err);
+        }
+    };
+    let create_btn: NodeId = view! {
+        EuvButton {
+            label: t(loc, I18N_KEY_SIGNAL_BTN_CREATE).to_string()
+            tokens: tokens
+            small()
+            on_click: on_create
+        }
+    };
+    let join_input: NodeId = view! {
+        EuvInput {
+            value: join_code_sig
+            placeholder: SET_SIGNAL_JOIN_CODE_PLACEHOLDER.to_string()
+            tokens: tokens
+        }
+    };
+    let join_field: NodeId = view! {
+        EuvField {
+            label: t(loc, I18N_KEY_SIGNAL_FIELD_JOIN_CODE).to_string()
+            error: String::new()
+            control: join_input
+            tokens: tokens
+        }
+    };
+    let st_join: AgentClientState = state.clone();
+    let on_join = move |_: &Event| {
+        let code: String = st_join.get_signal_join_code_input().get_untracked();
+        let role: SignalNodeRole =
+            signal_node_role_from_index(st_join.get_signal_role_idx().get_untracked());
+        if let Err(err) = st_join.join_signal_network(&code, role) {
+            let _: bool = st_join.get_signal_status_notice().set_if_changed(err);
+        }
+    };
+    let join_btn: NodeId = view! {
+        EuvButton {
+            label: t(loc, I18N_KEY_SIGNAL_BTN_JOIN).to_string()
+            tokens: tokens
+            secondary()
+            small()
+            on_click: on_join
+        }
+    };
+    let st_scan: AgentClientState = state.clone();
+    let on_scan = move |_: &Event| {
+        st_scan.scan_qr_to_pair_pc();
+    };
+    let scan_btn: NodeId = view! {
+        EuvButton {
+            label: t(loc, I18N_KEY_PAIR_BTN_SCAN_QR).to_string()
+            tokens: tokens
+            outline()
+            small()
+            on_click: on_scan
+        }
+    };
+    let action_row_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::Wrap(FlexWrap::Wrap)
+        Flex::AlignItems(AlignItems::Center)
+        Space::Gap(Length::Number(SPACE_XS))
+        Flex::Shrink(FlexFactor::None)
+    };
+    let st_live: AgentClientState = state.clone();
+    let build_live_signal_body = move || -> Vec<NodeId> {
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
+        let lp: ThemePalette = live_tok.get_palette();
+        let lg: ThemeGeometry = live_tok.get_geometry();
+        let cur_loc: AppLocale = loc_sig.get();
+        let is_connected: bool = connected_sig.get();
+        let topo_opt: Option<SignalTopologySnapshot> = topo_sig.get();
+        let notice: String = notice_sig.get();
+        let invite_code: String = active_code_sig.get();
+        let invite_uri: String = qr_uri_sig.get();
+        let qr_opt: Option<QrCodeMatrix> = qr_mat_sig.get();
+        let self_node_id: String = self_id_sig.get();
+        let self_role: SignalNodeRole = self_role_sig.get();
+        let saved_list: Vec<SavedSignalNetworkProfile> = saved_sig.get();
+        let relay_entries: Vec<SignalRelayLogEntry> = relay_log_sig.get();
+        let mut items: Vec<NodeId> = Vec::new();
+        let status_badge: NodeId = view! {
+            EuvBadge {
+                label: if is_connected {
+                    t(cur_loc, I18N_KEY_SIGNAL_STATUS_CONNECTED).to_string()
+                } else {
+                    t(cur_loc, I18N_KEY_SIGNAL_STATUS_DISCONNECTED).to_string()
+                }
+                tone: if is_connected {
+                    EuvTone::Success
+                } else {
+                    EuvTone::Neutral
+                }
+                tokens: live_tok
+            }
+        };
+        let notice_style: Style = style! {
+            Text::Size(Length::Number(12.0))
+            Text::Color(lp.get_muted_foreground())
+            Flex::Grow(FlexFactor::One)
+            Flex::Shrink(FlexFactor::One)
+            Width::Min(Length::Number(0.0))
+            Text::Overflow(TextOverflow::Wrap)
+        };
+        let status_row_style: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Row)
+            Flex::AlignItems(AlignItems::Center)
+            Space::Gap(Length::Number(SPACE_XS))
+            Flex::Shrink(FlexFactor::None)
+        };
+        items.push(view! {
+            row {
+                style: status_row_style
+                { status_badge }
+                text {
+                    style: notice_style
+                    { notice }
+                }
+            }
+        });
+        if is_connected {
+            let mut live_btns: Vec<NodeId> = Vec::new();
+            let st_inv: AgentClientState = st_live.clone();
+            live_btns.push(view! {
+                EuvButton {
+                    label: t(cur_loc, I18N_KEY_SIGNAL_BTN_MINT_INVITE).to_string()
+                    tokens: live_tok
+                    outline()
+                    small()
+                    on_click: move |_: &Event| {
+                        if let Err(err) = st_inv.create_signal_invite(SignalNodeRole::Agent) {
+                            let _: bool = st_inv.get_signal_status_notice().set_if_changed(err);
+                        }
+                    }
+                }
+            });
+            let st_ref: AgentClientState = st_live.clone();
+            live_btns.push(view! {
+                EuvButton {
+                    label: t(cur_loc, I18N_KEY_SIGNAL_BTN_REFRESH_TOPOLOGY).to_string()
+                    tokens: live_tok
+                    outline()
+                    small()
+                    on_click: move |_: &Event| {
+                        let _: Result<(), String> = st_ref.query_signal_topology();
+                    }
+                }
+            });
+            if !invite_uri.is_empty() {
+                let uri_copy: String = invite_uri.clone();
+                live_btns.push(view! {
+                    EuvButton {
+                        label: t(cur_loc, I18N_KEY_PAIR_BTN_COPY_URI).to_string()
+                        tokens: live_tok
+                        outline()
+                        small()
+                        on_click: move |_: &Event| {
+                            let _: bool = Context::current().copy_to_clipboard(uri_copy.as_str());
+                        }
+                    }
+                });
+            }
+            let st_leave: AgentClientState = st_live.clone();
+            live_btns.push(view! {
+                EuvButton {
+                    label: t(cur_loc, I18N_KEY_SIGNAL_BTN_LEAVE).to_string()
+                    tokens: live_tok
+                    outline()
+                    small()
+                    on_click: move |_: &Event| {
+                        st_leave.leave_signal_network();
+                    }
+                }
+            });
+            if self_role == SignalNodeRole::Hub {
+                let st_close: AgentClientState = st_live.clone();
+                live_btns.push(view! {
+                    EuvButton {
+                        label: t(cur_loc, I18N_KEY_SIGNAL_BTN_CLOSE_NETWORK).to_string()
+                        tokens: live_tok
+                        destructive()
+                        small()
+                        on_click: move |_: &Event| {
+                            st_close.close_signal_network();
+                        }
+                    }
+                });
+            }
+            let live_act_style: Style = style! {
+                Width::Size(Length::Percent(100.0))
+                Flex::Direction(FlexDirection::Row)
+                Flex::Wrap(FlexWrap::Wrap)
+                Flex::AlignItems(AlignItems::Center)
+                Space::Gap(Length::Number(SPACE_XS))
+                Flex::Shrink(FlexFactor::None)
+            };
+            items.push(view! {
+                row {
+                    style: live_act_style
+                    ..live_btns
+                }
+            });
+            if let Some(matrix) = qr_opt {
+                let qr_canvas_style: Style = style! {
+                    Width::Size(Length::Number(SET_SIGNAL_QR_PX))
+                    Height::Size(Length::Number(SET_SIGNAL_QR_PX))
+                    Flex::Shrink(FlexFactor::None)
+                };
+                let paint_qr = move |bounds: Rect, dl: &mut DisplayList| {
+                    draw_qr_matrix_canvas(&matrix, bounds, dl);
+                };
+                let qr_frame_style: Style = style! {
+                    Width::Size(Length::FitContent)
+                    Height::Size(Length::FitContent)
+                    Space::Padding(Edges::all(SET_QR_FRAME_PAD_PX))
+                    Paint::Background(SET_QR_QUIET_BG)
+                    Paint::Border(Border::new(lg.get_border_width(), lp.get_border()))
+                    Paint::Radius(Length::Number(lg.get_radius_md()))
+                    Flex::Shrink(FlexFactor::None)
+                };
+                let code_style: Style = style! {
+                    Text::Family(FontFamily::Monospace)
+                    Text::Size(Length::Number(18.0))
+                    Text::Weight(FontWeight::Bold)
+                    Text::Color(lp.get_foreground())
+                };
+                let uri_style: Style = style! {
+                    Text::Family(FontFamily::Monospace)
+                    Text::Size(Length::Number(11.0))
+                    Text::Color(lp.get_muted_foreground())
+                    Text::Overflow(TextOverflow::Wrap)
+                };
+                let qr_row_style: Style = style! {
+                    Width::Size(Length::Percent(100.0))
+                    Flex::Direction(FlexDirection::Row)
+                    Flex::Wrap(FlexWrap::Wrap)
+                    Flex::AlignItems(AlignItems::Center)
+                    Space::Gap(Length::Number(SPACE_MD))
+                    Flex::Shrink(FlexFactor::None)
+                };
+                let qr_meta_style: Style = style! {
+                    Flex::Grow(FlexFactor::One)
+                    Flex::Shrink(FlexFactor::One)
+                    Flex::Basis(Length::Number(SET_QR_INFO_MIN_W_PX))
+                    Width::Min(Length::Number(0.0))
+                    Flex::Direction(FlexDirection::Column)
+                    Space::Gap(Length::Number(SPACE_XS))
+                };
+                let uri_preview: String = invite_uri.chars().take(96).collect();
+                items.push(view! {
+                    row {
+                        style: qr_row_style
+                        column {
+                            style: qr_frame_style
+                            canvas {
+                                style: qr_canvas_style
+                                painter: paint_qr
+                            }
+                        }
+                        column {
+                            style: qr_meta_style
+                            text {
+                                style: code_style
+                                { invite_code }
+                            }
+                            text {
+                                style: uri_style
+                                { uri_preview }
+                            }
+                        }
+                    }
+                });
+            }
+        }
+        if let Some(topo) = topo_opt {
+            let topo_hdr_style: Style = style! {
+                Text::Size(Length::Number(13.0))
+                Text::Weight(FontWeight::SemiBold)
+                Text::Color(lp.get_foreground())
+            };
+            items.push(view! {
+                text {
+                    style: topo_hdr_style
+                    { t(cur_loc, I18N_KEY_SIGNAL_TOPOLOGY_TITLE) }
+                }
+            });
+            let topo_draw: SignalTopologySnapshot = topo.clone();
+            let self_draw: String = self_node_id.clone();
+            let topo_canvas_style: Style = style! {
+                Width::Size(Length::Percent(100.0))
+                Height::Size(Length::Number(SET_SIGNAL_TOPO_CANVAS_H_PX))
+                Flex::Shrink(FlexFactor::None)
+            };
+            let paint_topo = move |bounds: Rect, dl: &mut DisplayList| {
+                draw_signal_topology_canvas(&topo_draw, &self_draw, live_tok, bounds, dl);
+            };
+            items.push(view! {
+                canvas {
+                    style: topo_canvas_style
+                    painter: paint_topo
+                }
+            });
+            let members_hdr_style: Style = style! {
+                Text::Size(Length::Number(12.5))
+                Text::Weight(FontWeight::SemiBold)
+                Text::Color(lp.get_foreground())
+            };
+            items.push(view! {
+                text {
+                    style: members_hdr_style
+                    { t(cur_loc, I18N_KEY_SIGNAL_MEMBERS_TITLE) }
+                }
+            });
+            for node in topo.get_nodes().iter() {
+                let nid: String = node.get_node_id().clone();
+                let is_self_row: bool = nid.as_str() == self_node_id.as_str();
+                let title_str: String = format!(
+                    "{} ({})",
+                    node.get_metadata().get_device_name(),
+                    node.get_role().as_str()
+                );
+                let role_badge: NodeId = view! {
+                    EuvBadge {
+                        label: if node.get_online() {
+                            t(cur_loc, I18N_KEY_SIGNAL_STATUS_CONNECTED).to_string()
+                        } else {
+                            t(cur_loc, I18N_KEY_SIGNAL_STATUS_DISCONNECTED).to_string()
+                        }
+                        tone: if node.get_online() {
+                            EuvTone::Success
+                        } else {
+                            EuvTone::Neutral
+                        }
+                        tokens: live_tok
+                    }
+                };
+                let mut row_ctrls: Vec<NodeId> = vec![role_badge];
+                if self_role == SignalNodeRole::Hub && !is_self_row {
+                    let st_kick: AgentClientState = st_live.clone();
+                    let kick_id: String = nid.clone();
+                    row_ctrls.push(view! {
+                        EuvButton {
+                            label: t(cur_loc, I18N_KEY_SIGNAL_BTN_KICK).to_string()
+                            tokens: live_tok
+                            outline()
+                            small()
+                            on_click: move |_: &Event| {
+                                let _: Result<(), String> = st_kick.kick_signal_node(&kick_id);
+                            }
+                        }
+                    });
+                }
+                let ctrl_row_style: Style = style! {
+                    Flex::Direction(FlexDirection::Row)
+                    Flex::AlignItems(AlignItems::Center)
+                    Space::Gap(Length::Number(SPACE_XS))
+                    Flex::Shrink(FlexFactor::None)
+                };
+                let ctrl_node: NodeId = view! {
+                    row {
+                        style: ctrl_row_style
+                        ..row_ctrls
+                    }
+                };
+                let row_no_shrink: Style = settings_no_shrink_style();
+                items.push(view! {
+                    EuvSettingRow {
+                        title: title_str
+                        description: nid
+                        control: ctrl_node
+                        divider: true
+                        tokens: live_tok
+                        style: row_no_shrink
+                    }
+                });
+            }
+            let target_in: NodeId = view! {
+                EuvInput {
+                    value: relay_target_sig
+                    placeholder: t(cur_loc, I18N_KEY_SIGNAL_FIELD_RELAY_TARGET).to_string()
+                    tokens: live_tok
+                }
+            };
+            let target_field: NodeId = view! {
+                EuvField {
+                    label: t(cur_loc, I18N_KEY_SIGNAL_FIELD_RELAY_TARGET).to_string()
+                    error: String::new()
+                    control: target_in
+                    tokens: live_tok
+                }
+            };
+            let msg_in: NodeId = view! {
+                EuvInput {
+                    value: relay_msg_sig
+                    placeholder: t(cur_loc, I18N_KEY_SIGNAL_FIELD_RELAY_MSG).to_string()
+                    tokens: live_tok
+                }
+            };
+            let msg_field: NodeId = view! {
+                EuvField {
+                    label: t(cur_loc, I18N_KEY_SIGNAL_FIELD_RELAY_MSG).to_string()
+                    error: String::new()
+                    control: msg_in
+                    tokens: live_tok
+                }
+            };
+            let st_send: AgentClientState = st_live.clone();
+            let send_btn: NodeId = view! {
+                EuvButton {
+                    label: t(cur_loc, I18N_KEY_SIGNAL_BTN_SEND_RELAY).to_string()
+                    tokens: live_tok
+                    small()
+                    on_click: move |_: &Event| {
+                        let target_raw: String =
+                            st_send.get_signal_relay_target_input().get_untracked();
+                        let msg_raw: String = st_send.get_signal_relay_input().get_untracked();
+                        let target_opt: Option<String> = if target_raw.trim().is_empty() {
+                            None
+                        } else {
+                            Some(target_raw.trim().to_string())
+                        };
+                        let scope: SignalRouteScope = if target_opt.is_some() {
+                            SignalRouteScope::Unicast
+                        } else {
+                            SignalRouteScope::Broadcast
+                        };
+                        match st_send.send_signal_relay(scope, target_opt, None, &msg_raw) {
+                            Ok(()) => {
+                                let _: bool = st_send
+                                    .get_signal_relay_input()
+                                    .set_if_changed(String::new());
+                            }
+                            Err(err) => {
+                                let _: bool =
+                                    st_send.get_signal_status_notice().set_if_changed(err);
+                            }
+                        }
+                    }
+                }
+            };
+            items.push(target_field);
+            items.push(msg_field);
+            items.push(send_btn);
+        } else {
+            let empty_style: Style = style! {
+                Text::Size(Length::Number(12.0))
+                Text::Color(lp.get_muted_foreground())
+                Text::Overflow(TextOverflow::Wrap)
+            };
+            items.push(view! {
+                text {
+                    style: empty_style
+                    { t(cur_loc, I18N_KEY_SIGNAL_TOPOLOGY_EMPTY) }
+                }
+            });
+        }
+        if !relay_entries.is_empty() {
+            let log_hdr_style: Style = style! {
+                Text::Size(Length::Number(12.5))
+                Text::Weight(FontWeight::SemiBold)
+                Text::Color(lp.get_foreground())
+            };
+            items.push(view! {
+                text {
+                    style: log_hdr_style
+                    { t(cur_loc, I18N_KEY_SIGNAL_RELAY_LOG_TITLE) }
+                }
+            });
+            let skip_cnt: usize = relay_entries
+                .len()
+                .saturating_sub(SET_SIGNAL_RELAY_PREVIEW_LIMIT);
+            for item in relay_entries.iter().skip(skip_cnt) {
+                let row_style: Style = style! {
+                    Text::Family(FontFamily::Monospace)
+                    Text::Size(Length::Number(11.5))
+                    Text::Color(lp.get_muted_foreground())
+                    Text::Overflow(TextOverflow::Wrap)
+                };
+                let line: String = format!("[{}] {}", item.get_from_node_id(), item.get_summary());
+                items.push(view! {
+                    text {
+                        style: row_style
+                        { line }
+                    }
+                });
+            }
+        }
+        if !saved_list.is_empty() {
+            let saved_hdr_style: Style = style! {
+                Text::Size(Length::Number(12.5))
+                Text::Weight(FontWeight::SemiBold)
+                Text::Color(lp.get_foreground())
+            };
+            items.push(view! {
+                text {
+                    style: saved_hdr_style
+                    { t(cur_loc, I18N_KEY_SIGNAL_SAVED_TITLE) }
+                }
+            });
+            for prof in saved_list.into_iter() {
+                let net_id: String = prof.get_network_id().clone();
+                let title_str: String = format!(
+                    "{} ({})",
+                    prof.get_network_name(),
+                    prof.get_topology_mode().as_str()
+                );
+                let desc_str: String =
+                    format!("{} · {}", prof.get_server_url(), prof.get_role().as_str());
+                let st_reconn: AgentClientState = st_live.clone();
+                let reconn_id: String = net_id;
+                let reconn_btn: NodeId = view! {
+                    EuvButton {
+                        label: t(cur_loc, I18N_KEY_SIGNAL_BTN_RECONNECT).to_string()
+                        tokens: live_tok
+                        outline()
+                        small()
+                        on_click: move |_: &Event| {
+                            if let Err(err) = st_reconn.reconnect_saved_signal_network(&reconn_id) {
+                                let _: bool =
+                                    st_reconn.get_signal_status_notice().set_if_changed(err);
+                            }
+                        }
+                    }
+                };
+                let row_no_shrink: Style = settings_no_shrink_style();
+                items.push(view! {
+                    EuvSettingRow {
+                        title: title_str
+                        description: desc_str
+                        control: reconn_btn
+                        divider: true
+                        tokens: live_tok
+                        style: row_no_shrink
+                    }
+                });
+            }
+        }
+        items
+    };
+    let live_host_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Space::Gap(Length::Number(SPACE_SM))
+        Flex::Shrink(FlexFactor::None)
+    };
+    let live_host: NodeId = view! {
+        column {
+            style: live_host_style
+            bind_children: build_live_signal_body
+        }
+    };
+    let sec_no_shrink: Style = settings_no_shrink_style();
+    view! {
+        EuvSection {
+            title: t(loc, I18N_KEY_SIGNAL_SEC_TITLE).to_string()
+            subtitle: t(loc, I18N_KEY_SIGNAL_SEC_SUB)
+            tokens: tokens
+            style: sec_no_shrink
+            row {
+                style: pair_row_style
+                column {
+                    style: pair_cell_style
+                    { srv_field }
+                }
+                column {
+                    style: pair_cell_style
+                    { name_field }
+                }
+            }
+            { mode_field }
+            { role_field }
+            { join_field }
+            row {
+                style: action_row_style
+                { create_btn }
+                { join_btn }
+                { scan_btn }
+            }
+            { live_host }
         }
     }
 }

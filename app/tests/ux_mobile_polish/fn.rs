@@ -626,8 +626,8 @@ fn existing_voice_models_are_reused_without_redownload_on_reinstall() {
     let reuse_ws: PathBuf = make_app_temp_dir("voice-call-reuse-ws");
     seed_sample_workspace(&reuse_ws);
     let stt_spec: BuiltInVoiceModelSpec =
-        VoiceEngineHandle::find_model_spec(VOICE_MODEL_ID_SENSEVOICE_SMALL)
-            .expect("sensevoice spec must exist")
+        VoiceEngineHandle::find_model_spec(VOICE_MODEL_ID_COHERE_TRANSCRIBE_NANO)
+            .expect("cohere nano spec must exist")
             .clone();
     let tts_spec: BuiltInVoiceModelSpec =
         VoiceEngineHandle::find_model_spec(VOICE_MODEL_ID_PIPER_ZH)

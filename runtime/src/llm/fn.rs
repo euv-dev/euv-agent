@@ -1870,9 +1870,15 @@ pub(crate) fn build_client_control_tool_schemas() -> Vec<Value> {
                     PARAM_DESC_AUTO_COMPACT_THRESHOLD_PCT,
                 ),
                 (
-                    JKEY_AUTO_COMPACT_KEEP_RECENT_TURNS,
+                    JKEY_AUTO_COMPACT_KEEP_RATIO_PCT,
                     JVAL_INTEGER,
-                    PARAM_DESC_AUTO_COMPACT_KEEP_RECENT,
+                    PARAM_DESC_AUTO_COMPACT_KEEP_RATIO_PCT,
+                ),
+                (JKEY_MAX_TOOL_CALLS, JVAL_INTEGER, PARAM_DESC_MAX_TOOL_CALLS),
+                (
+                    JKEY_MAX_SUBAGENTS,
+                    JVAL_INTEGER,
+                    PARAM_DESC_PREF_MAX_SUBAGENTS,
                 ),
                 (
                     JKEY_CUSTOM_SYSTEM_PERSONA,
@@ -2334,6 +2340,52 @@ pub(crate) fn build_client_control_tool_schemas() -> Vec<Value> {
                     JVAL_INTEGER,
                     "Optional 0-based Settings tab index.",
                 ),
+            ],
+            &[JKEY_CLIENT_OP],
+        ),
+        build_tool_schema(
+            TOOL_CLIENT_SIGNAL_MESH,
+            TOOL_DESC_CLIENT_SIGNAL_MESH,
+            vec![
+                (JKEY_CLIENT_OP, JVAL_STRING, PARAM_DESC_SIGNAL_OP),
+                (
+                    JKEY_SIGNAL_SERVER_URL,
+                    JVAL_STRING,
+                    PARAM_DESC_SIGNAL_SERVER_URL,
+                ),
+                (
+                    JKEY_SIGNAL_TOPOLOGY_MODE,
+                    JVAL_STRING,
+                    PARAM_DESC_SIGNAL_TOPOLOGY_MODE,
+                ),
+                (
+                    JKEY_SIGNAL_NETWORK_NAME,
+                    JVAL_STRING,
+                    PARAM_DESC_SIGNAL_NETWORK_NAME,
+                ),
+                (JKEY_SIGNAL_ROLE, JVAL_STRING, PARAM_DESC_SIGNAL_ROLE),
+                (
+                    JKEY_SIGNAL_MAX_NODES,
+                    JVAL_INTEGER,
+                    PARAM_DESC_SIGNAL_MAX_NODES,
+                ),
+                (
+                    JKEY_SIGNAL_JOIN_CODE,
+                    JVAL_STRING,
+                    PARAM_DESC_SIGNAL_JOIN_CODE,
+                ),
+                (JKEY_SIGNAL_SCOPE, JVAL_STRING, PARAM_DESC_SIGNAL_SCOPE),
+                (
+                    JKEY_SIGNAL_TARGET_NODE_ID,
+                    JVAL_STRING,
+                    PARAM_DESC_SIGNAL_TARGET_NODE_ID,
+                ),
+                (
+                    JKEY_SIGNAL_TARGET_ROLE,
+                    JVAL_STRING,
+                    PARAM_DESC_SIGNAL_TARGET_ROLE,
+                ),
+                (JKEY_SIGNAL_MESSAGE, JVAL_STRING, PARAM_DESC_SIGNAL_MESSAGE),
             ],
             &[JKEY_CLIENT_OP],
         ),

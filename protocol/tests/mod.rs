@@ -18,6 +18,7 @@ mod preferences;
 mod progressive;
 mod rpc;
 mod session;
+mod signaling;
 mod skills;
 mod swarm;
 mod tool_scheduler;

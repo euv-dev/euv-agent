@@ -994,8 +994,56 @@ pub const AGENT_RELEASE_REPO_SLUG: &str = "euv-dev/euv-agent";
 /// Minimum interval in milliseconds between mobile `needs_frame` wakeups driven solely by an active download.
 pub const MOBILE_DOWNLOAD_FRAME_THROTTLE_MS: u64 = 200;
 
-/// Accessible label for the header download-progress pill shown during active release updates.
-pub const SHELL_BTN_UPDATE_PROGRESS_A11Y: &str = "Update download progress";
+/// Deep-link URI targeting the Settings -> Updates tab when clicking an app update notification.
+pub const AGENT_DEEP_LINK_UPDATES: &str = "euv-agent://updates";
+
+/// Deep-link URI targeting the Voice Studio view when clicking a voice download or voice alert notification.
+pub const AGENT_DEEP_LINK_VOICE: &str = "euv-agent://voice";
+
+/// Deep-link URI targeting the Peer Bridge & Distributed Signaling view when clicking a pairing or relay notification.
+pub const AGENT_DEEP_LINK_PEER: &str = "euv-agent://peer";
+
+/// Deep-link URI prefix targeting distributed signaling invite joins (`euv-agent://signal?...`).
+pub const AGENT_DEEP_LINK_SIGNAL_PREFIX: &str = "euv-agent://signal";
+
+/// Deep-link URI targeting the main Chat workspace when clicking an assistant notification.
+pub const AGENT_DEEP_LINK_CHAT: &str = "euv-agent://chat";
+
+/// Deep-link URI targeting the Settings modal.
+pub const AGENT_DEEP_LINK_SETTINGS: &str = "euv-agent://settings";
+
+/// Stable OS notification identifier for background voice model and runtime downloads.
+pub const AGENT_VOICE_DOWNLOAD_NOTIFICATION_ID: &str = "euv-agent-voice-dl";
+
+/// Stable OS notification identifier for assistant `send_notification` tool alerts.
+pub const AGENT_CHAT_NOTIFICATION_ID: &str = "euv-agent-chat";
+
+/// Stable OS notification identifier for incoming distributed multi-agent signaling relay messages.
+pub const AGENT_SIGNAL_NOTIFICATION_ID: &str = "euv-agent-signal";
+
+/// Environment variable overriding the `euv` CLI hot-update server URL.
+pub const AGENT_HOT_UPDATE_ENV_URL: &str = "EUV_UPDATE_URL";
+
+/// Environment variable overriding the `euv` CLI hot-update project slug.
+pub const AGENT_HOT_UPDATE_ENV_PROJECT: &str = "EUV_UPDATE_PROJECT";
+
+/// Environment variable overriding the `euv` CLI hot-update release channel.
+pub const AGENT_HOT_UPDATE_ENV_CHANNEL: &str = "EUV_UPDATE_CHANNEL";
+
+/// Default project slug subscribed to `euv` CLI hot-update push streams.
+pub const AGENT_HOT_UPDATE_DEFAULT_PROJECT: &str = "euv-agent";
+
+/// Default release channel subscribed to `euv` CLI hot-update push streams.
+pub const AGENT_HOT_UPDATE_DEFAULT_CHANNEL: &str = "dev";
+
+/// Structured log source label for distributed signaling mesh sessions and topology events.
+pub const LOG_SRC_SIGNAL: &str = "signal";
+
+/// Structured log source label for `euv` CLI hot-update server notifications and patch reloads.
+pub const LOG_SRC_HOT_UPDATE: &str = "hot_update";
+
+/// Maximum recent incoming and outgoing distributed signaling relay entries retained in reactive UI state.
+pub const SIGNAL_MAX_RELAY_LOG_ENTRIES: usize = 120;
 
 /// Compile-time override version injected via `EUV_BUILD_VERSION` when packaging releases.
 pub(crate) const AGENT_BUILD_VERSION_OVERRIDE: Option<&str> = option_env!("EUV_BUILD_VERSION");
@@ -1720,3 +1768,313 @@ pub(crate) const SUBAGENT_HANDOVER_STATUS_COMPLETED: &str = "completed";
 
 /// Concise status token emitted in parent-thread sub-agent completion handover messages on failure.
 pub(crate) const SUBAGENT_HANDOVER_STATUS_FAILED: &str = "failed";
+
+/// Deep-link scheme prefix accepted by `AgentClientState::navigate_from_deep_link`.
+pub(crate) const DEEP_LINK_SCHEME_PREFIX: &str = "euv-agent://";
+
+/// Deep-link target host opening the Settings -> Updates panel.
+pub(crate) const DEEP_LINK_HOST_UPDATES: &str = "updates";
+
+/// Deep-link target host opening the Voice Studio view.
+pub(crate) const DEEP_LINK_HOST_VOICE: &str = "voice";
+
+/// Deep-link target host opening the Peer Bridge & Distributed Signaling view.
+pub(crate) const DEEP_LINK_HOST_PEER: &str = "peer";
+
+/// Deep-link target host opening Distributed Signaling and optionally joining an invite code.
+pub(crate) const DEEP_LINK_HOST_SIGNAL: &str = "signal";
+
+/// Deep-link target host opening the primary Chat view.
+pub(crate) const DEEP_LINK_HOST_CHAT: &str = "chat";
+
+/// Deep-link target host opening the Settings modal.
+pub(crate) const DEEP_LINK_HOST_SETTINGS: &str = "settings";
+
+/// Client-control operation inspecting distributed signaling mesh state.
+pub(crate) const CC_SIG_OP_STATUS: &str = "status";
+
+/// Client-control operation probing signaling server REST `/api/signal/v1/health`.
+pub(crate) const CC_SIG_OP_HEALTH: &str = "health";
+
+/// Client-control operation updating the signaling server base URL.
+pub(crate) const CC_SIG_OP_SET_SERVER: &str = "set_server";
+
+/// Client-control operation creating a new distributed signaling network.
+pub(crate) const CC_SIG_OP_CREATE: &str = "create";
+
+/// Client-control operation joining an existing distributed signaling network.
+pub(crate) const CC_SIG_OP_JOIN: &str = "join";
+
+/// Client-control operation reconnecting to a previously persisted signaling network.
+pub(crate) const CC_SIG_OP_RECONNECT: &str = "reconnect";
+
+/// Client-control operation minting an additional invite code on the active network.
+pub(crate) const CC_SIG_OP_INVITE: &str = "create_invite";
+
+/// Client-control operation requesting an updated topology snapshot from the server.
+pub(crate) const CC_SIG_OP_TOPOLOGY: &str = "topology";
+
+/// Client-control operation sending a unicast, role-targeted, or broadcast relay payload.
+pub(crate) const CC_SIG_OP_RELAY: &str = "relay";
+
+/// Client-control operation removing a remote node from the active network.
+pub(crate) const CC_SIG_OP_KICK: &str = "kick";
+
+/// Client-control operation leaving the active signaling network cleanly.
+pub(crate) const CC_SIG_OP_LEAVE: &str = "leave";
+
+/// Client-control operation closing the active signaling network for all members.
+pub(crate) const CC_SIG_OP_CLOSE: &str = "close";
+
+/// Client-control operation listing persisted signaling networks.
+pub(crate) const CC_SIG_OP_SAVED: &str = "saved_networks";
+
+/// JSON key indicating whether a distributed signaling WebSocket session is connected.
+pub(crate) const CC_SIG_KEY_CONNECTED: &str = "connected";
+
+/// JSON key carrying the configured signaling server base URL.
+pub(crate) const CC_SIG_KEY_SERVER_URL: &str = "server_url";
+
+/// JSON key carrying the active distributed signaling network identifier.
+pub(crate) const CC_SIG_KEY_NETWORK_ID: &str = "network_id";
+
+/// JSON key carrying the active distributed signaling network name.
+pub(crate) const CC_SIG_KEY_NETWORK_NAME: &str = "network_name";
+
+/// JSON key carrying the active invite join code.
+pub(crate) const CC_SIG_KEY_JOIN_CODE: &str = "join_code";
+
+/// JSON key carrying the active topology mode wire label.
+pub(crate) const CC_SIG_KEY_TOPOLOGY_MODE: &str = "topology_mode";
+
+/// JSON key carrying the local node identifier inside the signaling network.
+pub(crate) const CC_SIG_KEY_NODE_ID: &str = "node_id";
+
+/// JSON key carrying the local node role wire label.
+pub(crate) const CC_SIG_KEY_ROLE: &str = "role";
+
+/// JSON key carrying the number of nodes in the active topology snapshot.
+pub(crate) const CC_SIG_KEY_NODE_COUNT: &str = "node_count";
+
+/// JSON key carrying the number of edges in the active topology snapshot.
+pub(crate) const CC_SIG_KEY_EDGE_COUNT: &str = "edge_count";
+
+/// JSON key carrying serialized topology nodes.
+pub(crate) const CC_SIG_KEY_NODES: &str = "nodes";
+
+/// JSON key carrying serialized topology edges.
+pub(crate) const CC_SIG_KEY_EDGES: &str = "edges";
+
+/// JSON key carrying the latest shareable `euv-agent://signal?...` QR URI.
+pub(crate) const CC_SIG_KEY_QR_URI: &str = "qr_uri";
+
+/// JSON key carrying persisted signaling network profiles.
+pub(crate) const CC_SIG_KEY_SAVED_NETWORKS: &str = "saved_networks";
+
+/// JSON key carrying recent distributed relay log entries.
+pub(crate) const CC_SIG_KEY_RELAY_LOG: &str = "relay_log";
+
+/// Error returned when `set_server` omits `server_url`.
+pub(crate) const CC_SIG_ERR_MISSING_SERVER: &str = "signal_mesh set_server requires `server_url`";
+
+/// Error returned when `join` omits `join_code`.
+pub(crate) const CC_SIG_ERR_MISSING_JOIN_CODE: &str = "signal_mesh join requires `join_code`";
+
+/// Error returned when `kick` omits `target_node_id`.
+pub(crate) const CC_SIG_ERR_MISSING_TARGET_NODE: &str =
+    "signal_mesh kick requires `target_node_id`";
+
+/// Error returned when `relay` omits `message`.
+pub(crate) const CC_SIG_ERR_MISSING_MESSAGE: &str = "signal_mesh relay requires `message`";
+
+/// Error returned when a signaling command requires an active session but none is connected.
+pub(crate) const CC_SIG_ERR_NOT_CONNECTED: &str =
+    "Not connected to a distributed signaling network.";
+
+/// Error returned when `reconnect` cannot locate a saved network profile.
+pub(crate) const CC_SIG_ERR_NO_SAVED_NETWORK: &str =
+    "No saved distributed signaling network found.";
+
+/// Error returned when a signaling server URL is empty or lacks `http://`, `https://`, `ws://`, or `wss://`.
+pub(crate) const CC_SIG_ERR_INVALID_SERVER: &str =
+    "Signaling server URL must start with http://, https://, ws://, or wss://.";
+
+/// Error returned when a signaling network create/join command is attempted on an unsupported guest target.
+#[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+pub(crate) const CC_SIG_ERR_GUEST_UNSUPPORTED: &str =
+    "Distributed signaling connections are managed by the host runtime.";
+
+/// OS notification title emitted during voice model or runtime downloads.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const SIGNAL_NOTIFY_TITLE_VOICE_DL: &str = "euv-agent Voice Download";
+
+/// OS notification title emitted when a voice model or runtime download finishes.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const SIGNAL_NOTIFY_TITLE_VOICE_READY: &str = "euv-agent Voice Ready";
+
+/// OS notification title emitted when a voice model or runtime download fails.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const SIGNAL_NOTIFY_TITLE_VOICE_ERR: &str = "euv-agent Voice Download Failed";
+
+/// OS notification title emitted when a distributed signaling relay message arrives.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+pub(crate) const SIGNAL_NOTIFY_TITLE_RELAY: &str = "euv-agent Mesh Relay";
+
+/// Default network name used when creating a distributed signaling network without an explicit title.
+pub(crate) const SIGNAL_DEFAULT_NETWORK_NAME: &str = "Euv Agent Mesh";
+
+/// Local JSON file storing saved distributed signaling network memberships alongside `config.json`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const SIGNAL_STORE_FILE_NAME: &str = "signal_networks.json";
+
+/// Relay log direction tag for locally transmitted messages.
+pub(crate) const SIGNAL_DIR_OUTGOING: &str = "out";
+
+/// Relay log direction tag for remote incoming messages.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+pub(crate) const SIGNAL_DIR_INCOMING: &str = "in";
+
+/// Initial idle status string shown for the CLI hot-update client subscription.
+pub(crate) const HOT_UPDATE_STATUS_IDLE: &str = "Idle";
+
+/// Prefix shown when the CLI hot-update SSE client connects to a matching server URL.
+pub(crate) const HOT_UPDATE_STATUS_CONNECTED_PREFIX: &str = "Connected: ";
+
+/// Prefix shown after a CLI hot-update release event activates dynamically.
+pub(crate) const HOT_UPDATE_STATUS_APPLIED_PREFIX: &str = "Hot-updated: ";
+
+/// Fallback human-readable device name advertised when joining a distributed signaling network.
+pub(crate) const SIGNAL_DEFAULT_DEVICE_NAME_FALLBACK: &str = "Euv Agent Node";
+
+/// Default peer capability tags advertised when connecting to a distributed signaling network.
+pub(crate) const SIGNAL_DEFAULT_CAPABILITIES: [&str; 3] = ["chat", "tools", "relay"];
+
+/// Relay payload JSON key carrying the human-readable message text.
+pub(crate) const SIGNAL_PAYLOAD_KEY_TEXT: &str = "text";
+
+/// Relay payload JSON key carrying the sender display name.
+pub(crate) const SIGNAL_PAYLOAD_KEY_SENDER: &str = "sender";
+
+/// Status label shown while a distributed signaling WebSocket handshake is connecting.
+pub(crate) const SIGNAL_STATUS_CONNECTING: &str = "Connecting to signaling server…";
+
+/// Status label shown after cleanly disconnecting from a distributed signaling network.
+pub(crate) const SIGNAL_STATUS_DISCONNECTED: &str = "Disconnected from signaling network.";
+
+/// Scheme prefix accepted for HTTP signaling server URLs.
+pub(crate) const SIGNAL_SCHEME_HTTP: &str = "http://";
+
+/// Scheme prefix accepted for HTTPS signaling server URLs.
+pub(crate) const SIGNAL_SCHEME_HTTPS: &str = "https://";
+
+/// Scheme prefix accepted for plaintext WebSocket signaling server URLs.
+pub(crate) const SIGNAL_SCHEME_WS: &str = "ws://";
+
+/// Scheme prefix accepted for TLS WebSocket signaling server URLs.
+pub(crate) const SIGNAL_SCHEME_WSS: &str = "wss://";
+
+/// Default route scope wire value for unicast relay messages.
+pub(crate) const SIGNAL_SCOPE_UNICAST: &str = "unicast";
+
+/// Default route scope wire value for role-filtered relay messages.
+pub(crate) const SIGNAL_SCOPE_ROLE: &str = "role";
+
+/// Default route scope wire value for network-wide broadcast relay messages.
+pub(crate) const SIGNAL_SCOPE_BROADCAST: &str = "broadcast";
+
+/// Fallback platform string advertised on WebAssembly when joining a signaling network.
+pub(crate) const SIGNAL_PLATFORM_WEB: &str = "web";
+
+/// Fallback platform string advertised on macOS when joining a signaling network.
+pub(crate) const SIGNAL_PLATFORM_MACOS: &str = "macos";
+
+/// Fallback platform string advertised on Linux when joining a signaling network.
+pub(crate) const SIGNAL_PLATFORM_LINUX: &str = "linux";
+
+/// Fallback platform string advertised on Windows when joining a signaling network.
+pub(crate) const SIGNAL_PLATFORM_WINDOWS: &str = "windows";
+
+/// Fallback platform string advertised on Android when joining a signaling network.
+pub(crate) const SIGNAL_PLATFORM_ANDROID: &str = "android";
+
+/// Fallback platform string advertised on iOS when joining a signaling network.
+pub(crate) const SIGNAL_PLATFORM_IOS: &str = "ios";
+
+/// Fallback platform string advertised on iPadOS when joining a signaling network.
+pub(crate) const SIGNAL_PLATFORM_IPADOS: &str = "ipados";
+
+/// Fallback platform string advertised on HarmonyOS when joining a signaling network.
+pub(crate) const SIGNAL_PLATFORM_HARMONYOS: &str = "harmonyos";
+
+/// Default maximum uses assigned to newly created distributed signaling invite codes.
+pub(crate) const SIGNAL_DEFAULT_INVITE_MAX_USES: u32 = 16;
+
+/// Default invite expiration lifetime in seconds (24 hours).
+pub(crate) const SIGNAL_DEFAULT_INVITE_TTL_SECS: u64 = 86_400;
+
+/// Environment variable supplying the HMAC-SHA256 verification key for `euv` CLI hot-update feeds.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const AGENT_HOT_UPDATE_ENV_SIGNING_KEY: &str = "EUV_UPDATE_SIGNING_KEY";
+
+/// Legacy environment variable fallback supplying the HMAC-SHA256 verification key for `euv` CLI hot-update feeds.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const AGENT_HOT_UPDATE_ENV_SIGNING_KEY_LEGACY: &str = "EUV_OTA_SIGNING_KEY";
+
+/// Environment variable overriding the HTTP forward proxy URL used by `euv` CLI hot-update feeds.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const AGENT_HOT_UPDATE_ENV_PROXY_URL: &str = "EUV_PROXY_URL";
+
+/// Standard HTTPS proxy environment variable fallback respected by `euv` CLI hot-update feeds.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const AGENT_HOT_UPDATE_ENV_HTTPS_PROXY: &str = "HTTPS_PROXY";
+
+/// Standard HTTP proxy environment variable fallback respected by `euv` CLI hot-update feeds.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const AGENT_HOT_UPDATE_ENV_HTTP_PROXY: &str = "HTTP_PROXY";
+
+/// Environment variable overriding the persistent on-device cache directory for `euv` CLI hot-update blobs.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const AGENT_HOT_UPDATE_ENV_CACHE_DIR: &str = "EUV_UPDATE_CACHE_DIR";
+
+/// Default fallback manifest polling interval in seconds for `euv` CLI hot-update subscriptions.
+pub(crate) const AGENT_HOT_UPDATE_POLL_FALLBACK_SECS: u64 = 15;
+
+/// Default local development HMAC verification key used when `EUV_UPDATE_SIGNING_KEY` and `EUV_OTA_SIGNING_KEY` are unset.
+pub(crate) const AGENT_HOT_UPDATE_DEFAULT_VERIFY_KEY: &str = "euv-dev-ota-key-2026";
+
+/// Error returned when a signaling server URL is empty before creating or joining a network.
+pub(crate) const CC_SIG_ERR_EMPTY_JOIN_INPUT: &str =
+    "Enter a join code (XXXX-XXXX) or euv-agent://signal?... invite URI.";
+
+/// Label used when a distributed relay targets all members in the network.
+pub(crate) const SIGNAL_TARGET_BROADCAST_LABEL: &str = "broadcast";
+
+/// Label used when a distributed relay targets all hub nodes in the network.
+pub(crate) const SIGNAL_TARGET_HUB_LABEL: &str = "hub";
+
+/// Label used when a distributed relay targets nodes matching a role.
+pub(crate) const SIGNAL_TARGET_ROLE_PREFIX: &str = "role:";
+
+/// Status prefix shown when connected to a distributed signaling network.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+pub(crate) const SIGNAL_STATUS_CONNECTED_PREFIX: &str = "Connected to ";
+
+/// Status prefix shown when a peer node joins the active signaling network.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+pub(crate) const SIGNAL_STATUS_NODE_JOINED_PREFIX: &str = "Node joined: ";
+
+/// Status prefix shown when a peer node leaves the active signaling network.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+pub(crate) const SIGNAL_STATUS_NODE_LEFT_PREFIX: &str = "Node left: ";
+
+/// Status prefix shown when a new distributed invite code is minted.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+pub(crate) const SIGNAL_STATUS_INVITE_PREFIX: &str = "New invite code: ";
+
+/// Status prefix shown when a distributed signaling network is closed by its hub.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+pub(crate) const SIGNAL_STATUS_CLOSED_PREFIX: &str = "Network closed: ";
+
+/// Status prefix shown when a signaling error arrives from the server or transport.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+pub(crate) const SIGNAL_STATUS_ERROR_PREFIX: &str = "Signaling error: ";

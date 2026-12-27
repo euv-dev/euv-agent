@@ -874,9 +874,45 @@ impl AgentClientState {
         ));
         let mut release_ctrl: ReleaseUpdateController =
             ReleaseUpdateController::new(AGENT_RELEASE_REPO_SLUG.to_string(), release_version);
+        release_ctrl.set_notification_target(AGENT_DEEP_LINK_UPDATES.to_string());
         release_ctrl.bind_guest_hot_swap(Rc::clone(&guest_hot_swap));
         let release_update_snapshot: Signal<ReleaseUpdateSnapshot> =
             Signal::new(release_ctrl.snapshot());
+        OmniMemoryStore::set_notification_handler(Some(Arc::new(
+            |title: &str, body: &str| -> bool {
+                SystemCapabilities::notify_progress(
+                    AGENT_CHAT_NOTIFICATION_ID,
+                    title,
+                    body,
+                    None,
+                    false,
+                    Some(AGENT_DEEP_LINK_CHAT),
+                )
+            },
+        )));
+        let initial_signal_saved_networks: Vec<SavedSignalNetworkProfile> = {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let sig_path: PathBuf = {
+                    let paths_ref: Ref<'_, PersistentStoragePaths> = persistent_paths.borrow();
+                    resolve_signal_store_path(&paths_ref.client_config_path)
+                };
+                SignalMeshClient::load_signal_networks(&sig_path)
+                    .get_networks()
+                    .clone()
+            }
+            #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+            {
+                web_load_signal_network_store().get_networks().clone()
+            }
+            #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+            {
+                Vec::new()
+            }
+        };
+        let initial_signal_server_url: String = initial_prefs.get_signaling_server_url().clone();
+        let initial_hot_update_url: String = resolve_hot_update_env_url()
+            .unwrap_or_else(|| initial_prefs.get_hot_update_url().clone());
         #[cfg(not(target_arch = "wasm32"))]
         let (remote_mirror_tx, remote_mirror_rx_raw): RemoteMirrorChannel = channel();
         let init_active_model_profile_id: String = initial_model_store
@@ -1007,6 +1043,7 @@ impl AgentClientState {
             selected_model_idx: Signal::new(0),
             status_banner: Signal::new(t(init_loc, I18N_KEY_STATE_STATUS_READY).to_string()),
             export_notice: Signal::new(String::new()),
+            export_notice_target: Signal::new(String::new()),
             workspace_tree: Signal::new(initial_tree),
             workspace_path: Signal::new(initial_ws_path_str),
             android_folder_picker_cb: Rc::new(RefCell::new(None)),
@@ -1201,6 +1238,31 @@ impl AgentClientState {
             expanded_thread_subtrees: Signal::new(BTreeSet::new()),
             subagent_tasks_rev: Signal::new(0),
             skills_revision: Signal::new(0),
+            signal_session: Rc::new(RefCell::new(None)),
+            signal_connected: Signal::new(false),
+            signal_status_notice: Signal::new(String::new()),
+            signal_network_id: Signal::new(String::new()),
+            signal_network_name: Signal::new(String::new()),
+            signal_join_code: Signal::new(String::new()),
+            signal_self_node_id: Signal::new(String::new()),
+            signal_self_role: Signal::new(SignalNodeRole::Agent),
+            signal_topology: Signal::new(None),
+            signal_saved_networks: Signal::new(initial_signal_saved_networks),
+            signal_relay_log: Signal::new(Vec::new()),
+            signal_invite_qr_uri: Signal::new(String::new()),
+            signal_invite_qr_matrix: Signal::new(None),
+            signal_server_url_input: Signal::new(initial_signal_server_url),
+            signal_network_name_input: Signal::new(SIGNAL_DEFAULT_NETWORK_NAME.to_string()),
+            signal_join_code_input: Signal::new(String::new()),
+            signal_mode_idx: Signal::new(signal_topology_mode_index(SignalTopologyMode::Mesh)),
+            signal_role_idx: Signal::new(signal_node_role_index(SignalNodeRole::Hub)),
+            signal_relay_input: Signal::new(String::new()),
+            signal_relay_target_input: Signal::new(String::new()),
+            bound_dynamic_hub: Rc::new(RefCell::new(None)),
+            hot_update_url_input: Signal::new(initial_hot_update_url),
+            hot_update_status: Signal::new(HOT_UPDATE_STATUS_IDLE.to_string()),
+            hot_update_explicitly_disconnected: Rc::new(Cell::new(false)),
+            hot_update_last_notified_seq: Rc::new(Cell::new(0)),
         };
         client.set_release_update_download_dir(resolve_agent_updates_dir(
             &client.active_persistent_data_dir(),
@@ -1365,6 +1427,7 @@ impl AgentClientState {
         let _: bool = self.poll_live_vision_capture();
         let _: bool = self.poll_async_workspace_tree_refresh();
         let _: bool = self.poll_remote_mirrored_turns();
+        let _: bool = self.poll_signal_mesh_events();
         let _: bool = self.poll_release_updater();
     }
 
@@ -2619,6 +2682,30 @@ impl AgentClientState {
             let _: bool = self.get_overlay_stack().set(stack);
         }
         let _: bool = self.overlay_signal(layer).set_if_changed(false);
+    }
+
+    /// Dismisses every open modal, drawer, and fullscreen overlay layer so deep-link navigation reaches the target view cleanly.
+    pub fn dismiss_all_overlays(&self) {
+        let active: Vec<OverlayLayer> = self.get_overlay_stack().get_untracked();
+        for layer in active {
+            self.close_overlay(layer);
+        }
+        for layer in [
+            OverlayLayer::TabletHistoryDrawer,
+            OverlayLayer::MobileFilesDrawer,
+            OverlayLayer::SettingsModal,
+            OverlayLayer::CodeViewer,
+            OverlayLayer::CommandPalette,
+            OverlayLayer::VoiceCallOverlay,
+            OverlayLayer::ExportModal,
+            OverlayLayer::AttachModal,
+            OverlayLayer::TopologyFullscreenModal,
+            OverlayLayer::ChartFullscreenModal,
+        ] {
+            if self.overlay_signal(layer).get_untracked() {
+                self.close_overlay(layer);
+            }
+        }
     }
 
     /// Toggles `layer` on the LIFO overlay stack.
@@ -4243,7 +4330,46 @@ impl AgentClientState {
             || self.schedule_engine().running_count() > 0
             || self.subagent_scheduler().active_task_count() > 0
             || self.get_peer_connection().get_untracked().get_connected()
+            || self.has_active_signal_or_hot_update_work()
             || self.get_release_update_snapshot().get_untracked().is_busy()
+    }
+
+    /// Returns `true` when either a distributed signaling session or a CLI hot-update hub subscription has live or pending background work.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` while Desktop or Mobile must avoid entering deep idle sleep across inbound signaling or hot-update pushes.
+    #[must_use]
+    pub(crate) fn has_active_signal_or_hot_update_work(&self) -> bool {
+        let has_signal_session: bool = {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let Self { signal_session, .. } = self;
+                signal_session
+                    .try_borrow()
+                    .map(|guard: Ref<'_, Option<SignalMeshSession>>| guard.is_some())
+                    .unwrap_or(false)
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                false
+            }
+        };
+        let has_hot_hub: bool = {
+            let Self {
+                bound_dynamic_hub, ..
+            } = self;
+            bound_dynamic_hub
+                .try_borrow()
+                .ok()
+                .and_then(|guard: Ref<'_, Option<DynamicUpdateHub>>| {
+                    guard.as_ref().map(|hub: &DynamicUpdateHub| {
+                        hub.is_hot_updates_connected() || hub.has_pending_hot_update()
+                    })
+                })
+                .unwrap_or(false)
+        };
+        has_signal_session || self.get_signal_connected().get_untracked() || has_hot_hub
     }
 
     /// Returns milliseconds remaining until the next `/loop` execution tick when scheduled in the future, or `None` when not waiting on a loop timer.
@@ -11104,6 +11230,8 @@ impl AgentClientState {
                 || trimmed.starts_with(UNIFIED_QR_PAIR_PREFIX)
                 || trimmed.starts_with(UNIFIED_QR_CONFIG_SYNC_PREFIX)
                 || trimmed.starts_with(UNIFIED_QR_CONFIG_INLINE_PREFIX)
+                || trimmed.starts_with(AGENT_DEEP_LINK_SIGNAL_PREFIX)
+                || SignalInviteQrPayload::normalize_join_code(trimmed).is_some()
                 || trimmed.starts_with('{'))
     }
 
@@ -17069,6 +17197,14 @@ impl AgentClientState {
                         "Installed portable voice runtime at {}.",
                         bin_path.display()
                     );
+                    let _: bool = SystemCapabilities::notify_progress(
+                        AGENT_VOICE_DOWNLOAD_NOTIFICATION_ID,
+                        SIGNAL_NOTIFY_TITLE_VOICE_READY,
+                        &msg,
+                        Some(100),
+                        false,
+                        Some(AGENT_DEEP_LINK_VOICE),
+                    );
                     self.set_voice_notice_unified(msg.clone());
                     self.push_log(LogLevel::Info, LOG_SRC_VOICE, msg);
                 }
@@ -17092,6 +17228,14 @@ impl AgentClientState {
                             .set_if_changed(String::new());
                     }
                     let msg: String = format!("Voice runtime install failed: {err}");
+                    let _: bool = SystemCapabilities::notify_progress(
+                        AGENT_VOICE_DOWNLOAD_NOTIFICATION_ID,
+                        SIGNAL_NOTIFY_TITLE_VOICE_ERR,
+                        &msg,
+                        None,
+                        false,
+                        Some(AGENT_DEEP_LINK_VOICE),
+                    );
                     self.set_voice_notice_unified_with_severity(msg, true);
                     self.push_log(LogLevel::Error, LOG_SRC_VOICE, err);
                 }
@@ -17268,6 +17412,14 @@ impl AgentClientState {
                         "Ready: installed voice model {model_id} at {}.",
                         path.display()
                     );
+                    let _: bool = SystemCapabilities::notify_progress(
+                        AGENT_VOICE_DOWNLOAD_NOTIFICATION_ID,
+                        SIGNAL_NOTIFY_TITLE_VOICE_READY,
+                        &msg,
+                        Some(100),
+                        false,
+                        Some(AGENT_DEEP_LINK_VOICE),
+                    );
                     self.set_voice_notice_unified(msg);
                     self.push_log(
                         LogLevel::Info,
@@ -17298,6 +17450,14 @@ impl AgentClientState {
                             .set_if_changed(String::new());
                     }
                     let msg: String = format!("Download {model_id} failed: {err}");
+                    let _: bool = SystemCapabilities::notify_progress(
+                        AGENT_VOICE_DOWNLOAD_NOTIFICATION_ID,
+                        SIGNAL_NOTIFY_TITLE_VOICE_ERR,
+                        &msg,
+                        None,
+                        false,
+                        Some(AGENT_DEEP_LINK_VOICE),
+                    );
                     self.set_voice_notice_unified_with_severity(msg, true);
                     self.push_log(LogLevel::Error, LOG_SRC_VOICE, err);
                 }
@@ -17569,8 +17729,17 @@ impl AgentClientState {
                 if let Some(pinned_msg) = pinned_progress
                     && self
                         .get_voice_download_progress()
-                        .set_if_changed(pinned_msg)
+                        .set_if_changed(pinned_msg.clone())
                 {
+                    let pct: Option<u8> = parse_progress_percent_from_text(&pinned_msg);
+                    let _: bool = SystemCapabilities::notify_progress(
+                        AGENT_VOICE_DOWNLOAD_NOTIFICATION_ID,
+                        SIGNAL_NOTIFY_TITLE_VOICE_DL,
+                        &pinned_msg,
+                        pct,
+                        true,
+                        Some(AGENT_DEEP_LINK_VOICE),
+                    );
                     progress_changed = true;
                 }
             } else if still_active {
@@ -17580,7 +17749,19 @@ impl AgentClientState {
                 {
                     progress_changed = true;
                 }
-                if self.get_voice_download_progress().set_if_changed(message) {
+                if self
+                    .get_voice_download_progress()
+                    .set_if_changed(message.clone())
+                {
+                    let pct: Option<u8> = parse_progress_percent_from_text(&message);
+                    let _: bool = SystemCapabilities::notify_progress(
+                        AGENT_VOICE_DOWNLOAD_NOTIFICATION_ID,
+                        SIGNAL_NOTIFY_TITLE_VOICE_DL,
+                        &message,
+                        pct,
+                        true,
+                        Some(AGENT_DEEP_LINK_VOICE),
+                    );
                     progress_changed = true;
                 }
             }
@@ -21521,6 +21702,130 @@ impl AgentClientState {
                     ),
                 ]))
             }
+            ClientControlAction::SignalMeshControl {
+                op,
+                server_url,
+                topology_mode,
+                network_name,
+                role,
+                max_nodes,
+                join_code,
+                scope,
+                target_node_id,
+                target_role,
+                message,
+            } => {
+                let op_lc: String = op.trim().to_ascii_lowercase();
+                let mut detail: Value = Value::Null;
+                match op_lc.as_str() {
+                    CC_SIG_OP_STATUS => {}
+                    CC_SIG_OP_HEALTH => {
+                        let target_srv: String = server_url
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|s: &&str| !s.is_empty())
+                            .map(|s: &str| s.trim_end_matches('/').to_string())
+                            .unwrap_or_else(|| self.get_signal_server_url_input().get_untracked());
+                        let valid_scheme: bool = target_srv.starts_with(SIGNAL_SCHEME_HTTP)
+                            || target_srv.starts_with(SIGNAL_SCHEME_HTTPS);
+                        if target_srv.is_empty() || !valid_scheme {
+                            return Err(CC_SIG_ERR_INVALID_SERVER.to_string());
+                        }
+                        let health: SignalHealthResponse =
+                            SignalMeshClient::fetch_health(&target_srv)?;
+                        detail = json!(health);
+                    }
+                    CC_SIG_OP_SET_SERVER => {
+                        let raw_url: String =
+                            server_url.ok_or_else(|| CC_SIG_ERR_MISSING_SERVER.to_string())?;
+                        let normalized: String = self.set_signaling_server_url(&raw_url)?;
+                        detail = json!(normalized);
+                    }
+                    CC_SIG_OP_CREATE => {
+                        if let Some(srv) = server_url.as_deref()
+                            && !srv.trim().is_empty()
+                        {
+                            let _: String = self.set_signaling_server_url(srv)?;
+                        }
+                        let mode: SignalTopologyMode =
+                            parse_signal_topology_mode(topology_mode.as_deref());
+                        let node_role: SignalNodeRole =
+                            parse_signal_node_role(role.as_deref(), SignalNodeRole::Hub);
+                        let net_name: String = network_name
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|s: &&str| !s.is_empty())
+                            .unwrap_or(SIGNAL_DEFAULT_NETWORK_NAME)
+                            .to_string();
+                        self.create_signal_network(&net_name, mode, node_role, max_nodes)?;
+                    }
+                    CC_SIG_OP_JOIN => {
+                        if let Some(srv) = server_url.as_deref()
+                            && !srv.trim().is_empty()
+                        {
+                            let _: String = self.set_signaling_server_url(srv)?;
+                        }
+                        let raw_code: String =
+                            join_code.ok_or_else(|| CC_SIG_ERR_MISSING_JOIN_CODE.to_string())?;
+                        let node_role: SignalNodeRole =
+                            parse_signal_node_role(role.as_deref(), SignalNodeRole::Agent);
+                        self.join_signal_network(&raw_code, node_role)?;
+                    }
+                    CC_SIG_OP_RECONNECT => {
+                        let target_id: String = network_name
+                            .or(join_code)
+                            .unwrap_or_else(|| self.get_signal_network_id().get_untracked());
+                        self.reconnect_saved_signal_network(&target_id)?;
+                    }
+                    CC_SIG_OP_INVITE => {
+                        let default_role: SignalNodeRole =
+                            parse_signal_node_role(role.as_deref(), SignalNodeRole::Agent);
+                        self.create_signal_invite(default_role)?;
+                    }
+                    CC_SIG_OP_TOPOLOGY => {
+                        self.query_signal_topology()?;
+                    }
+                    CC_SIG_OP_RELAY => {
+                        let text: String =
+                            message.ok_or_else(|| CC_SIG_ERR_MISSING_MESSAGE.to_string())?;
+                        let parsed_role: Option<SignalNodeRole> =
+                            target_role.as_deref().and_then(SignalNodeRole::from_token);
+                        let resolved_scope: SignalRouteScope = parse_signal_route_scope(
+                            scope.as_deref(),
+                            target_node_id
+                                .as_deref()
+                                .is_some_and(|id: &str| !id.trim().is_empty()),
+                            parsed_role.is_some(),
+                        );
+                        self.send_signal_relay(resolved_scope, target_node_id, parsed_role, &text)?;
+                    }
+                    CC_SIG_OP_KICK => {
+                        let node_id: String = target_node_id
+                            .ok_or_else(|| CC_SIG_ERR_MISSING_TARGET_NODE.to_string())?;
+                        self.kick_signal_node(&node_id)?;
+                    }
+                    CC_SIG_OP_LEAVE => {
+                        self.leave_signal_network();
+                    }
+                    CC_SIG_OP_CLOSE => {
+                        self.close_signal_network();
+                    }
+                    CC_SIG_OP_SAVED => {
+                        detail = json!(self.get_signal_saved_networks().get_untracked());
+                    }
+                    other => {
+                        return Err(format!("unsupported client_signal_mesh op `{other}`"));
+                    }
+                }
+                let mut obj: Map<String, Value> = match self.signal_status_json() {
+                    Value::Object(map) => map,
+                    _ => Map::new(),
+                };
+                let _: Option<Value> = obj.insert(CC_SNAP_KEY_OK.to_string(), json!(true));
+                let _: Option<Value> = obj.insert(CC_SNAP_KEY_OP.to_string(), json!(op_lc));
+                let _: Option<Value> = obj.insert(CC_SNAP_KEY_RESULT.to_string(), detail);
+                Ok(Value::Object(obj))
+            }
         }
     }
 
@@ -23138,6 +23443,7 @@ impl AgentClientState {
         let vision_changed: bool = self.poll_live_vision_capture();
         let tree_changed: bool = self.poll_async_workspace_tree_refresh();
         let updater_changed: bool = self.poll_release_updater();
+        let signal_changed: bool = self.poll_signal_mesh_events();
         deferred_changed
             || control_changed
             || llm_changed
@@ -23150,6 +23456,7 @@ impl AgentClientState {
             || vision_changed
             || tree_changed
             || updater_changed
+            || signal_changed
     }
 
     /// Returns whether any asynchronous mobile runtime task requires continued frame polling before entering zero-CPU idle sleep.
@@ -23174,6 +23481,7 @@ impl AgentClientState {
         let vision_active: bool = self.get_camera_active().get_untracked()
             || self.get_screen_share_active().get_untracked();
         let download_pump_due: bool = self.is_download_frame_pump_due();
+        let signal_or_hot_active: bool = self.has_active_signal_or_hot_update_work();
         llm_busy
             || voice_call_active
             || voice_active
@@ -23181,6 +23489,7 @@ impl AgentClientState {
             || sched_active
             || subagent_active
             || vision_active
+            || signal_or_hot_active
             || download_pump_due
     }
 
@@ -23263,7 +23572,8 @@ impl AgentClientState {
             || self.next_chat_loop_delay_ms() == Some(0)
             || self.schedule_engine().running_count() > 0
             || self.subagent_scheduler().active_task_count() > 0
-            || self.get_peer_connection().get_untracked().get_connected();
+            || self.get_peer_connection().get_untracked().get_connected()
+            || self.has_active_signal_or_hot_update_work();
         if realtime_work {
             return true;
         }
@@ -23328,12 +23638,24 @@ impl AgentClientState {
         });
         let Self {
             wasm_dynamic_manager,
+            bound_dynamic_hub,
             ..
         } = self;
         if let Ok(mut slot) = wasm_dynamic_manager.try_borrow_mut() {
             *slot = Some(manager);
         }
+        if let Ok(mut hub_slot) = bound_dynamic_hub.try_borrow_mut() {
+            *hub_slot = Some(hub);
+        }
         let _: bool = self.restore_persisted_release_wasm();
+        if !self
+            .get_hot_update_url_input()
+            .get_untracked()
+            .trim()
+            .is_empty()
+        {
+            let _: bool = self.connect_configured_hot_updates();
+        }
     }
 
     /// Restores and live-mounts a previously persisted verified `.wasm` release hot update into `RELEASE_HOT_UPDATE_SLOT` when newer than the running binary.
@@ -23418,6 +23740,7 @@ impl AgentClientState {
         let Self {
             release_updater,
             wasm_dynamic_manager,
+            bound_dynamic_hub,
             ..
         } = self;
         let mgr_guard: Option<Ref<'_, Option<WasmDynamicManager>>> =
@@ -23432,12 +23755,38 @@ impl AgentClientState {
                 ctrl.poll(mgr_ref, RELEASE_HOT_UPDATE_SLOT)
             });
         drop(mgr_guard);
+        let mut changed: bool = false;
         if let Some(snap) = next_snap {
             let _: bool = self.get_release_update_snapshot().set(snap);
-            Context::notify_frame_needed();
-            return true;
+            changed = true;
         }
-        false
+        let hub_opt: Option<DynamicUpdateHub> = bound_dynamic_hub
+            .try_borrow()
+            .ok()
+            .and_then(|guard: Ref<'_, Option<DynamicUpdateHub>>| guard.clone());
+        if let Some(hub) = hub_opt {
+            let live_status: HotUpdateLiveStatus = hub.hot_update_status_signal().get_untracked();
+            let active_seq: u64 = live_status.get_active_release_seq();
+            let Self {
+                hot_update_last_notified_seq,
+                ..
+            } = self;
+            if active_seq > hot_update_last_notified_seq.get() {
+                hot_update_last_notified_seq.set(active_seq);
+                let status_text: String =
+                    format!("{HOT_UPDATE_STATUS_APPLIED_PREFIX}r{active_seq}");
+                let _: bool = self
+                    .get_hot_update_status()
+                    .set_if_changed(status_text.clone());
+                self.show_clickable_notice(status_text.clone(), AGENT_DEEP_LINK_UPDATES);
+                self.push_log(LogLevel::Info, LOG_SRC_HOT_UPDATE, status_text);
+                changed = true;
+            }
+        }
+        if changed {
+            Context::notify_frame_needed();
+        }
+        changed
     }
 
     /// Starts an asynchronous GitHub Releases check for a newer application version.
@@ -27007,7 +27356,7 @@ impl AgentClientState {
                 t(loc, I18N_KEY_EXPORT_SHARED_NOTICE),
                 payload.stats().summary_text()
             );
-            let _: bool = self.get_export_notice().set(notice.clone());
+            self.show_plain_notice(notice.clone());
             let _: bool = self.get_status_banner().set_if_changed(notice.clone());
             self.push_log(LogLevel::Info, LOG_SRC_EXPORT, notice);
             return Ok(true);
@@ -27020,7 +27369,7 @@ impl AgentClientState {
             t(loc, I18N_KEY_EXPORT_COPIED_NOTICE),
             payload.stats().summary_text()
         );
-        let _: bool = self.get_export_notice().set(notice.clone());
+        self.show_plain_notice(notice.clone());
         let _: bool = self.get_status_banner().set_if_changed(notice.clone());
         self.push_log(LogLevel::Info, LOG_SRC_EXPORT, notice);
         Ok(false)
@@ -27178,14 +27527,14 @@ impl AgentClientState {
                     "Exported sanitized transcript to {} ({summary})",
                     dest.display()
                 );
-                let _: bool = self.get_export_notice().set(notice.clone());
+                self.show_plain_notice(notice.clone());
                 let _: bool = self.get_status_banner().set_if_changed(notice.clone());
                 self.push_log(LogLevel::Info, LOG_SRC_EXPORT, notice);
                 Ok((dest, stats))
             }
             Err(err_msg) => {
                 let notice: String = format!("Conversation export failed: {err_msg}");
-                let _: bool = self.get_export_notice().set(notice.clone());
+                self.show_plain_notice(notice.clone());
                 let _: bool = self.get_status_banner().set_if_changed(notice.clone());
                 self.push_log(LogLevel::Warn, LOG_SRC_EXPORT, notice);
                 Err(err_msg)
@@ -27196,6 +27545,9 @@ impl AgentClientState {
     /// Dismisses the active sanitized transcript export confirmation banner.
     pub fn dismiss_export_notice(&self) {
         let _: bool = self.get_export_notice().set_if_changed(String::new());
+        let _: bool = self
+            .get_export_notice_target()
+            .set_if_changed(String::new());
     }
 
     /// Exports the active conversation thread to a privacy-redacted timestamped Markdown (`.md`) or JSON (`.json`) file inside `<workspace>/exports/`.
@@ -28622,6 +28974,7 @@ impl AgentClientState {
                     | ClientControlAction::SandboxControl { .. }
                     | ClientControlAction::PeerA2aControl { .. }
                     | ClientControlAction::ExtensionsControl { .. }
+                    | ClientControlAction::SignalMeshControl { .. }
             );
             if mutates_local {
                 return Err(self.t_state(I18N_KEY_STATE_ERR_REMOTE_LOCAL_CFG_BLOCKED));
@@ -28965,6 +29318,22 @@ impl AgentClientState {
                 self.apply_full_config_overwrite(*envelope)?;
                 Ok(QrScanDispatchOutcome::FullConfigOverwritten)
             }
+            EuvAgentQrProtocol::DistributedSignalInvite(mut invite) => {
+                let role: SignalNodeRole =
+                    invite.get_suggested_role().unwrap_or(SignalNodeRole::Agent);
+                if invite.get_server_url().trim().is_empty() {
+                    let configured: String = self.get_signal_server_url_input().get_untracked();
+                    if !configured.trim().is_empty() {
+                        let _: &mut SignalInviteQrPayload = invite.set_server_url(configured);
+                    }
+                } else {
+                    let _: Result<String, String> =
+                        self.set_signaling_server_url(invite.get_server_url());
+                }
+                let uri: String = invite.to_signal_uri();
+                self.join_signal_network(&uri, role)?;
+                Ok(QrScanDispatchOutcome::DistributedSignalStarted)
+            }
         }
     }
 
@@ -29005,6 +29374,22 @@ impl AgentClientState {
             EuvAgentQrProtocol::FullConfigSyncInline(envelope) => {
                 self.apply_full_config_overwrite(*envelope)?;
                 Ok(QrScanDispatchOutcome::FullConfigOverwritten)
+            }
+            EuvAgentQrProtocol::DistributedSignalInvite(mut invite) => {
+                let role: SignalNodeRole =
+                    invite.get_suggested_role().unwrap_or(SignalNodeRole::Agent);
+                if invite.get_server_url().trim().is_empty() {
+                    let configured: String = self.get_signal_server_url_input().get_untracked();
+                    if !configured.trim().is_empty() {
+                        let _: &mut SignalInviteQrPayload = invite.set_server_url(configured);
+                    }
+                } else {
+                    let _: Result<String, String> =
+                        self.set_signaling_server_url(invite.get_server_url());
+                }
+                let uri: String = invite.to_signal_uri();
+                self.join_signal_network(&uri, role)?;
+                Ok(QrScanDispatchOutcome::DistributedSignalStarted)
             }
         }
     }
@@ -31272,6 +31657,1379 @@ impl AgentClientState {
             .iter()
             .position(|item: &PendingSubAgentBilling| item.agent_name.as_str() == agent_name)?;
         Some(guard.remove(idx))
+    }
+
+    /// Returns the configured OS notification click deep-link URI bound to the built-in `ReleaseUpdateController`.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Configured notification deep-link target URI (for example `euv-agent://updates`).
+    #[must_use]
+    pub fn release_update_notification_target(&self) -> String {
+        let Self {
+            release_updater, ..
+        } = self;
+        release_updater
+            .try_borrow()
+            .map(|ctrl: Ref<'_, ReleaseUpdateController>| {
+                ctrl.get_notification_target().to_string()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Displays an in-app dismissible banner carrying an optional clickable deep-link destination URI.
+    ///
+    /// # Arguments
+    ///
+    /// - `String` - Human-readable banner caption.
+    /// - `&str` - Optional `euv-agent://...` destination URI opened when clicking the banner.
+    pub fn show_clickable_notice(&self, message: String, target_uri: &str) {
+        let _: bool = self.get_export_notice().set_if_changed(message);
+        let _: bool = self
+            .get_export_notice_target()
+            .set_if_changed(target_uri.trim().to_string());
+    }
+
+    /// Displays a plain (non-clickable) in-app dismissible notice banner and clears any previous click target URI.
+    ///
+    /// # Arguments
+    ///
+    /// - `String` - Human-readable banner caption.
+    pub fn show_plain_notice(&self, message: String) {
+        let _: bool = self.get_export_notice().set(message);
+        let _: bool = self
+            .get_export_notice_target()
+            .set_if_changed(String::new());
+    }
+
+    /// Activates the current clickable in-app notice banner target URI and dismisses the banner when handled.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when a valid target URI was routed.
+    pub fn activate_export_notice_target(&self) -> bool {
+        let target: String = self.get_export_notice_target().get_untracked();
+        if target.trim().is_empty() {
+            return false;
+        }
+        let routed: bool = self.navigate_from_deep_link(&target);
+        if routed {
+            self.dismiss_export_notice();
+        }
+        routed
+    }
+
+    /// Routes an `euv-agent://...` OS notification tap or external deep-link URI directly to the matching client page or modal.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Incoming deep-link URI (for example `euv-agent://updates`, `euv-agent://voice`, `euv-agent://peer`, `euv-agent://signal?code=...`, `euv-agent://chat`).
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the URI matched a supported `euv-agent://` route.
+    pub fn navigate_from_deep_link(&self, raw_uri: &str) -> bool {
+        let Some((host, query)) = parse_agent_deep_link(raw_uri) else {
+            return false;
+        };
+        match host.as_str() {
+            DEEP_LINK_HOST_UPDATES | DEEP_LINK_HOST_SETTINGS => {
+                self.dismiss_all_overlays();
+                self.open_settings_tab(0);
+                Context::notify_frame_needed();
+                true
+            }
+            DEEP_LINK_HOST_VOICE => {
+                self.dismiss_all_overlays();
+                self.select_plugin_view(VIEW_ID_VOICE);
+                Context::notify_frame_needed();
+                true
+            }
+            DEEP_LINK_HOST_PEER => {
+                self.dismiss_all_overlays();
+                self.select_plugin_view(VIEW_ID_BUILTIN_PEER_BRIDGE_SETTINGS);
+                Context::notify_frame_needed();
+                true
+            }
+            DEEP_LINK_HOST_SIGNAL => {
+                self.dismiss_all_overlays();
+                self.select_plugin_view(VIEW_ID_BUILTIN_PEER_BRIDGE_SETTINGS);
+                if !query.is_empty()
+                    && SignalInviteQrPayload::from_signal_uri(raw_uri.trim()).is_ok()
+                {
+                    let _: Result<QrScanDispatchOutcome, String> =
+                        self.handle_scanned_qr_payload(raw_uri.trim());
+                }
+                Context::notify_frame_needed();
+                true
+            }
+            DEEP_LINK_HOST_CHAT => {
+                self.dismiss_all_overlays();
+                self.select_plugin_view(VIEW_ID_CORE_CHAT);
+                Context::notify_frame_needed();
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Configures and persists the `euv` CLI hot-update server URL, project slug, and release channel, reconnecting immediately when a live hub is bound.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Hot-update server base URL (empty string disconnects hot updates).
+    /// - `&str` - Target project slug (defaults to `"euv-agent"`).
+    /// - `&str` - Target release channel (defaults to `"dev"`).
+    pub fn configure_hot_update_endpoint(&self, url: &str, project: &str, channel: &str) {
+        let clean_url: String = url.trim().trim_end_matches('/').to_string();
+        let clean_project: String = if project.trim().is_empty() {
+            AGENT_HOT_UPDATE_DEFAULT_PROJECT.to_string()
+        } else {
+            project.trim().to_string()
+        };
+        let clean_channel: String = if channel.trim().is_empty() {
+            AGENT_HOT_UPDATE_DEFAULT_CHANNEL.to_string()
+        } else {
+            channel.trim().to_string()
+        };
+        let mut prefs: UserPreferences = self.get_user_preferences().get_untracked();
+        let _: &mut UserPreferences = prefs
+            .set_hot_update_url(clean_url.clone())
+            .set_hot_update_project(clean_project.clone())
+            .set_hot_update_channel(clean_channel.clone());
+        let clean_prefs: UserPreferences = prefs.sanitized();
+        let _: bool = self.get_user_preferences().set_if_changed(clean_prefs);
+        let _: bool = self
+            .get_hot_update_url_input()
+            .set_if_changed(clean_url.clone());
+        self.persist_unified_client_config();
+        let Self {
+            hot_update_explicitly_disconnected,
+            ..
+        } = self;
+        if clean_url.is_empty() {
+            hot_update_explicitly_disconnected.set(true);
+            self.disconnect_hot_updates();
+            return;
+        }
+        hot_update_explicitly_disconnected.set(false);
+        let _: bool = self.connect_hot_update_target(&clean_url, &clean_project, &clean_channel);
+    }
+
+    /// Explicitly disconnects any live CLI hot-update SSE subscription and resets status to Idle without falling back to `EUV_UPDATE_URL`.
+    pub fn disconnect_hot_updates(&self) {
+        let hub_opt: Option<DynamicUpdateHub> = {
+            let Self {
+                bound_dynamic_hub, ..
+            } = self;
+            bound_dynamic_hub
+                .try_borrow()
+                .ok()
+                .and_then(|guard: Ref<'_, Option<DynamicUpdateHub>>| guard.clone())
+        };
+        if let Some(hub) = hub_opt {
+            hub.disconnect_hot_updates();
+        }
+        let _: bool = self
+            .get_hot_update_status()
+            .set_if_changed(HOT_UPDATE_STATUS_IDLE.to_string());
+    }
+
+    /// Connects or disconnects the bound `DynamicUpdateHub` hot-update SSE stream using the configured URL, persisted preferences, or startup `EUV_UPDATE_URL`.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when an active hot-update subscription is connected.
+    pub fn connect_configured_hot_updates(&self) -> bool {
+        let prefs: UserPreferences = self.get_user_preferences().get_untracked();
+        let Self {
+            hot_update_explicitly_disconnected,
+            ..
+        } = self;
+        let input_val: String = self
+            .get_hot_update_url_input()
+            .get_untracked()
+            .trim()
+            .trim_end_matches('/')
+            .to_string();
+        let effective_url: String = if !input_val.is_empty() {
+            hot_update_explicitly_disconnected.set(false);
+            input_val
+        } else if hot_update_explicitly_disconnected.get() {
+            String::new()
+        } else {
+            let pref_url: String = prefs
+                .get_hot_update_url()
+                .trim()
+                .trim_end_matches('/')
+                .to_string();
+            if !pref_url.is_empty() {
+                pref_url
+            } else {
+                resolve_hot_update_env_url().unwrap_or_default()
+            }
+        };
+        if effective_url.is_empty() {
+            self.disconnect_hot_updates();
+            return false;
+        }
+        let project: String = resolve_hot_update_env_project()
+            .unwrap_or_else(|| prefs.get_hot_update_project().clone());
+        let channel: String = resolve_hot_update_env_channel()
+            .unwrap_or_else(|| prefs.get_hot_update_channel().clone());
+        self.connect_hot_update_target(&effective_url, &project, &channel)
+    }
+
+    /// Connects the bound `DynamicUpdateHub` to an explicit `(effective_url, project, channel)` tuple using full-app ABI v2 defaults and proxy/cache settings.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Non-empty canonical hot-update server URL.
+    /// - `&str` - Target project slug.
+    /// - `&str` - Target release channel name.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the hub started the hot-update subscription cleanly.
+    fn connect_hot_update_target(&self, effective_url: &str, project: &str, channel: &str) -> bool {
+        let hub_opt: Option<DynamicUpdateHub> = {
+            let Self {
+                bound_dynamic_hub, ..
+            } = self;
+            bound_dynamic_hub
+                .try_borrow()
+                .ok()
+                .and_then(|guard: Ref<'_, Option<DynamicUpdateHub>>| guard.clone())
+        };
+        let Some(hub) = hub_opt else {
+            return false;
+        };
+        let verify_key: Vec<u8> = resolve_hot_update_verify_key();
+        let cfg: UpdateClientConfig = build_hot_update_client_config(
+            effective_url.to_string(),
+            project.to_string(),
+            channel.to_string(),
+            verify_key,
+        );
+        match hub.connect_hot_updates(cfg) {
+            Ok(()) => {
+                let status_str: String =
+                    format!("{HOT_UPDATE_STATUS_CONNECTED_PREFIX}{effective_url}");
+                let _: bool = self
+                    .get_hot_update_status()
+                    .set_if_changed(status_str.clone());
+                self.push_log(LogLevel::Info, LOG_SRC_HOT_UPDATE, status_str);
+                true
+            }
+            Err(err) => {
+                let msg: String = err.to_string();
+                let _: bool = self.get_hot_update_status().set_if_changed(msg.clone());
+                self.push_log(LogLevel::Warn, LOG_SRC_HOT_UPDATE, msg);
+                false
+            }
+        }
+    }
+
+    /// Checks whether a client's configured hot-update server URL matches a server-pushed `ReleaseActivatedEvent`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Client configured hot-update server URL.
+    /// - `&ReleaseActivatedEvent` - Incoming SSE release activation event.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the client endpoint matches the event's advertised server origins.
+    #[must_use]
+    pub fn hot_update_url_matches_event(client_url: &str, event: &ReleaseActivatedEvent) -> bool {
+        UpdateClientConfig::hot_update_url_matches_event(client_url, event)
+    }
+
+    /// Updates and persists the distributed signaling server base URL (for example `https://devhub.vip`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Signaling server HTTP/HTTPS or WS/WSS base URL.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<String, String>` - Normalized base URL without trailing slash or validation error.
+    pub fn set_signaling_server_url(&self, raw_url: &str) -> Result<String, String> {
+        let trimmed: &str = raw_url.trim().trim_end_matches('/');
+        let valid_scheme: bool = trimmed.starts_with(SIGNAL_SCHEME_HTTP)
+            || trimmed.starts_with(SIGNAL_SCHEME_HTTPS)
+            || trimmed.starts_with(SIGNAL_SCHEME_WS)
+            || trimmed.starts_with(SIGNAL_SCHEME_WSS);
+        if trimmed.is_empty() || !valid_scheme {
+            return Err(CC_SIG_ERR_INVALID_SERVER.to_string());
+        }
+        let normalized: String = trimmed.to_string();
+        let mut prefs: UserPreferences = self.get_user_preferences().get_untracked();
+        let _: &mut UserPreferences = prefs.set_signaling_server_url(normalized.clone());
+        let clean: UserPreferences = prefs.sanitized();
+        let _: bool = self.get_user_preferences().set_if_changed(clean);
+        let _: bool = self
+            .get_signal_server_url_input()
+            .set_if_changed(normalized.clone());
+        self.persist_unified_client_config();
+        Ok(normalized)
+    }
+
+    /// Resolves this device's stable identifier, display name, workspace label, and direct LAN bridge endpoints for signaling handshakes.
+    ///
+    /// # Returns
+    ///
+    /// - `(String, String, Option<String>, Vec<String>)` - `(device_id, device_name, workspace_name, direct_endpoints)`.
+    fn build_local_signal_identity(&self) -> (String, String, Option<String>, Vec<String>) {
+        let platform: DevicePlatform = self.active_device_platform();
+        let device_id: String = format!(
+            "euv-node-{}-{:08x}",
+            signal_platform_tag(platform),
+            current_epoch_ms() & 0xffff_ffff
+        );
+        let ws_path: String = self.get_workspace_path().get_untracked();
+        let ws_name: Option<String> = Path::new(&ws_path)
+            .file_name()
+            .and_then(|os: &OsStr| os.to_str())
+            .map(str::trim)
+            .filter(|s: &&str| !s.is_empty())
+            .map(str::to_string);
+        let device_name: String = ws_name
+            .as_deref()
+            .map(|name: &str| format!("{} ({})", name, signal_platform_tag(platform)))
+            .unwrap_or_else(|| SIGNAL_DEFAULT_DEVICE_NAME_FALLBACK.to_string());
+        let bridge_url: String = self.get_host_bridge_url().get_untracked();
+        let mut direct_endpoints: Vec<String> = Vec::new();
+        if bridge_url.starts_with(SIGNAL_SCHEME_HTTP) || bridge_url.starts_with(SIGNAL_SCHEME_HTTPS)
+        {
+            direct_endpoints.push(bridge_url);
+        }
+        (device_id, device_name, ws_name, direct_endpoints)
+    }
+
+    /// Opens a live distributed signaling WebSocket session using `handshake` across native TCP/TLS or browser `WebSocket`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Configured signaling server base URL.
+    /// - `SignalClientMessage` - First-frame protocol handshake (`CreateNetwork`, `JoinNetwork`, or `Auth`).
+    /// - `Option<String>` - Optional existing `node_secret` preserved on `Auth` reconnect.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), String>` - `Ok(())` once the background transport begins connecting.
+    fn start_signal_transport(
+        &self,
+        server_url: &str,
+        handshake: SignalClientMessage,
+        existing_secret: Option<String>,
+    ) -> Result<(), String> {
+        let clean_server: String = server_url.trim().trim_end_matches('/').to_string();
+        let _: bool = self
+            .get_signal_status_notice()
+            .set_if_changed(SIGNAL_STATUS_CONNECTING.to_string());
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let session: SignalMeshSession =
+                SignalMeshSession::connect(clean_server, handshake, existing_secret)?;
+            let Self { signal_session, .. } = self;
+            if let Ok(mut guard) = signal_session.try_borrow_mut() {
+                if let Some(mut prev) = guard.take() {
+                    prev.stop();
+                }
+                *guard = Some(session);
+            }
+            Context::notify_frame_needed();
+            Ok(())
+        }
+        #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+        {
+            let _: Option<String> = existing_secret;
+            let ws_url: String =
+                SignalInviteQrPayload::http_to_ws_url(&clean_server, SIGNAL_WS_PATH)?;
+            web_signal_connect_and_send(self.clone(), &ws_url, handshake)?;
+            Context::notify_frame_needed();
+            Ok(())
+        }
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        {
+            let _: (String, SignalClientMessage, Option<String>) =
+                (clean_server, handshake, existing_secret);
+            Err(CC_SIG_ERR_GUEST_UNSUPPORTED.to_string())
+        }
+    }
+
+    /// Transmits one [`SignalClientMessage`] over the active native or browser signaling transport.
+    ///
+    /// # Arguments
+    ///
+    /// - `SignalClientMessage` - Outgoing signaling command or relay payload.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), String>` - `Ok(())` when queued on an active connection or error when disconnected.
+    fn send_signal_client_message(&self, msg: SignalClientMessage) -> Result<(), String> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let Self { signal_session, .. } = self;
+            let sent: bool = signal_session
+                .try_borrow()
+                .ok()
+                .and_then(|guard: Ref<'_, Option<SignalMeshSession>>| {
+                    guard
+                        .as_ref()
+                        .map(|sess: &SignalMeshSession| sess.send_message(msg))
+                })
+                .unwrap_or(false);
+            if sent {
+                Ok(())
+            } else {
+                Err(CC_SIG_ERR_NOT_CONNECTED.to_string())
+            }
+        }
+        #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+        {
+            web_signal_send_message(&msg)
+        }
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        {
+            let _: SignalClientMessage = msg;
+            Err(CC_SIG_ERR_GUEST_UNSUPPORTED.to_string())
+        }
+    }
+
+    /// Creates a new distributed multi-agent signaling network (`Direct`, `HubSpoke`, `Mesh`, or `Hybrid`) on the configured signaling server.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Human-readable network display name.
+    /// - `SignalTopologyMode` - Topology mode (`Direct`, `HubSpoke`, `Mesh`, or `Hybrid`).
+    /// - `SignalNodeRole` - Founding member node role (typically `Hub`).
+    /// - `Option<usize>` - Optional maximum member node capacity (`2..=64`).
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), String>` - `Ok(())` when the creation handshake started cleanly.
+    pub fn create_signal_network(
+        &self,
+        name: &str,
+        mode: SignalTopologyMode,
+        role: SignalNodeRole,
+        max_nodes: Option<usize>,
+    ) -> Result<(), String> {
+        let server_url: String = self.get_signal_server_url_input().get_untracked();
+        let clean_server: String = self.set_signaling_server_url(&server_url)?;
+        let (device_id, device_name, workspace_name, direct_endpoints): (
+            String,
+            String,
+            Option<String>,
+            Vec<String>,
+        ) = self.build_local_signal_identity();
+        let clean_name: String = if name.trim().is_empty() {
+            SIGNAL_DEFAULT_NETWORK_NAME.to_string()
+        } else {
+            name.trim().to_string()
+        };
+        let _: bool = self
+            .get_signal_mode_idx()
+            .set_if_changed(signal_topology_mode_index(mode));
+        let _: bool = self
+            .get_signal_role_idx()
+            .set_if_changed(signal_node_role_index(role));
+        let capabilities: Vec<String> = SIGNAL_DEFAULT_CAPABILITIES
+            .iter()
+            .map(|cap: &&str| (*cap).to_string())
+            .collect();
+        let handshake: SignalClientMessage = SignalClientMessage::CreateNetwork {
+            network_name: Some(clean_name),
+            topology_mode: mode,
+            max_nodes,
+            role: Some(role),
+            invite_max_uses: Some(SIGNAL_DEFAULT_INVITE_MAX_USES),
+            invite_ttl_secs: Some(SIGNAL_DEFAULT_INVITE_TTL_SECS),
+            allowed_roles: Vec::new(),
+            device_id,
+            device_name,
+            platform: Some(signal_platform_tag(self.active_device_platform()).to_string()),
+            workspace_name,
+            protocol_version: Some(SIGNAL_PROTOCOL_VERSION.to_string()),
+            public_key: None,
+            capabilities,
+            direct_endpoints,
+        };
+        self.start_signal_transport(&clean_server, handshake, None)
+    }
+
+    /// Joins an existing distributed signaling network using a `XXXX-XXXX` invite code or `euv-agent://signal?...` QR URI.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Invite code (`XXXX-XXXX`) or `euv-agent://signal?...` URI.
+    /// - `SignalNodeRole` - Desired member role in the network.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), String>` - `Ok(())` when the join handshake started cleanly.
+    pub fn join_signal_network(
+        &self,
+        code_or_uri: &str,
+        role: SignalNodeRole,
+    ) -> Result<(), String> {
+        let trimmed: &str = code_or_uri.trim();
+        if trimmed.is_empty() {
+            return Err(CC_SIG_ERR_EMPTY_JOIN_INPUT.to_string());
+        }
+        let (target_server, join_code, network_id, join_secret, effective_role): (
+            String,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            SignalNodeRole,
+        ) = if let Ok(invite) = SignalInviteQrPayload::from_signal_uri(trimmed) {
+            let srv: String = if invite.get_server_url().trim().is_empty() {
+                let current_srv: String = self.get_signal_server_url_input().get_untracked();
+                if current_srv.trim().is_empty() {
+                    DEFAULT_SIGNALING_SERVER_URL.to_string()
+                } else {
+                    current_srv
+                }
+            } else {
+                invite.get_server_url().clone()
+            };
+            let code_opt: Option<String> = if invite.get_join_code().trim().is_empty() {
+                None
+            } else {
+                Some(invite.get_join_code().clone())
+            };
+            let net_opt: Option<String> = if invite.get_network_id().trim().is_empty() {
+                None
+            } else {
+                Some(invite.get_network_id().clone())
+            };
+            let sec_opt: Option<String> = if invite.get_join_secret().trim().is_empty() {
+                None
+            } else {
+                Some(invite.get_join_secret().clone())
+            };
+            let suggested: SignalNodeRole = invite.get_suggested_role().unwrap_or(role);
+            (srv, code_opt, net_opt, sec_opt, suggested)
+        } else if let Some(code) = SignalInviteQrPayload::normalize_join_code(trimmed) {
+            (
+                self.get_signal_server_url_input().get_untracked(),
+                Some(code),
+                None,
+                None,
+                role,
+            )
+        } else {
+            return Err(CC_SIG_ERR_EMPTY_JOIN_INPUT.to_string());
+        };
+        let clean_server: String = self.set_signaling_server_url(&target_server)?;
+        let (device_id, device_name, workspace_name, direct_endpoints): (
+            String,
+            String,
+            Option<String>,
+            Vec<String>,
+        ) = self.build_local_signal_identity();
+        let capabilities: Vec<String> = SIGNAL_DEFAULT_CAPABILITIES
+            .iter()
+            .map(|cap: &&str| (*cap).to_string())
+            .collect();
+        let handshake: SignalClientMessage = SignalClientMessage::JoinNetwork {
+            join_code,
+            network_id,
+            join_secret,
+            role: Some(effective_role),
+            device_id,
+            device_name,
+            platform: Some(signal_platform_tag(self.active_device_platform()).to_string()),
+            workspace_name,
+            protocol_version: Some(SIGNAL_PROTOCOL_VERSION.to_string()),
+            public_key: None,
+            capabilities,
+            direct_endpoints,
+        };
+        self.start_signal_transport(&clean_server, handshake, None)
+    }
+
+    /// Reconnects to a previously persisted distributed signaling network membership using its saved `node_secret`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Saved `network_id` (or empty to reconnect the most recently used saved network).
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), String>` - `Ok(())` when the `Auth` reconnect handshake started cleanly.
+    pub fn reconnect_saved_signal_network(&self, network_id: &str) -> Result<(), String> {
+        let saved: Vec<SavedSignalNetworkProfile> =
+            self.get_signal_saved_networks().get_untracked();
+        let profile: SavedSignalNetworkProfile = if network_id.trim().is_empty() {
+            saved
+                .first()
+                .cloned()
+                .ok_or_else(|| CC_SIG_ERR_NO_SAVED_NETWORK.to_string())?
+        } else {
+            saved
+                .into_iter()
+                .find(|item: &SavedSignalNetworkProfile| {
+                    item.get_network_id().as_str() == network_id.trim()
+                })
+                .ok_or_else(|| CC_SIG_ERR_NO_SAVED_NETWORK.to_string())?
+        };
+        let clean_server: String = self.set_signaling_server_url(profile.get_server_url())?;
+        let capabilities: Vec<String> = SIGNAL_DEFAULT_CAPABILITIES
+            .iter()
+            .map(|cap: &&str| (*cap).to_string())
+            .collect();
+        let handshake: SignalClientMessage = SignalClientMessage::Auth {
+            network_id: profile.get_network_id().clone(),
+            node_id: profile.get_node_id().clone(),
+            secret: profile.get_node_secret().clone(),
+            device_id: profile.get_device_id().clone(),
+            public_key: None,
+            capabilities: Some(capabilities),
+            direct_endpoints: None,
+        };
+        self.start_signal_transport(
+            &clean_server,
+            handshake,
+            Some(profile.get_node_secret().clone()),
+        )
+    }
+
+    /// Requests the active signaling hub to mint a fresh `XXXX-XXXX` invite code and QR payload.
+    ///
+    /// # Arguments
+    ///
+    /// - `SignalNodeRole` - Suggested default role for the minted invite.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), String>` - `Ok(())` when queued on an active signaling connection.
+    pub fn create_signal_invite(&self, default_role: SignalNodeRole) -> Result<(), String> {
+        let network_id: String = self.get_signal_network_id().get_untracked();
+        if network_id.is_empty() {
+            return Err(CC_SIG_ERR_NOT_CONNECTED.to_string());
+        }
+        let _: SignalNodeRole = default_role;
+        self.send_signal_client_message(SignalClientMessage::CreateInvite {
+            network_id,
+            max_uses: Some(SIGNAL_DEFAULT_INVITE_MAX_USES),
+            ttl_secs: Some(SIGNAL_DEFAULT_INVITE_TTL_SECS),
+            allowed_roles: Vec::new(),
+        })
+    }
+
+    /// Requests a fresh live topology graph snapshot (`nodes` + `edges` + `epoch`) from the signaling server.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), String>` - `Ok(())` when queued on an active signaling connection.
+    pub fn query_signal_topology(&self) -> Result<(), String> {
+        let network_id: String = self.get_signal_network_id().get_untracked();
+        if network_id.is_empty() {
+            return Err(CC_SIG_ERR_NOT_CONNECTED.to_string());
+        }
+        self.send_signal_client_message(SignalClientMessage::QueryTopology { network_id })
+    }
+
+    /// Sends a unicast, role-filtered, hub-targeted, or broadcast relay message through the active signaling network.
+    ///
+    /// # Arguments
+    ///
+    /// - `SignalRouteScope` - Target delivery scope.
+    /// - `Option<String>` - Destination `node_id` for unicast relays.
+    /// - `Option<SignalNodeRole>` - Destination role for role-scoped relays.
+    /// - `&str` - Human-readable message body.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), String>` - `Ok(())` when transmitted and logged locally.
+    pub fn send_signal_relay(
+        &self,
+        scope: SignalRouteScope,
+        target_node_id: Option<String>,
+        target_role: Option<SignalNodeRole>,
+        message: &str,
+    ) -> Result<(), String> {
+        let network_id: String = self.get_signal_network_id().get_untracked();
+        if network_id.is_empty() {
+            return Err(CC_SIG_ERR_NOT_CONNECTED.to_string());
+        }
+        let trimmed: &str = message.trim();
+        if trimmed.is_empty() {
+            return Err(CC_SIG_ERR_MISSING_MESSAGE.to_string());
+        }
+        let clean_target: Option<String> = target_node_id
+            .map(|id: String| id.trim().to_string())
+            .filter(|id: &String| !id.is_empty());
+        let target_label: String = match scope {
+            SignalRouteScope::Unicast => clean_target
+                .clone()
+                .unwrap_or_else(|| SIGNAL_TARGET_BROADCAST_LABEL.to_string()),
+            SignalRouteScope::Hub => SIGNAL_TARGET_HUB_LABEL.to_string(),
+            SignalRouteScope::Role => format!(
+                "{SIGNAL_TARGET_ROLE_PREFIX}{}",
+                target_role.unwrap_or(SignalNodeRole::Agent).as_str()
+            ),
+            SignalRouteScope::Broadcast | SignalRouteScope::Multicast => {
+                SIGNAL_TARGET_BROADCAST_LABEL.to_string()
+            }
+        };
+        let self_node_id: String = self.get_signal_self_node_id().get_untracked();
+        let self_role: SignalNodeRole = self.get_signal_self_role().get_untracked();
+        let payload: Value = Self::cc_json_obj([
+            (SIGNAL_PAYLOAD_KEY_TEXT, json!(trimmed)),
+            (SIGNAL_PAYLOAD_KEY_SENDER, json!(self_node_id.clone())),
+        ]);
+        self.send_signal_client_message(SignalClientMessage::Relay {
+            network_id: network_id.clone(),
+            scope,
+            to_node_id: clean_target,
+            to_node_ids: Vec::new(),
+            target_role,
+            msg_id: Some(format!("msg-{}", current_epoch_ms())),
+            correlation_id: None,
+            ttl: Some(4),
+            hop_path: Vec::new(),
+            encoding: None,
+            payload,
+        })?;
+        let mut entry: SignalRelayLogEntry = SignalRelayLogEntry::default();
+        let _: &mut SignalRelayLogEntry = entry
+            .set_network_id(network_id)
+            .set_seq(0)
+            .set_from_node_id(self_node_id)
+            .set_from_role(self_role)
+            .set_scope(scope)
+            .set_target_label(target_label)
+            .set_summary(format!("{SIGNAL_DIR_OUTGOING}: {trimmed}"))
+            .set_timestamp_ms(current_epoch_ms())
+            .set_outbound(true);
+        self.append_signal_relay_log(entry);
+        Ok(())
+    }
+
+    /// Evicts a remote peer node from the active distributed network (hub role only).
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Target member `node_id` to remove.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), String>` - `Ok(())` when the kick command was transmitted.
+    pub fn kick_signal_node(&self, target_node_id: &str) -> Result<(), String> {
+        let network_id: String = self.get_signal_network_id().get_untracked();
+        if network_id.is_empty() {
+            return Err(CC_SIG_ERR_NOT_CONNECTED.to_string());
+        }
+        let target: &str = target_node_id.trim();
+        if target.is_empty() {
+            return Err(CC_SIG_ERR_MISSING_TARGET_NODE.to_string());
+        }
+        self.send_signal_client_message(SignalClientMessage::KickNode {
+            network_id,
+            target_node_id: target.to_string(),
+            reason: None,
+        })
+    }
+
+    /// Cleanly leaves the active distributed signaling network and closes the live WebSocket transport.
+    pub fn leave_signal_network(&self) {
+        let network_id: String = self.get_signal_network_id().get_untracked();
+        if !network_id.is_empty() {
+            let _: Result<(), String> =
+                self.send_signal_client_message(SignalClientMessage::Leave {
+                    network_id,
+                    reason: None,
+                });
+        }
+        self.stop_signal_transport(SIGNAL_STATUS_DISCONNECTED.to_string());
+    }
+
+    /// Permanently closes the active distributed signaling network for all members (hub role only).
+    pub fn close_signal_network(&self) {
+        let network_id: String = self.get_signal_network_id().get_untracked();
+        if !network_id.is_empty() {
+            let _: Result<(), String> =
+                self.send_signal_client_message(SignalClientMessage::CloseNetwork {
+                    network_id,
+                    reason: None,
+                });
+        }
+        self.stop_signal_transport(SIGNAL_STATUS_DISCONNECTED.to_string());
+    }
+
+    /// Cleanly stops any active distributed signaling transport during process shutdown while preserving saved memberships for future reconnect.
+    pub fn stop_signal_session(&self) {
+        self.stop_signal_transport(SIGNAL_STATUS_DISCONNECTED.to_string());
+    }
+
+    /// Stops any active native or browser signaling transport and clears connected state cleanly.
+    ///
+    /// # Arguments
+    ///
+    /// - `String` - Status caption recorded after disconnect.
+    fn stop_signal_transport(&self, notice: String) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let Self { signal_session, .. } = self;
+            if let Ok(mut guard) = signal_session.try_borrow_mut()
+                && let Some(mut sess) = guard.take()
+            {
+                sess.stop();
+            }
+        }
+        #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+        {
+            web_signal_disconnect();
+        }
+        self.on_signal_disconnected(notice);
+    }
+
+    /// Drains non-blocking events from the active native `SignalMeshSession` onto reactive UI signals.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when at least one signaling event updated UI state.
+    pub fn poll_signal_mesh_events(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let events: Vec<SignalClientEvent> = {
+                let Self { signal_session, .. } = self;
+                signal_session
+                    .try_borrow()
+                    .ok()
+                    .and_then(|guard: Ref<'_, Option<SignalMeshSession>>| {
+                        guard.as_ref().map(SignalMeshSession::poll_events)
+                    })
+                    .unwrap_or_default()
+            };
+            if events.is_empty() {
+                return false;
+            }
+            for ev in events.into_iter() {
+                self.apply_signal_client_event(ev);
+            }
+            Context::notify_frame_needed();
+            true
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            false
+        }
+    }
+
+    /// Applies one decoded `SignalServerMessage` (used directly by browser `web_sys::WebSocket` callbacks).
+    ///
+    /// # Arguments
+    ///
+    /// - `SignalServerMessage` - Incoming server protocol frame.
+    #[cfg(any(test, all(target_arch = "wasm32", not(feature = "guest-wasm"))))]
+    pub(crate) fn apply_signal_server_message(&self, msg: SignalServerMessage) {
+        match msg {
+            SignalServerMessage::NetworkCreated {
+                network_id,
+                node_id,
+                node_secret,
+                role,
+                invite,
+                topology,
+            } => {
+                self.apply_signal_client_event(SignalClientEvent::Connected {
+                    network_id,
+                    node_id,
+                    node_secret,
+                    role,
+                    invite: Some(invite),
+                    topology,
+                });
+            }
+            SignalServerMessage::NetworkJoined {
+                network_id,
+                node_id,
+                node_secret,
+                role,
+                topology,
+            } => {
+                self.apply_signal_client_event(SignalClientEvent::Connected {
+                    network_id,
+                    node_id,
+                    node_secret,
+                    role,
+                    invite: None,
+                    topology,
+                });
+            }
+            SignalServerMessage::Authenticated {
+                network_id,
+                node_id,
+                role,
+                topology,
+            } => {
+                self.apply_signal_client_event(SignalClientEvent::Connected {
+                    network_id,
+                    node_id,
+                    node_secret: String::new(),
+                    role,
+                    invite: None,
+                    topology,
+                });
+            }
+            SignalServerMessage::TopologySnapshot { topology }
+            | SignalServerMessage::TopologyUpdated { topology } => {
+                self.apply_signal_client_event(SignalClientEvent::TopologyUpdated(topology));
+            }
+            SignalServerMessage::NodeJoined { epoch, node, .. } => {
+                self.apply_signal_client_event(SignalClientEvent::NodeJoined { epoch, node });
+            }
+            SignalServerMessage::NodeLeft {
+                epoch,
+                node_id,
+                reason,
+                ..
+            } => {
+                self.apply_signal_client_event(SignalClientEvent::NodeLeft {
+                    epoch,
+                    node_id,
+                    reason,
+                });
+            }
+            SignalServerMessage::InviteCreated { invite, .. } => {
+                self.apply_signal_client_event(SignalClientEvent::InviteCreated(invite));
+            }
+            SignalServerMessage::Relay {
+                network_id,
+                seq,
+                scope,
+                from_node_id,
+                from_role,
+                from_device_id,
+                server_ts_ms,
+                ttl,
+                hop_path,
+                msg_id,
+                correlation_id,
+                payload,
+                ..
+            } => {
+                self.apply_signal_client_event(SignalClientEvent::RelayReceived {
+                    network_id,
+                    seq,
+                    scope,
+                    from_node_id,
+                    from_role,
+                    from_device_id,
+                    server_ts_ms,
+                    ttl,
+                    hop_path,
+                    msg_id,
+                    correlation_id,
+                    payload,
+                });
+            }
+            SignalServerMessage::NetworkClosed { network_id, reason } => {
+                self.apply_signal_client_event(SignalClientEvent::NetworkClosed {
+                    network_id,
+                    reason,
+                });
+            }
+            SignalServerMessage::Error { code, message, .. } => {
+                self.apply_signal_client_event(SignalClientEvent::Error { code, message });
+            }
+            _ => {}
+        }
+    }
+
+    /// Applies one high-level [`SignalClientEvent`] onto reactive signals, QR code matrices, and persisted memberships.
+    ///
+    /// # Arguments
+    ///
+    /// - `SignalClientEvent` - Incoming signaling lifecycle or relay event.
+    #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+    fn apply_signal_client_event(&self, event: SignalClientEvent) {
+        match event {
+            SignalClientEvent::Connected {
+                network_id,
+                node_id,
+                node_secret,
+                role,
+                invite,
+                topology,
+            } => {
+                let net_name: String = topology
+                    .try_get_network_name()
+                    .clone()
+                    .filter(|s: &String| !s.trim().is_empty())
+                    .unwrap_or_else(|| network_id.clone());
+                let mode: SignalTopologyMode = topology.get_topology_mode();
+                let _: bool = self.get_signal_connected().set_if_changed(true);
+                let _: bool = self
+                    .get_signal_network_id()
+                    .set_if_changed(network_id.clone());
+                let _: bool = self
+                    .get_signal_network_name()
+                    .set_if_changed(net_name.clone());
+                let _: bool = self
+                    .get_signal_self_node_id()
+                    .set_if_changed(node_id.clone());
+                let _: bool = self.get_signal_self_role().set_if_changed(role);
+                let _: bool = self
+                    .get_signal_mode_idx()
+                    .set_if_changed(signal_topology_mode_index(mode));
+                let _: bool = self.get_signal_topology().set(Some(topology.clone()));
+                if let Some(inv) = invite.as_ref() {
+                    self.update_signal_invite_qr(inv, &network_id, &net_name, mode);
+                }
+                let notice: String = format!(
+                    "{SIGNAL_STATUS_CONNECTED_PREFIX}{net_name} ({}, {} node(s))",
+                    mode.as_str(),
+                    topology.get_nodes().len()
+                );
+                let _: bool = self
+                    .get_signal_status_notice()
+                    .set_if_changed(notice.clone());
+                self.push_log(LogLevel::Info, LOG_SRC_SIGNAL, notice);
+                if !node_secret.is_empty() {
+                    let resolved_device_id: String = topology
+                        .find_node(&node_id)
+                        .map(|node: &SignalNodeInfo| {
+                            node.get_metadata().get_device_id().trim().to_string()
+                        })
+                        .filter(|id: &String| !id.is_empty())
+                        .unwrap_or_else(|| self.build_local_signal_identity().0);
+                    self.upsert_saved_signal_network(
+                        (&network_id, &net_name, mode),
+                        (&node_id, &node_secret, &resolved_device_id, role),
+                        invite.as_ref(),
+                    );
+                }
+            }
+            SignalClientEvent::TopologyUpdated(topology) => {
+                let _: bool = self
+                    .get_signal_mode_idx()
+                    .set_if_changed(signal_topology_mode_index(topology.get_topology_mode()));
+                let _: bool = self.get_signal_topology().set(Some(topology));
+            }
+            SignalClientEvent::NodeJoined { node, .. } => {
+                let notice: String = format!(
+                    "{SIGNAL_STATUS_NODE_JOINED_PREFIX}{} ({})",
+                    node.get_metadata().get_device_name(),
+                    node.get_role().as_str()
+                );
+                let _: bool = self
+                    .get_signal_status_notice()
+                    .set_if_changed(notice.clone());
+                self.push_log(LogLevel::Info, LOG_SRC_SIGNAL, notice);
+                let _: Result<(), String> = self.query_signal_topology();
+            }
+            SignalClientEvent::NodeLeft {
+                node_id, reason, ..
+            } => {
+                let notice: String =
+                    format!("{SIGNAL_STATUS_NODE_LEFT_PREFIX}{node_id} ({reason})");
+                let _: bool = self
+                    .get_signal_status_notice()
+                    .set_if_changed(notice.clone());
+                self.push_log(LogLevel::Info, LOG_SRC_SIGNAL, notice);
+                let _: Result<(), String> = self.query_signal_topology();
+            }
+            SignalClientEvent::InviteCreated(inv) => {
+                let network_id: String = self.get_signal_network_id().get_untracked();
+                let net_name: String = self.get_signal_network_name().get_untracked();
+                let mode: SignalTopologyMode = self
+                    .get_signal_topology()
+                    .get_untracked()
+                    .map(|topo: SignalTopologySnapshot| topo.get_topology_mode())
+                    .unwrap_or(SignalTopologyMode::Mesh);
+                self.update_signal_invite_qr(&inv, &network_id, &net_name, mode);
+                let notice: String =
+                    format!("{SIGNAL_STATUS_INVITE_PREFIX}{}", inv.get_join_code());
+                let _: bool = self
+                    .get_signal_status_notice()
+                    .set_if_changed(notice.clone());
+                self.push_log(LogLevel::Info, LOG_SRC_SIGNAL, notice);
+            }
+            SignalClientEvent::RelayReceived {
+                network_id,
+                seq,
+                scope,
+                from_node_id,
+                from_role,
+                server_ts_ms,
+                payload,
+                ..
+            } => {
+                let summary: String = summarize_signal_relay_payload(&payload);
+                let formatted: String = format!("{SIGNAL_DIR_INCOMING}: {summary}");
+                let mut entry: SignalRelayLogEntry = SignalRelayLogEntry::default();
+                let _: &mut SignalRelayLogEntry = entry
+                    .set_network_id(network_id)
+                    .set_seq(seq)
+                    .set_from_node_id(from_node_id.clone())
+                    .set_from_role(from_role)
+                    .set_scope(scope)
+                    .set_target_label(scope.as_str().to_string())
+                    .set_summary(formatted)
+                    .set_timestamp_ms(server_ts_ms)
+                    .set_outbound(false);
+                self.append_signal_relay_log(entry);
+                let notify_body: String = format!("{from_node_id}: {summary}");
+                let _: bool = SystemCapabilities::notify_progress(
+                    AGENT_SIGNAL_NOTIFICATION_ID,
+                    SIGNAL_NOTIFY_TITLE_RELAY,
+                    &notify_body,
+                    None,
+                    false,
+                    Some(AGENT_DEEP_LINK_PEER),
+                );
+                self.show_clickable_notice(notify_body.clone(), AGENT_DEEP_LINK_PEER);
+                self.push_log(LogLevel::Info, LOG_SRC_SIGNAL, notify_body);
+            }
+            SignalClientEvent::NetworkClosed { reason, .. } => {
+                let notice: String = format!("{SIGNAL_STATUS_CLOSED_PREFIX}{reason}");
+                self.on_signal_disconnected(notice);
+            }
+            SignalClientEvent::Error { code, message } => {
+                let notice: String = format!("{SIGNAL_STATUS_ERROR_PREFIX}{code}: {message}");
+                let _: bool = self
+                    .get_signal_status_notice()
+                    .set_if_changed(notice.clone());
+                self.push_log(LogLevel::Warn, LOG_SRC_SIGNAL, notice);
+            }
+            SignalClientEvent::Disconnected(reason) => {
+                self.on_signal_disconnected(reason);
+            }
+        }
+    }
+
+    /// Updates reactive invite code, shareable `euv-agent://signal?...` QR URI, and rendered QR matrix.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SignalInviteInfo` - Newly received invite credentials.
+    /// - `&str` - Active network identifier.
+    /// - `&str` - Active network display name.
+    /// - `SignalTopologyMode` - Active network topology mode.
+    #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+    fn update_signal_invite_qr(
+        &self,
+        invite: &SignalInviteInfo,
+        network_id: &str,
+        network_name: &str,
+        mode: SignalTopologyMode,
+    ) {
+        let server_url: String = self.get_signal_server_url_input().get_untracked();
+        let mut qr_payload: SignalInviteQrPayload = SignalInviteQrPayload::default();
+        let _: &mut SignalInviteQrPayload = qr_payload
+            .set_version(SIGNAL_QR_PAYLOAD_VERSION)
+            .set_server_url(server_url)
+            .set_join_code(invite.get_join_code().clone())
+            .set_network_id(network_id.to_string())
+            .set_join_secret(invite.get_join_secret().clone())
+            .set_topology_mode(mode)
+            .set_network_name(network_name.to_string())
+            .set_suggested_role(Some(SignalNodeRole::Agent));
+        let uri: String = qr_payload.to_signal_uri();
+        let matrix: Option<QrCodeMatrix> = QrCodeMatrix::encode(&uri).ok();
+        let _: bool = self
+            .get_signal_join_code()
+            .set_if_changed(invite.get_join_code().clone());
+        let _: bool = self.get_signal_invite_qr_uri().set_if_changed(uri);
+        let _: bool = self.get_signal_invite_qr_matrix().set(matrix);
+    }
+
+    /// Upserts one joined or created distributed signaling network into persisted storage.
+    ///
+    /// # Arguments
+    ///
+    /// - `(&str, &str, SignalTopologyMode)` - Tuple of `(network_id, network_name, topology_mode)`.
+    /// - `(&str, &str, &str, SignalNodeRole)` - Tuple of `(node_id, node_secret, device_id, role)`.
+    /// - `Option<&SignalInviteInfo>` - Optional latest invite metadata.
+    #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+    fn upsert_saved_signal_network(
+        &self,
+        network: (&str, &str, SignalTopologyMode),
+        member: (&str, &str, &str, SignalNodeRole),
+        invite: Option<&SignalInviteInfo>,
+    ) {
+        let (network_id, network_name, mode): (&str, &str, SignalTopologyMode) = network;
+        let (node_id, node_secret, device_id, role): (&str, &str, &str, SignalNodeRole) = member;
+        let server_url: String = self.get_signal_server_url_input().get_untracked();
+        let mut profiles: Vec<SavedSignalNetworkProfile> =
+            self.get_signal_saved_networks().get_untracked();
+        profiles.retain(|item: &SavedSignalNetworkProfile| {
+            item.get_network_id().as_str() != network_id
+        });
+        let mut entry: SavedSignalNetworkProfile = SavedSignalNetworkProfile::default();
+        let _: &mut SavedSignalNetworkProfile = entry
+            .set_network_id(network_id.to_string())
+            .set_network_name(network_name.to_string())
+            .set_server_url(server_url)
+            .set_topology_mode(mode)
+            .set_node_id(node_id.to_string())
+            .set_node_secret(node_secret.to_string())
+            .set_role(role)
+            .set_device_id(device_id.to_string())
+            .set_updated_at_epoch_secs(current_epoch_secs());
+        if let Some(inv) = invite {
+            let _: &mut SavedSignalNetworkProfile = entry
+                .set_last_join_code(inv.get_join_code().clone())
+                .set_last_join_secret(inv.get_join_secret().clone());
+        }
+        profiles.insert(0, entry);
+        let _: bool = self.get_signal_saved_networks().set(profiles);
+        self.persist_signal_saved_networks();
+    }
+
+    /// Persists the current `signal_saved_networks` list to `signal_networks.json` or browser `localStorage`.
+    #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+    fn persist_signal_saved_networks(&self) {
+        if self.is_headless_isolated() {
+            return;
+        }
+        #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+        let store: SignalNetworkStore = SignalNetworkStore::new(
+            SIGNAL_NETWORK_STORE_VERSION,
+            self.get_signal_saved_networks().get_untracked(),
+        );
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let path: PathBuf = {
+                let Self {
+                    persistent_paths, ..
+                } = self;
+                resolve_signal_store_path(&persistent_paths.borrow().client_config_path)
+            };
+            let _: Result<(), String> = SignalMeshClient::save_signal_networks(&path, &store);
+        }
+        #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+        {
+            web_save_signal_network_store(&store);
+        }
+    }
+
+    /// Appends one relay entry to the bounded reactive signaling relay log.
+    ///
+    /// # Arguments
+    ///
+    /// - `SignalRelayLogEntry` - New incoming or outgoing relay record.
+    fn append_signal_relay_log(&self, entry: SignalRelayLogEntry) {
+        let mut log: Vec<SignalRelayLogEntry> = self.get_signal_relay_log().get_untracked();
+        log.push(entry);
+        if log.len() > SIGNAL_MAX_RELAY_LOG_ENTRIES {
+            let excess: usize = log.len() - SIGNAL_MAX_RELAY_LOG_ENTRIES;
+            let _: Vec<SignalRelayLogEntry> = log.drain(..excess).collect();
+        }
+        let _: bool = self.get_signal_relay_log().set(log);
+    }
+
+    /// Records a signaling transport error notice without dropping persisted profiles.
+    ///
+    /// # Arguments
+    ///
+    /// - `String` - Transport error diagnostic.
+    #[cfg(any(test, all(target_arch = "wasm32", not(feature = "guest-wasm"))))]
+    pub(crate) fn on_signal_transport_error(&self, err: String) {
+        let notice: String = format!("{SIGNAL_STATUS_ERROR_PREFIX}{err}");
+        let _: bool = self
+            .get_signal_status_notice()
+            .set_if_changed(notice.clone());
+        self.push_log(LogLevel::Warn, LOG_SRC_SIGNAL, notice);
+    }
+
+    /// Marks the active distributed signaling session disconnected and clears ephemeral live topology state.
+    ///
+    /// # Arguments
+    ///
+    /// - `String` - Human-readable disconnect notice.
+    pub(crate) fn on_signal_disconnected(&self, reason: String) {
+        let _: bool = self.get_signal_connected().set_if_changed(false);
+        let _: bool = self.get_signal_status_notice().set_if_changed(reason);
+        let _: bool = self.get_signal_topology().set(None);
+    }
+
+    /// Builds a structured JSON snapshot of the distributed signaling mesh state for LLM client-control tools.
+    ///
+    /// # Returns
+    ///
+    /// - `Value` - Structured JSON object describing connection state, server URL, topology, invite, and saved networks.
+    #[must_use]
+    pub fn signal_status_json(&self) -> Value {
+        let topo: Option<SignalTopologySnapshot> = self.get_signal_topology().get_untracked();
+        let (mode_str, node_count, edge_count, nodes_val, edges_val): (
+            String,
+            usize,
+            usize,
+            Value,
+            Value,
+        ) = match topo {
+            Some(snap) => (
+                snap.get_topology_mode().as_str().to_string(),
+                snap.get_nodes().len(),
+                snap.get_edges().len(),
+                json!(snap.get_nodes()),
+                json!(snap.get_edges()),
+            ),
+            None => (
+                signal_topology_mode_from_index(self.get_signal_mode_idx().get_untracked())
+                    .as_str()
+                    .to_string(),
+                0,
+                0,
+                json!(Vec::<SignalNodeInfo>::new()),
+                json!(Vec::<SignalTopologyEdge>::new()),
+            ),
+        };
+        Self::cc_json_obj([
+            (
+                CC_SIG_KEY_CONNECTED,
+                json!(self.get_signal_connected().get_untracked()),
+            ),
+            (
+                CC_SIG_KEY_SERVER_URL,
+                json!(self.get_signal_server_url_input().get_untracked()),
+            ),
+            (
+                CC_SIG_KEY_NETWORK_ID,
+                json!(self.get_signal_network_id().get_untracked()),
+            ),
+            (
+                CC_SIG_KEY_NETWORK_NAME,
+                json!(self.get_signal_network_name().get_untracked()),
+            ),
+            (
+                CC_SIG_KEY_JOIN_CODE,
+                json!(self.get_signal_join_code().get_untracked()),
+            ),
+            (CC_SIG_KEY_TOPOLOGY_MODE, json!(mode_str)),
+            (
+                CC_SIG_KEY_NODE_ID,
+                json!(self.get_signal_self_node_id().get_untracked()),
+            ),
+            (
+                CC_SIG_KEY_ROLE,
+                json!(self.get_signal_self_role().get_untracked().as_str()),
+            ),
+            (CC_SIG_KEY_NODE_COUNT, json!(node_count)),
+            (CC_SIG_KEY_EDGE_COUNT, json!(edge_count)),
+            (CC_SIG_KEY_NODES, nodes_val),
+            (CC_SIG_KEY_EDGES, edges_val),
+            (
+                CC_SIG_KEY_QR_URI,
+                json!(self.get_signal_invite_qr_uri().get_untracked()),
+            ),
+            (
+                CC_SIG_KEY_SAVED_NETWORKS,
+                json!(self.get_signal_saved_networks().get_untracked().len()),
+            ),
+            (
+                CC_SIG_KEY_RELAY_LOG,
+                json!(self.get_signal_relay_log().get_untracked().len()),
+            ),
+        ])
     }
 }
 

@@ -5839,6 +5839,111 @@ pub const I18N_KEY_RUNTIME_ERR_SUBAGENT_NO_MODEL: &str = "runtime_err.subagent_n
 /// Translation catalog key for `runtime_err.subagent_not_found`.
 pub const I18N_KEY_RUNTIME_ERR_SUBAGENT_NOT_FOUND: &str = "runtime_err.subagent_not_found";
 
+/// Translation catalog key for `settings.hot_update_url_label`.
+pub const I18N_KEY_SETTINGS_HOT_UPDATE_URL_LABEL: &str = "settings.hot_update_url_label";
+
+/// Translation catalog key for `signal.sec_title`.
+pub const I18N_KEY_SIGNAL_SEC_TITLE: &str = "signal.sec_title";
+
+/// Translation catalog key for `signal.sec_sub`.
+pub const I18N_KEY_SIGNAL_SEC_SUB: &str = "signal.sec_sub";
+
+/// Translation catalog key for `signal.field_server`.
+pub const I18N_KEY_SIGNAL_FIELD_SERVER: &str = "signal.field_server";
+
+/// Translation catalog key for `signal.field_network_name`.
+pub const I18N_KEY_SIGNAL_FIELD_NETWORK_NAME: &str = "signal.field_network_name";
+
+/// Translation catalog key for `signal.field_topology`.
+pub const I18N_KEY_SIGNAL_FIELD_TOPOLOGY: &str = "signal.field_topology";
+
+/// Translation catalog key for `signal.field_role`.
+pub const I18N_KEY_SIGNAL_FIELD_ROLE: &str = "signal.field_role";
+
+/// Translation catalog key for `signal.field_join_code`.
+pub const I18N_KEY_SIGNAL_FIELD_JOIN_CODE: &str = "signal.field_join_code";
+
+/// Translation catalog key for `signal.field_relay_msg`.
+pub const I18N_KEY_SIGNAL_FIELD_RELAY_MSG: &str = "signal.field_relay_msg";
+
+/// Translation catalog key for `signal.field_relay_target`.
+pub const I18N_KEY_SIGNAL_FIELD_RELAY_TARGET: &str = "signal.field_relay_target";
+
+/// Translation catalog key for `signal.mode_direct`.
+pub const I18N_KEY_SIGNAL_MODE_DIRECT: &str = "signal.mode_direct";
+
+/// Translation catalog key for `signal.mode_hub_spoke`.
+pub const I18N_KEY_SIGNAL_MODE_HUB_SPOKE: &str = "signal.mode_hub_spoke";
+
+/// Translation catalog key for `signal.mode_mesh`.
+pub const I18N_KEY_SIGNAL_MODE_MESH: &str = "signal.mode_mesh";
+
+/// Translation catalog key for `signal.mode_hybrid`.
+pub const I18N_KEY_SIGNAL_MODE_HYBRID: &str = "signal.mode_hybrid";
+
+/// Translation catalog key for `signal.role_hub`.
+pub const I18N_KEY_SIGNAL_ROLE_HUB: &str = "signal.role_hub";
+
+/// Translation catalog key for `signal.role_agent`.
+pub const I18N_KEY_SIGNAL_ROLE_AGENT: &str = "signal.role_agent";
+
+/// Translation catalog key for `signal.role_worker`.
+pub const I18N_KEY_SIGNAL_ROLE_WORKER: &str = "signal.role_worker";
+
+/// Translation catalog key for `signal.role_controller`.
+pub const I18N_KEY_SIGNAL_ROLE_CONTROLLER: &str = "signal.role_controller";
+
+/// Translation catalog key for `signal.role_relay`.
+pub const I18N_KEY_SIGNAL_ROLE_RELAY: &str = "signal.role_relay";
+
+/// Translation catalog key for `signal.btn_create`.
+pub const I18N_KEY_SIGNAL_BTN_CREATE: &str = "signal.btn_create";
+
+/// Translation catalog key for `signal.btn_join`.
+pub const I18N_KEY_SIGNAL_BTN_JOIN: &str = "signal.btn_join";
+
+/// Translation catalog key for `signal.btn_mint_invite`.
+pub const I18N_KEY_SIGNAL_BTN_MINT_INVITE: &str = "signal.btn_mint_invite";
+
+/// Translation catalog key for `signal.btn_refresh_topology`.
+pub const I18N_KEY_SIGNAL_BTN_REFRESH_TOPOLOGY: &str = "signal.btn_refresh_topology";
+
+/// Translation catalog key for `signal.btn_send_relay`.
+pub const I18N_KEY_SIGNAL_BTN_SEND_RELAY: &str = "signal.btn_send_relay";
+
+/// Translation catalog key for `signal.btn_leave`.
+pub const I18N_KEY_SIGNAL_BTN_LEAVE: &str = "signal.btn_leave";
+
+/// Translation catalog key for `signal.btn_close_network`.
+pub const I18N_KEY_SIGNAL_BTN_CLOSE_NETWORK: &str = "signal.btn_close_network";
+
+/// Translation catalog key for `signal.btn_reconnect`.
+pub const I18N_KEY_SIGNAL_BTN_RECONNECT: &str = "signal.btn_reconnect";
+
+/// Translation catalog key for `signal.btn_kick`.
+pub const I18N_KEY_SIGNAL_BTN_KICK: &str = "signal.btn_kick";
+
+/// Translation catalog key for `signal.topology_title`.
+pub const I18N_KEY_SIGNAL_TOPOLOGY_TITLE: &str = "signal.topology_title";
+
+/// Translation catalog key for `signal.topology_empty`.
+pub const I18N_KEY_SIGNAL_TOPOLOGY_EMPTY: &str = "signal.topology_empty";
+
+/// Translation catalog key for `signal.saved_title`.
+pub const I18N_KEY_SIGNAL_SAVED_TITLE: &str = "signal.saved_title";
+
+/// Translation catalog key for `signal.members_title`.
+pub const I18N_KEY_SIGNAL_MEMBERS_TITLE: &str = "signal.members_title";
+
+/// Translation catalog key for `signal.relay_log_title`.
+pub const I18N_KEY_SIGNAL_RELAY_LOG_TITLE: &str = "signal.relay_log_title";
+
+/// Translation catalog key for `signal.status_connected`.
+pub const I18N_KEY_SIGNAL_STATUS_CONNECTED: &str = "signal.status_connected";
+
+/// Translation catalog key for `signal.status_disconnected`.
+pub const I18N_KEY_SIGNAL_STATUS_DISCONNECTED: &str = "signal.status_disconnected";
+
 /// Template placeholder token for `action`.
 pub const I18N_PH_ACTION: &str = "{action}";
 

@@ -21,4 +21,6 @@ thread_local! {
     pub(crate) static WEB_AUDIO_UNLOCK_STATE: RefCell<WebAudioGestureUnlockState> = RefCell::new(WebAudioGestureUnlockState::default());
     /// Active browser `MediaRecorder` state for in-browser Cohere Transcribe 2.0 Nano dictation.
     pub(crate) static WEB_COHERE_MIC_STATE: RefCell<WebCohereMicState> = RefCell::new(WebCohereMicState::default());
+    /// Active browser `WebSocket` state for distributed `euv-signal/v2` multi-agent signaling.
+    pub(crate) static WEB_SIGNAL_WS_STATE: RefCell<WebSignalWsState> = RefCell::new(WebSignalWsState::default());
 }

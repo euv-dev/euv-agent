@@ -190,6 +190,12 @@ pub const ALLOWED_SANDBOX_MODES: [&str; 5] = [
     "disabled",
 ];
 
+/// Default logical project name configured for matching-URL CLI hot updates.
+pub const DEFAULT_HOT_UPDATE_PROJECT: &str = "euv-agent";
+
+/// Default channel name configured for matching-URL CLI hot updates.
+pub const DEFAULT_HOT_UPDATE_CHANNEL: &str = "dev";
+
 pub(crate) const LOCALE_LOWER_ZH_TW: &str = "zh-tw";
 pub(crate) const LOCALE_LOWER_ZH_HK: &str = "zh-hk";
 pub(crate) const LOCALE_LOWER_ZH_MO: &str = "zh-mo";

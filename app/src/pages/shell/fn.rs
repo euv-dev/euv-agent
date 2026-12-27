@@ -5336,12 +5336,15 @@ pub(crate) fn mount_center_stage(
         vec![child]
     };
     let export_notice_sig: Signal<String> = state.get_export_notice();
+    let export_notice_target_sig: Signal<String> = state.get_export_notice_target();
     let st_export_notice: AgentClientState = state.clone();
     let build_export_notice = move || -> Vec<NodeId> {
         let notice_text: String = export_notice_sig.get();
+        let target_uri: String = export_notice_target_sig.get();
         if notice_text.is_empty() {
             return Vec::new();
         }
+        let has_target: bool = !target_uri.trim().is_empty();
         let live_tok: ThemeTokens = UiThemeState::use_live_tokens(init_tok);
         let lp: ThemePalette = live_tok.get_palette();
         let lg: ThemeGeometry = live_tok.get_geometry();
@@ -5383,6 +5386,24 @@ pub(crate) fn mount_center_stage(
             live_tok,
             on_dismiss,
         );
+        let body_cursor: CursorIcon = if has_target {
+            CursorIcon::Pointer
+        } else {
+            CursorIcon::Default
+        };
+        let body_row_style: Style = style! {
+            Flex::Direction(FlexDirection::Row)
+            Flex::AlignItems(AlignItems::Center)
+            Space::Gap(Length::Number(SPACE_XS))
+            Flex::Grow(FlexFactor::One)
+            Flex::Shrink(FlexFactor::One)
+            Width::Min(Length::Number(0.0))
+            Interact::Cursor(body_cursor)
+        };
+        let st_jump: AgentClientState = st_export_notice.clone();
+        let on_jump = move |_: &Event| {
+            let _: bool = st_jump.activate_export_notice_target();
+        };
         let bar_style: Style = style! {
             Width::Size(Length::Percent(100.0))
             Flex::Direction(FlexDirection::Row)
@@ -5393,17 +5414,40 @@ pub(crate) fn mount_center_stage(
             Paint::Border(Border::new(SHELL_WORKSPACE_BORDER_PX, lp.get_border()))
             Flex::Shrink(FlexFactor::None)
         };
+        let body_node: NodeId = if has_target {
+            view! {
+                row {
+                    style: body_row_style
+                    on_click: on_jump
+                    canvas {
+                        style: icon_style
+                        painter: paint_check
+                    }
+                    text {
+                        style: txt_style
+                        { notice_text }
+                    }
+                }
+            }
+        } else {
+            view! {
+                row {
+                    style: body_row_style
+                    canvas {
+                        style: icon_style
+                        painter: paint_check
+                    }
+                    text {
+                        style: txt_style
+                        { notice_text }
+                    }
+                }
+            }
+        };
         let bar: NodeId = view! {
             row {
                 style: bar_style
-                canvas {
-                    style: icon_style
-                    painter: paint_check
-                }
-                text {
-                    style: txt_style
-                    { notice_text }
-                }
+                { body_node }
                 { close_btn }
             }
         };
@@ -5740,7 +5784,7 @@ fn mount_export_modal_body(state: &AgentClientState, tokens: ThemeTokens) -> Nod
                 let _: bool = Context::current().copy_to_clipboard(&payload_click);
                 let _: bool = copied_sig.set_if_changed(true);
                 let msg: String = t(cur_loc, I18N_KEY_EXPORT_COPIED_NOTICE).to_string();
-                let _: bool = st_copy_click.get_export_notice().set(msg.clone());
+                st_copy_click.show_plain_notice(msg.clone());
                 let _: bool = st_copy_click.get_status_banner().set_if_changed(msg);
             };
             let btn: NodeId = view! {
@@ -7592,6 +7636,7 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
     let st_life_bg: AgentClientState = state.clone();
     let st_life_inact: AgentClientState = state.clone();
     let st_life_term: AgentClientState = state.clone();
+    let st_deep_link: AgentClientState = state.clone();
     let (global_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         let _: SystemEventSubscription = SystemEventSubscription::on_background(move || {
             st_life_bg.flush_persistent_state_for_lifecycle();
@@ -7601,6 +7646,9 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
         });
         let _: SystemEventSubscription = SystemEventSubscription::on_terminate(move || {
             st_life_term.flush_persistent_state_for_lifecycle();
+        });
+        let _: SystemEventSubscription = SystemEventSubscription::on_deep_link(move |uri: &str| {
+            let _: bool = st_deep_link.navigate_from_deep_link(uri);
         });
         let _: Effect = on!(WorkspaceNoticeEvent => move |ev: &WorkspaceNoticeEvent| {
             let mut next: WorkspaceRuntimeStore = runtime_store_sig.get_untracked();

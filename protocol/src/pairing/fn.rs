@@ -216,12 +216,23 @@ pub(crate) fn parse_euv_agent_qr_protocol(raw: &str) -> Result<EuvAgentQrProtoco
         let envelope: FullConfigTransferEnvelope = decode_config_inline_qr_uri(trimmed)?;
         return Ok(EuvAgentQrProtocol::FullConfigSyncInline(Box::new(envelope)));
     }
+    if trimmed.starts_with(UNIFIED_QR_SIGNAL_PREFIX) {
+        let invite: SignalInviteQrPayload = SignalInviteQrPayload::from_signal_uri(trimmed)?;
+        return Ok(EuvAgentQrProtocol::DistributedSignalInvite(invite));
+    }
     if trimmed.starts_with(UNIFIED_QR_PAIR_PREFIX)
         || trimmed.starts_with(PAIR_URI_SCHEME)
         || trimmed.starts_with('{')
     {
         let payload: PeerPairingPayload = PeerPairingPayload::from_pairing_uri(trimmed)?;
         return Ok(EuvAgentQrProtocol::RemoteControlPair(payload));
+    }
+    if let Some(norm_code) = SignalInviteQrPayload::normalize_join_code(trimmed) {
+        let mut invite: SignalInviteQrPayload = SignalInviteQrPayload::default();
+        let _: &mut SignalInviteQrPayload = invite
+            .set_server_url(String::new())
+            .set_join_code(norm_code);
+        return Ok(EuvAgentQrProtocol::DistributedSignalInvite(invite));
     }
     Err(ERR_UNIFIED_QR_UNSUPPORTED_SCHEME.to_string())
 }

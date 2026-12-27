@@ -532,6 +532,7 @@ impl ClientControlAction {
                 | TOOL_CLIENT_SESSION_CONTROL
                 | TOOL_CLIENT_EXTENSIONS
                 | TOOL_CLIENT_UI
+                | TOOL_CLIENT_SIGNAL_MESH
         )
     }
 
@@ -587,6 +588,7 @@ impl ClientControlAction {
             Self::SessionControl { .. } => TOOL_CLIENT_SESSION_CONTROL,
             Self::ExtensionsControl { .. } => TOOL_CLIENT_EXTENSIONS,
             Self::UiControl { .. } => TOOL_CLIENT_UI,
+            Self::SignalMeshControl { .. } => TOOL_CLIENT_SIGNAL_MESH,
         }
     }
 
@@ -913,6 +915,35 @@ impl ClientControlAction {
                     op,
                     overlay,
                     settings_tab,
+                })
+            }
+            TOOL_CLIENT_SIGNAL_MESH => {
+                let op: String = Self::require_non_empty_str(&obj, CC_KEY_OP)?;
+                let server_url: Option<String> = Self::opt_non_empty_str(&obj, CC_KEY_SERVER_URL);
+                let topology_mode: Option<String> =
+                    Self::opt_non_empty_str(&obj, CC_KEY_TOPOLOGY_MODE);
+                let network_name: Option<String> =
+                    Self::opt_non_empty_str(&obj, CC_KEY_NETWORK_NAME);
+                let role: Option<String> = Self::opt_non_empty_str(&obj, CC_KEY_ROLE);
+                let max_nodes: Option<usize> = Self::opt_usize(&obj, CC_KEY_MAX_NODES)?;
+                let join_code: Option<String> = Self::opt_non_empty_str(&obj, CC_KEY_JOIN_CODE);
+                let scope: Option<String> = Self::opt_non_empty_str(&obj, CC_KEY_SCOPE);
+                let target_node_id: Option<String> =
+                    Self::opt_non_empty_str(&obj, CC_KEY_TARGET_NODE_ID);
+                let target_role: Option<String> = Self::opt_non_empty_str(&obj, CC_KEY_TARGET_ROLE);
+                let message: Option<String> = Self::opt_non_empty_str(&obj, CC_KEY_MESSAGE);
+                Ok(Self::SignalMeshControl {
+                    op,
+                    server_url,
+                    topology_mode,
+                    network_name,
+                    role,
+                    max_nodes,
+                    join_code,
+                    scope,
+                    target_node_id,
+                    target_role,
+                    message,
                 })
             }
             other => Err(format!("unknown client control tool `{other}`")),

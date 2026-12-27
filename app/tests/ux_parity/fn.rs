@@ -1863,6 +1863,38 @@ fn schedules_view_renders_run_history_records_cleanly_without_anomalies() {
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }
 
+fn find_visible_exact_text_bounds_in_subtree(
+    app: &App,
+    root_id: NodeId,
+    exact: &str,
+) -> Option<(NodeId, Rect)> {
+    app.get_scene().with_read(
+        |tree: &SceneTree| -> Option<(NodeId, Rect)> {
+            let mut stack: Vec<NodeId> = vec![root_id];
+            while let Some(nid) = stack.pop() {
+                if let Some(node) = tree.get_node(nid)
+                    && node.get_alive()
+                    && tree.is_node_visible(nid)
+                {
+                    if let NodeKind::Text(txt) = node.get_kind()
+                        && txt == exact
+                        && let Some(bounds) = tree.node_screen_bounds(nid)
+                        && bounds.get_width() > 0.0
+                        && bounds.get_height() > 0.0
+                    {
+                        return Some((nid, bounds));
+                    }
+                    for child_id in tree.children_iter(nid) {
+                        stack.push(child_id);
+                    }
+                }
+            }
+            None
+        },
+        None,
+    )
+}
+
 fn find_visible_exact_text_bounds(app: &App, exact: &str) -> Option<(NodeId, Rect)> {
     app.get_scene().with_read(
         |tree: &SceneTree| -> Option<(NodeId, Rect)> {
@@ -2460,10 +2492,16 @@ fn sidebar_pinned_plugins_sort_in_lexicographical_order_across_locales() {
             .then_with(|| lhs.cmp(rhs))
     });
     assert_eq!(en_titles, en_expected);
+    let (en_nav_id, _): (NodeId, Rect) = find_node_id_and_bounds_by_a11y(
+        &app,
+        t(AppLocale::En, I18N_KEY_HISTORY_A11Y_WORKSPACE_SCROLL),
+    )
+    .expect("workspace sidebar scroll container must be visible");
     let mut prev_en_y: f32 = f32::NEG_INFINITY;
     for title in en_titles.iter() {
-        let (_, rect): (NodeId, Rect) = find_visible_exact_text_bounds(&app, title.as_str())
-            .expect("pinned plugin title must be visible in sidebar");
+        let (_, rect): (NodeId, Rect) =
+            find_visible_exact_text_bounds_in_subtree(&app, en_nav_id, title.as_str())
+                .expect("pinned plugin title must be visible in sidebar");
         assert!(
             rect.get_y() > prev_en_y,
             "sidebar plugin '{title}' must render in lexicographical Y order"
@@ -2487,10 +2525,16 @@ fn sidebar_pinned_plugins_sort_in_lexicographical_order_across_locales() {
             .then_with(|| lhs.cmp(rhs))
     });
     assert_eq!(zh_titles, zh_expected);
+    let (zh_nav_id, _): (NodeId, Rect) = find_node_id_and_bounds_by_a11y(
+        &app,
+        t(AppLocale::ZhCn, I18N_KEY_HISTORY_A11Y_WORKSPACE_SCROLL),
+    )
+    .expect("localized workspace sidebar scroll container must be visible");
     let mut prev_zh_y: f32 = f32::NEG_INFINITY;
     for title in zh_titles.iter() {
-        let (_, rect): (NodeId, Rect) = find_visible_exact_text_bounds(&app, title.as_str())
-            .expect("localized pinned plugin title must be visible in sidebar");
+        let (_, rect): (NodeId, Rect) =
+            find_visible_exact_text_bounds_in_subtree(&app, zh_nav_id, title.as_str())
+                .expect("localized pinned plugin title must be visible in sidebar");
         assert!(
             rect.get_y() > prev_zh_y,
             "localized sidebar plugin '{title}' must render in lexicographical Y order"

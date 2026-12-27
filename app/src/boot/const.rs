@@ -191,6 +191,10 @@ pub(crate) const WEB_KEY_PAGE_UP: &str = "PageUp";
 #[cfg(any(test, all(target_arch = "wasm32", not(feature = "guest-wasm"))))]
 pub(crate) const WEB_KEY_PAGE_DOWN: &str = "PageDown";
 
+/// DOM KeyboardEvent key and code name for F3 (next/previous find match).
+#[cfg(any(test, all(target_arch = "wasm32", not(feature = "guest-wasm"))))]
+pub(crate) const WEB_KEY_F3: &str = "F3";
+
 /// DOM physical KeyboardEvent code for `A`.
 #[cfg(any(test, all(target_arch = "wasm32", not(feature = "guest-wasm"))))]
 pub(crate) const WEB_CODE_KEY_A: &str = "KeyA";

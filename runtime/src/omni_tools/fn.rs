@@ -4928,7 +4928,21 @@ pub(crate) fn try_execute_omni_tool(
                 .get(OMNI_KEY_BODY)
                 .and_then(|v: &Value| v.as_str())
                 .unwrap_or("");
-            match send_desktop_notification(title, body) {
+            let dispatched: Result<bool, String> = if let Some(handler) = OMNI_NOTIFICATION_HANDLER
+                .get()
+                .and_then(|lock: &RwLock<Option<OmniNotificationHandler>>| {
+                    try_safe_rwlock_read(lock)
+                })
+                .and_then(
+                    |guard: RwLockReadGuard<'_, Option<OmniNotificationHandler>>| guard.clone(),
+                )
+                && handler(title, body)
+            {
+                Ok(true)
+            } else {
+                send_desktop_notification(title, body)
+            };
+            match dispatched {
                 Ok(sent) => {
                     let payload: Value = omni_json_obj(vec![
                         (OMNI_KEY_OK, Value::Bool(true)),
