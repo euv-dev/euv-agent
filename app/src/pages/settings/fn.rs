@@ -4,13 +4,13 @@ use super::*;
 ///
 /// # Arguments
 ///
-/// - `DesignScheme` - Built-in `euv-ui` design scheme variant.
+/// - `DesignScheme` - `euv-ui` design scheme variant.
 /// - `AppLocale` - Active UI locale for translatable scheme names.
 ///
 /// # Returns
 ///
 /// - `&'static str` - Polished human-readable scheme name.
-fn settings_scheme_label(scheme: DesignScheme, loc: AppLocale) -> &'static str {
+pub(crate) fn settings_scheme_label(scheme: DesignScheme, loc: AppLocale) -> &'static str {
     match scheme {
         DesignScheme::Shadcn => SET_SCHEME_SHADCN,
         DesignScheme::Cupertino => SET_SCHEME_CUPERTINO,
@@ -29,6 +29,51 @@ fn settings_scheme_label(scheme: DesignScheme, loc: AppLocale) -> &'static str {
         DesignScheme::Radix => SET_SCHEME_RADIX,
         DesignScheme::Stripe => SET_SCHEME_STRIPE,
         DesignScheme::Supabase => SET_SCHEME_SUPABASE,
+        DesignScheme::Custom(_) => SET_SCHEME_CUSTOM,
+    }
+}
+
+/// Resolves `(idle_bg, hover_bg, fg, border_col)` for a settings action pill from `pal` and `tone`.
+///
+/// # Arguments
+///
+/// - `ThemePalette` - Resolved live theme color palette.
+/// - `EuvTone` - Semantic or custom visual tone.
+///
+/// # Returns
+///
+/// - `(Color, Color, Color, Color)` - Tuple of `(idle_bg, hover_bg, fg, border_col)`.
+#[must_use]
+pub(crate) fn settings_tone_pill_colors(
+    pal: ThemePalette,
+    tone: EuvTone,
+) -> (Color, Color, Color, Color) {
+    match tone {
+        EuvTone::Primary => {
+            let bg: Color = pal.get_primary();
+            let text_col: Color = pal.readable_foreground_with(pal.get_primary_foreground(), bg);
+            let hov: Color = ThemeTokens::blend_over(pal.get_background().with_alpha(32), bg);
+            (bg, hov, text_col, bg)
+        }
+        EuvTone::Destructive => {
+            let bg: Color = pal.get_destructive();
+            let text_col: Color =
+                pal.readable_foreground_with(pal.get_destructive_foreground(), bg);
+            let hov: Color = ThemeTokens::blend_over(pal.get_background().with_alpha(32), bg);
+            (bg, hov, text_col, bg)
+        }
+        EuvTone::Neutral | EuvTone::Success | EuvTone::Warning => (
+            pal.get_muted(),
+            pal.get_accent(),
+            pal.get_foreground(),
+            pal.get_border(),
+        ),
+        EuvTone::Custom(colors) => {
+            let bg: Color = colors.get_bg();
+            let text_col: Color = pal.readable_foreground_with(colors.get_fg(), bg);
+            let hov: Color = ThemeTokens::blend_over(pal.get_background().with_alpha(32), bg);
+            (bg, hov, text_col, colors.get_border())
+        }
     }
 }
 
@@ -3815,7 +3860,7 @@ fn mount_persistent_storage_card(state: &AgentClientState, tokens: ThemeTokens) 
 ///
 /// - `NodeId` - Mounted pill button handle.
 #[must_use]
-fn mount_a2a_pill_btn<F>(
+pub(crate) fn mount_a2a_pill_btn<F>(
     label: String,
     a11y_label: String,
     tone: EuvTone,
@@ -3829,27 +3874,8 @@ where
     let init_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let pal: ThemePalette = init_tok.get_palette();
     let geo: ThemeGeometry = init_tok.get_geometry();
-    let (idle_bg, hover_bg, fg, border_col): (Color, Color, Color, Color) = match tone {
-        EuvTone::Primary => {
-            let bg: Color = pal.get_primary();
-            let text_col: Color = pal.readable_foreground_with(pal.get_primary_foreground(), bg);
-            let hov: Color = ThemeTokens::blend_over(pal.get_background().with_alpha(32), bg);
-            (bg, hov, text_col, bg)
-        }
-        EuvTone::Destructive => {
-            let bg: Color = pal.get_destructive();
-            let text_col: Color =
-                pal.readable_foreground_with(pal.get_destructive_foreground(), bg);
-            let hov: Color = ThemeTokens::blend_over(pal.get_background().with_alpha(32), bg);
-            (bg, hov, text_col, bg)
-        }
-        EuvTone::Neutral | EuvTone::Success | EuvTone::Warning => (
-            pal.get_muted(),
-            pal.get_accent(),
-            pal.get_foreground(),
-            pal.get_border(),
-        ),
-    };
+    let (idle_bg, hover_bg, fg, border_col): (Color, Color, Color, Color) =
+        settings_tone_pill_colors(pal, tone);
     let lbl_style: Style = style! {
         Text::Size(Length::Number(SET_A2A_PILL_FONT_PX))
         Text::Weight(FontWeight::Medium)
@@ -3906,30 +3932,7 @@ where
             let lp: ThemePalette = live_tok.get_palette();
             let lg: ThemeGeometry = live_tok.get_geometry();
             let (next_idle, next_hov, next_fg, next_border): (Color, Color, Color, Color) =
-                match tone {
-                    EuvTone::Primary => {
-                        let bg: Color = lp.get_primary();
-                        let text_col: Color =
-                            lp.readable_foreground_with(lp.get_primary_foreground(), bg);
-                        let hov: Color =
-                            ThemeTokens::blend_over(lp.get_background().with_alpha(32), bg);
-                        (bg, hov, text_col, bg)
-                    }
-                    EuvTone::Destructive => {
-                        let bg: Color = lp.get_destructive();
-                        let text_col: Color =
-                            lp.readable_foreground_with(lp.get_destructive_foreground(), bg);
-                        let hov: Color =
-                            ThemeTokens::blend_over(lp.get_background().with_alpha(32), bg);
-                        (bg, hov, text_col, bg)
-                    }
-                    EuvTone::Neutral | EuvTone::Success | EuvTone::Warning => (
-                        lp.get_muted(),
-                        lp.get_accent(),
-                        lp.get_foreground(),
-                        lp.get_border(),
-                    ),
-                };
+                settings_tone_pill_colors(lp, tone);
             let next_hover: PaintStyle = style! {
                 Paint::Background(next_hov)
                 Paint::Border(Border::new(lg.get_border_width(), next_border))
@@ -4640,7 +4643,7 @@ where
 ///
 /// - `NodeId` - Mounted fit-content pill button handle.
 #[must_use]
-fn mount_pair_fit_pill_btn_with_border<F>(
+pub(crate) fn mount_pair_fit_pill_btn_with_border<F>(
     label: String,
     a11y_label: String,
     tone: EuvTone,
@@ -4659,27 +4662,8 @@ where
     } else {
         0.0
     };
-    let (idle_bg, hover_bg, fg, border_col): (Color, Color, Color, Color) = match tone {
-        EuvTone::Primary => {
-            let bg: Color = pal.get_primary();
-            let text_col: Color = pal.readable_foreground_with(pal.get_primary_foreground(), bg);
-            let hov: Color = ThemeTokens::blend_over(pal.get_background().with_alpha(32), bg);
-            (bg, hov, text_col, bg)
-        }
-        EuvTone::Destructive => {
-            let bg: Color = pal.get_destructive();
-            let text_col: Color =
-                pal.readable_foreground_with(pal.get_destructive_foreground(), bg);
-            let hov: Color = ThemeTokens::blend_over(pal.get_background().with_alpha(32), bg);
-            (bg, hov, text_col, bg)
-        }
-        EuvTone::Neutral | EuvTone::Success | EuvTone::Warning => (
-            pal.get_muted(),
-            pal.get_accent(),
-            pal.get_foreground(),
-            pal.get_border(),
-        ),
-    };
+    let (idle_bg, hover_bg, fg, border_col): (Color, Color, Color, Color) =
+        settings_tone_pill_colors(pal, tone);
     let lbl_style: Style = style! {
         Text::Size(Length::Number(SET_A2A_PILL_FONT_PX))
         Text::Weight(FontWeight::Medium)
@@ -4732,30 +4716,7 @@ where
             let lp: ThemePalette = live_tok.get_palette();
             let lg: ThemeGeometry = live_tok.get_geometry();
             let (next_idle, next_hov, next_fg, next_border): (Color, Color, Color, Color) =
-                match tone {
-                    EuvTone::Primary => {
-                        let bg: Color = lp.get_primary();
-                        let text_col: Color =
-                            lp.readable_foreground_with(lp.get_primary_foreground(), bg);
-                        let hov: Color =
-                            ThemeTokens::blend_over(lp.get_background().with_alpha(32), bg);
-                        (bg, hov, text_col, bg)
-                    }
-                    EuvTone::Destructive => {
-                        let bg: Color = lp.get_destructive();
-                        let text_col: Color =
-                            lp.readable_foreground_with(lp.get_destructive_foreground(), bg);
-                        let hov: Color =
-                            ThemeTokens::blend_over(lp.get_background().with_alpha(32), bg);
-                        (bg, hov, text_col, bg)
-                    }
-                    EuvTone::Neutral | EuvTone::Success | EuvTone::Warning => (
-                        lp.get_muted(),
-                        lp.get_accent(),
-                        lp.get_foreground(),
-                        lp.get_border(),
-                    ),
-                };
+                settings_tone_pill_colors(lp, tone);
             let next_border_w: f32 = if show_border {
                 lg.get_border_width()
             } else {
