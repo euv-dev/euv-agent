@@ -220,7 +220,7 @@ fn read_node_opacity(tree: &SceneTree, node: NodeId, fallback: f32) -> f32 {
 ///
 /// - `bool` - `true` when `node` exists and is displayed.
 #[must_use]
-fn is_node_displayed(tree: &SceneTree, node: NodeId) -> bool {
+pub(crate) fn is_node_displayed(tree: &SceneTree, node: NodeId) -> bool {
     tree.get_node(node).is_some_and(|scene_node: &SceneNode| {
         scene_node.style_ref().get_layout().get_display() != Display::None
     })

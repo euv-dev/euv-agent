@@ -333,3 +333,34 @@ fn a2a_tools_integrate_with_coordination_filter_call_trace_and_runtime_dispatche
     );
     server.stop();
 }
+
+#[test]
+fn a2a_server_handles_non_ascii_authorization_header_without_panicking() {
+    let card: A2aAgentCard = A2aAgentCard::build(
+        "Utf8 Auth Agent".to_string(),
+        "Tests UTF-8 auth header handling".to_string(),
+        String::new(),
+        Vec::new(),
+    );
+    let executor: A2aTaskExecutor =
+        Arc::new(|_tid: &str, _cid: &str, text: &str| Ok(text.to_string()));
+    let mut server: A2aServerHandle = A2aServerHandle::start_server(
+        "127.0.0.1:0",
+        card,
+        Some("secret-token".to_string()),
+        executor,
+    )
+    .expect("start authed server");
+    let client: HttpClient = HttpClient::builder().build();
+    let mut req: RequestBuilder = client.post(server.endpoint_url());
+    let _: &mut RequestBuilder = req.header("Content-Type", "application/json");
+    let _: &mut RequestBuilder = req.header("Authorization", "认证令牌测试token");
+    let _: &mut RequestBuilder = req.body(
+        br#"{"jsonrpc":"2.0","id":"req-utf8","method":"tasks/get","params":{"id":"x"}}"#.to_vec(),
+    );
+    let resp: HttpResponse = req
+        .send()
+        .expect("utf8 auth header must not drop connection");
+    assert_eq!(resp.get_status_code(), 401);
+    server.stop();
+}

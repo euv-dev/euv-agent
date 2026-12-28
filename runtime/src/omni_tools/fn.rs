@@ -1405,6 +1405,21 @@ pub(crate) fn execute_git_status_with_sandbox(
         return Err(format!("git status failed: {stderr}"));
     }
     let stdout: &str = output.get_stdout().as_str();
+    Ok(parse_git_status_porcelain_output(stdout))
+}
+
+/// Parses `git status --porcelain -b` output into a structured [`GitStatusSnapshot`].
+///
+/// # Arguments
+///
+/// - `&str` - Raw UTF-8 stdout emitted by `git status --porcelain -b`.
+///
+/// # Returns
+///
+/// - `GitStatusSnapshot` - Parsed branch name, clean state, and changed-file entries.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub(crate) fn parse_git_status_porcelain_output(stdout: &str) -> GitStatusSnapshot {
     let mut branch: String = String::new();
     let mut entries: Vec<GitStatusEntry> = Vec::new();
     for line in stdout.lines() {
@@ -1412,7 +1427,8 @@ pub(crate) fn execute_git_status_with_sandbox(
             branch = rest.trim().to_string();
             continue;
         }
-        if line.len() >= 4 {
+        let bytes: &[u8] = line.as_bytes();
+        if bytes.len() >= 4 && bytes[0].is_ascii() && bytes[1].is_ascii() && bytes[2] == b' ' {
             let index_status: String = line[0..1].to_string();
             let worktree_status: String = line[1..2].to_string();
             let path: String = line[3..].trim().to_string();
@@ -1420,7 +1436,7 @@ pub(crate) fn execute_git_status_with_sandbox(
         }
     }
     let clean: bool = entries.is_empty();
-    Ok(GitStatusSnapshot::new(branch, clean, entries))
+    GitStatusSnapshot::new(branch, clean, entries)
 }
 
 /// WebAssembly stub rejecting sandboxed `git_status` cleanly.

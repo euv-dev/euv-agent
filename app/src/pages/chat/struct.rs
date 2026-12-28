@@ -74,7 +74,7 @@ pub struct AgentTopologyEdge {
     pub(crate) first_seq: usize,
 }
 
-/// Complete layered directed graph snapshot rendered by the live GPU-vector Agent Call Topology inspector.
+/// Layered directed graph snapshot rendered by the live GPU-vector Agent Call Topology inspector.
 #[derive(Clone, Data, Debug, Default, New, PartialEq)]
 pub struct AgentCallTopologyGraph {
     /// Ordered layer-sorted topology nodes with precomputed normalized `(x, y)` coordinates.
@@ -84,6 +84,24 @@ pub struct AgentCallTopologyGraph {
     /// `true` while any streaming call or Swarm worker is actively running.
     #[get(type(copy))]
     pub(crate) live_active: bool,
+}
+
+/// Memoized streaming OpenUI fence parse cache avoiding redundant full-buffer `DynamicUiBlock::parse_ai_response_segments` passes on trailing prose tokens.
+#[derive(Clone, Data, Debug, Default)]
+pub(crate) struct StreamingOpenUiParseCache {
+    /// Byte offset immediately following the closing fence line of the last completed OpenUI block.
+    #[get(type(copy))]
+    pub(crate) closed_prefix_len: usize,
+    /// Fast hash fingerprint of the cached closed OpenUI prefix bytes.
+    #[get(type(copy))]
+    pub(crate) closed_prefix_hash: u64,
+    /// Whether `closed_blocks` reflects a completed OpenUI prefix ready for trailing-prose reuse.
+    #[get(type(copy))]
+    pub(crate) has_closed_ui: bool,
+    /// Compiled Markdown prose extracted from `&clean_raw[..closed_prefix_len]`.
+    pub(crate) closed_prefix_prose: String,
+    /// Compiled native dynamic UI blocks extracted from `&clean_raw[..closed_prefix_len]`.
+    pub(crate) closed_blocks: Vec<DynamicUiBlock>,
 }
 
 /// Declarative `euv` component rendering the primary Chat conversation, streaming Markdown, and composer panel with `PageRetention::Freeze` retention.

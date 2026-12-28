@@ -45,11 +45,30 @@ impl PluginView {
             Width::Min(Length::Number(0.0))
             Height::Min(Length::Number(0.0))
         };
+        let is_chat_view: bool = view_id.as_str() == VIEW_ID_CORE_CHAT;
         let content_fn = move || -> NodeId {
             render_plugin_view(&view_id, &state_owned, tokens, is_compact, vp_height)
         };
+        let fallback_fn = move |record: &FaultRecord,
+                                telemetry: ErrorBoundaryTelemetry,
+                                retry: ErrorBoundaryRetryHandle|
+              -> NodeId {
+            let top_clearance: f32 = if is_chat_view {
+                let ctx: Context = Context::current();
+                compute_chat_error_boundary_top_clearance(
+                    ctx.get_viewport_size().get_untracked(),
+                    ctx.get_safe_area().get_untracked(),
+                    ctx.get_platform(),
+                )
+            } else {
+                SPACE_MD
+            };
+            mount_safe_error_boundary_fallback(record, telemetry, retry, tokens, top_clearance)
+        };
         let mut boundary: EuvErrorBoundary =
-            EuvErrorBoundary::new(EB_NAME_PLUGIN_VIEW.to_string(), tokens).content(content_fn);
+            EuvErrorBoundary::new(EB_NAME_PLUGIN_VIEW.to_string(), tokens)
+                .content(content_fn)
+                .fallback(fallback_fn);
         let _: &mut EuvErrorBoundary = boundary.set_style(Some(host_style));
         boundary.mount()
     }

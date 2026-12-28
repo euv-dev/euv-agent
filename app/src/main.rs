@@ -20,7 +20,7 @@ use {
         CLI_FLAG_SOFTWARE, CLI_FLAG_TOKEN, CLI_FLAG_WORKSPACE, CLI_FLAG_YOLO,
         DEFAULT_PAIRING_TOKEN, ENV_AGENT_INSPECTOR_ADDR, LLM_STREAM_POLL_INTERVAL_MS,
         PEER_EVENT_POLL_INTERVAL_MS, SUBAGENT_POLL_INTERVAL_MS, VISION_POLL_INTERVAL_MS,
-        VOICE_CALL_POLL_INTERVAL_MS, VOICE_POLL_INTERVAL_MS,
+        VOICE_CALL_MINIMIZED_POLL_INTERVAL_MS, VOICE_CALL_POLL_INTERVAL_MS, VOICE_POLL_INTERVAL_MS,
     },
     euv_agent_protocol::PermissionMode,
     euv_automation::{DEV_AI_INSPECTOR_ADDR, DevAutomationBridge},
@@ -229,9 +229,14 @@ fn run_interactive_agent(app: &mut App, state: &AgentClientState) -> FrameStats 
                 });
             }
             if voice_call_active {
+                let voice_call_poll_ms: u64 = if voice_call_orb_visible {
+                    VOICE_CALL_POLL_INTERVAL_MS
+                } else {
+                    VOICE_CALL_MINIMIZED_POLL_INTERVAL_MS
+                };
                 timeout_ms = Some(match timeout_ms {
-                    Some(cur) => cur.min(VOICE_CALL_POLL_INTERVAL_MS),
-                    None => VOICE_CALL_POLL_INTERVAL_MS,
+                    Some(cur) => cur.min(voice_call_poll_ms),
+                    None => voice_call_poll_ms,
                 });
             }
             if voice_active {

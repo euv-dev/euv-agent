@@ -1479,7 +1479,7 @@ where
                     .map_err(|err: io::Error| {
                         format!("download failed ({http_err}); curl launch failed: {err}")
                     })?;
-                if !output.status.success() {
+                if !output.status.success() || !part_path.is_file() {
                     let stderr: String = String::from_utf8_lossy(&output.stderr).trim().to_string();
                     return Err(format!(
                         "download failed ({http_err}); curl error: {stderr}"

@@ -5095,6 +5095,7 @@ pub(crate) fn mount_workspace_header(
         Width::Size(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Column)
         Flex::Shrink(FlexFactor::None)
+        Paint::Background(pal.get_card())
     };
     let header_wrap: NodeId = view! {
         portal {
@@ -5155,6 +5156,13 @@ pub(crate) fn mount_workspace_header(
             };
             handle_hdr_theme.with_write(
                 |tree: &mut SceneTree| {
+                    if let Some(node) = tree.get_node_mut(header_wrap) {
+                        let _: &mut PaintStyle = node
+                            .get_mut_style()
+                            .get_mut_paint()
+                            .set_background(Some(lp.get_card()));
+                        tree.mark_dirty(header_wrap, DIRTY_PAINT);
+                    }
                     if let Some(node) = tree.get_node_mut(header_row) {
                         let _: &mut PaintStyle = node
                             .get_mut_style()
@@ -5250,7 +5258,7 @@ pub(crate) fn mount_workspace_header(
     });
     ctx_hdr.get_scene().with_write(
         |tree: &mut SceneTree| {
-            UiThemeState::mark_owned(tree, &[header_row, brand_node]);
+            UiThemeState::mark_owned(tree, &[header_wrap, header_row, brand_node]);
             tree.attach_scope(header_wrap, hdr_scope);
         },
         (),
@@ -7594,25 +7602,44 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
         Flex::Direction(FlexDirection::Column)
     };
     let mut workspace_boundary: EuvErrorBoundary =
-        EuvErrorBoundary::new(EB_NAME_WORKSPACE_SHELL.to_string(), tokens).content(move || {
-            let build_cb: Rc<dyn Fn() -> Vec<NodeId>> = Rc::clone(&build_ws_eb);
-            let inner_style: Style = style! {
-                Layout::Position(Position::Relative)
-                Width::Size(Length::Percent(100.0))
-                Width::Min(Length::Number(0.0))
-                Height::Size(Length::Percent(100.0))
-                Height::Min(Length::Number(0.0))
-                Flex::Grow(FlexFactor::One)
-                Flex::Shrink(FlexFactor::One)
-                Flex::Direction(FlexDirection::Column)
-            };
-            view! {
-                column {
-                    style: inner_style
-                    bind_children: move || -> Vec<NodeId> { (build_cb)() }
+        EuvErrorBoundary::new(EB_NAME_WORKSPACE_SHELL.to_string(), tokens)
+            .content(move || {
+                let build_cb: Rc<dyn Fn() -> Vec<NodeId>> = Rc::clone(&build_ws_eb);
+                let inner_style: Style = style! {
+                    Layout::Position(Position::Relative)
+                    Width::Size(Length::Percent(100.0))
+                    Width::Min(Length::Number(0.0))
+                    Height::Size(Length::Percent(100.0))
+                    Height::Min(Length::Number(0.0))
+                    Flex::Grow(FlexFactor::One)
+                    Flex::Shrink(FlexFactor::One)
+                    Flex::Direction(FlexDirection::Column)
+                };
+                view! {
+                    column {
+                        style: inner_style
+                        bind_children: move || -> Vec<NodeId> { (build_cb)() }
+                    }
                 }
-            }
-        });
+            })
+            .fallback(
+                move |record: &FaultRecord,
+                      telemetry: ErrorBoundaryTelemetry,
+                      retry: ErrorBoundaryRetryHandle|
+                      -> NodeId {
+                    let safe_now: SafeAreaInsets =
+                        Context::current().get_safe_area().get_untracked();
+                    let top_clearance: f32 =
+                        compute_workspace_error_boundary_top_clearance(safe_now);
+                    mount_safe_error_boundary_fallback(
+                        record,
+                        telemetry,
+                        retry,
+                        tokens,
+                        top_clearance,
+                    )
+                },
+            );
     let _: &mut EuvErrorBoundary = workspace_boundary.set_style(Some(workspace_eb_style));
     let workspace_boundary_node: NodeId = workspace_boundary.mount();
     let workspace_shell: NodeId = view! {

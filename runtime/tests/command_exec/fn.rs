@@ -719,3 +719,23 @@ fn command_exec_clone_source_branches_and_engine_rpc_sandbox_guards() {
     }
     let _: Result<(), io::Error> = fs::remove_dir_all(&base);
 }
+
+#[test]
+fn execute_git_clone_with_sandbox_rejects_non_ascii_file_url_without_panicking() {
+    let ws: PathBuf = make_temp_dir("git-clone-utf8");
+    let mut sb_pol: SandboxPolicy = SandboxPolicy::workspace_write(ws.clone());
+    if !SandboxCapabilities::probe()
+        .get_isolation_level()
+        .is_os_enforced()
+    {
+        let _: &mut SandboxPolicy = sb_pol.set_require_os_isolation(false);
+    }
+    let sandbox: SandboxEngine = SandboxEngine::new(sb_pol);
+    let res_cjk: Result<CommandExecutionOutcome, String> =
+        execute_git_clone_with_sandbox(&sandbox, &ws, "file://今天天气真好/repo.git", None);
+    assert!(res_cjk.is_err());
+    let res_boundary: Result<CommandExecutionOutcome, String> =
+        execute_git_clone_with_sandbox(&sandbox, &ws, "file://a今天天气真好/repo.git", None);
+    assert!(res_boundary.is_err());
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}

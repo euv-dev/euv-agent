@@ -20,6 +20,55 @@ pub struct ChromeScrollAutoHideTracker {
     pub(crate) suppress_reveal_ticks: u8,
 }
 
+/// Cached committed chat-history token sum invalidated automatically when message count or content pointers/lengths change.
+#[derive(Clone, Copy, Data, Debug, Default, Eq, PartialEq)]
+pub(crate) struct CommittedTokenCache {
+    /// Cached number of committed messages in `chat_messages`.
+    #[get(type(copy))]
+    pub(crate) len: usize,
+    /// Fast structural fingerprint over message IDs, content buffer pointers, lengths, and boundary bytes.
+    #[get(type(copy))]
+    pub(crate) fingerprint: u64,
+    /// Cached sum of `AgentClientState::estimate_text_tokens` across all committed messages.
+    #[get(type(copy))]
+    pub(crate) tokens: u64,
+}
+
+/// Incremental UTF-8 token estimator cache for the live-growing `streaming_msg_content` buffer so per-token updates stay `O(|delta|)`.
+#[derive(Clone, Copy, Data, Debug, Default, Eq, PartialEq)]
+pub(crate) struct StreamTokenEstimateCache {
+    /// Byte length of `streaming_msg_content` already accounted for in the running counters.
+    #[get(type(copy))]
+    pub(crate) byte_len: usize,
+    /// Fingerprint of the leading bytes of `streaming_msg_content` detecting full buffer replacement.
+    #[get(type(copy))]
+    pub(crate) head_fingerprint: u64,
+    /// Total ASCII scalar values observed across the prefix.
+    #[get(type(copy))]
+    pub(crate) total_ascii: u64,
+    /// Total non-ASCII scalar values observed across the prefix.
+    #[get(type(copy))]
+    pub(crate) total_non_ascii: u64,
+    /// Leading whitespace ASCII scalar count excluded by `str::trim`.
+    #[get(type(copy))]
+    pub(crate) leading_ws_ascii: u64,
+    /// Leading whitespace non-ASCII scalar count excluded by `str::trim`.
+    #[get(type(copy))]
+    pub(crate) leading_ws_non_ascii: u64,
+    /// Trailing whitespace ASCII scalar count excluded by `str::trim`.
+    #[get(type(copy))]
+    pub(crate) trailing_ws_ascii: u64,
+    /// Trailing whitespace non-ASCII scalar count excluded by `str::trim`.
+    #[get(type(copy))]
+    pub(crate) trailing_ws_non_ascii: u64,
+    /// Whether at least one non-whitespace scalar value has been observed in the buffer.
+    #[get(type(copy))]
+    pub(crate) seen_non_ws: bool,
+    /// Exact cached token estimate matching `AgentClientState::estimate_text_tokens`.
+    #[get(type(copy))]
+    pub(crate) tokens: u64,
+}
+
 /// Persistent conversation thread entry displayed in the left Codex-style history sidebar.
 #[derive(Clone, Data, Debug, Default, New, PartialEq)]
 pub struct AgentConversationThread {
@@ -755,6 +804,14 @@ pub struct AgentClientState {
     pub(crate) last_turn_elapsed_ms: Rc<Cell<u64>>,
     /// Most recent prompt+completion context footprint in tokens.
     pub(crate) last_context_tokens: Rc<Cell<u64>>,
+    /// Cached committed `chat_messages` token estimate avoiding `O(N)` per-token history rescans.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) committed_token_cache: Rc<Cell<CommittedTokenCache>>,
+    /// Incremental live-streaming token estimate cache avoiding `O(N^2)` buffer rescans.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) stream_token_cache: Rc<Cell<StreamTokenEstimateCache>>,
     /// Selected model index signal for `EuvChatComposer`.
     #[get(type(copy))]
     pub(crate) selected_model_idx: Signal<usize>,
@@ -1222,6 +1279,11 @@ pub struct AgentClientState {
     #[debug(skip)]
     #[get(skip)]
     pub(crate) threads_last_persisted_at: Rc<Cell<Option<MonotonicInstant>>>,
+    /// Timestamp of the last mid-turn tool-call burst thread snapshot sync avoiding redundant clones and disk writes.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) last_call_snapshot_sync_at: Rc<Cell<Option<MonotonicInstant>>>,
     /// Whether deferred post-Frame-1 startup scans (git statuses, progressive rules, analytics) have already run.
     #[debug(skip)]
     #[get(skip)]

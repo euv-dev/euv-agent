@@ -371,3 +371,28 @@ fn strip_sentinel_markers_and_streaming_preserve_code_spans_and_hide_partial_suf
         "Hello world"
     );
 }
+
+#[test]
+fn strip_sentinel_markers_streaming_handles_cjk_and_emoji_utf8_boundaries() {
+    let exact_live_crash: &str = "你好世界天气晴今天天气真不错呀";
+    assert_eq!(exact_live_crash.len(), 45);
+    assert_eq!(
+        SwarmBoardEngine::strip_sentinel_markers_streaming(exact_live_crash),
+        exact_live_crash
+    );
+    let partial_cjk_sentinel: &str = "你好世界今天天气真不错<!-- SWARM";
+    assert_eq!(
+        SwarmBoardEngine::strip_sentinel_markers_streaming(partial_cjk_sentinel),
+        "你好世界今天天气真不错"
+    );
+    let full_cjk_sentinel: &str = "你好世界今天天气真不错\n<!-- GOAL_COMPLETE -->";
+    assert_eq!(
+        SwarmBoardEngine::strip_sentinel_markers_streaming(full_cjk_sentinel),
+        "你好世界今天天气真不错"
+    );
+    let emoji_partial: &str = "🚀✨🎉你好世界今天天气真不错🚀✨🎉<!-- GOAL_CANC";
+    assert_eq!(
+        SwarmBoardEngine::strip_sentinel_markers_streaming(emoji_partial),
+        "🚀✨🎉你好世界今天天气真不错🚀✨🎉"
+    );
+}

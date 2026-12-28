@@ -549,7 +549,10 @@ pub(crate) fn strip_chat_mode_sentinel_markers_streaming(text: &str) -> String {
         .max()
         .unwrap_or(0);
     let trimmed_end: &str = cleaned.trim_end_matches([' ', '\t']);
-    let scan_start: usize = trimmed_end.len().saturating_sub(max_prefix_len);
+    let mut scan_start: usize = trimmed_end.len().saturating_sub(max_prefix_len);
+    while scan_start < trimmed_end.len() && !trimmed_end.is_char_boundary(scan_start) {
+        scan_start += 1;
+    }
     let mut cut_at: Option<usize> = None;
     for (rel_idx, _) in trimmed_end[scan_start..].char_indices() {
         let pos: usize = scan_start + rel_idx;
