@@ -1090,6 +1090,8 @@ impl AgentClientState {
             session_total_tokens: Rc::new(Cell::new(0)),
             last_turn_elapsed_ms: Rc::new(Cell::new(0)),
             last_context_tokens: Rc::new(Cell::new(0)),
+            committed_token_cache: Rc::new(Cell::new(CommittedTokenCache::default())),
+            stream_token_cache: Rc::new(Cell::new(StreamTokenEstimateCache::default())),
             selected_model_idx: Signal::new(0),
             status_banner: Signal::new(t(init_loc, I18N_KEY_STATE_STATUS_READY).to_string()),
             export_notice: Signal::new(String::new()),
@@ -1246,6 +1248,8 @@ impl AgentClientState {
             threads_persist_dirty: Rc::new(Cell::new(false)),
             config_persist_dirty: Rc::new(Cell::new(false)),
             threads_last_persisted_at: Rc::new(Cell::new(None)),
+            #[cfg(not(target_arch = "wasm32"))]
+            last_call_snapshot_sync_at: Rc::new(Cell::new(None)),
             deferred_post_frame1_done: Rc::new(Cell::new(!defer_startup_scans)),
             #[cfg(not(target_arch = "wasm32"))]
             deferred_startup_rx: Rc::new(RefCell::new(None)),
@@ -2354,6 +2358,33 @@ impl AgentClientState {
     /// Captures the active thread's in-memory signals into `threads` and persists synchronously to disk.
     pub fn sync_active_thread_snapshot(&self) {
         self.sync_active_thread_snapshot_inner(true);
+    }
+
+    /// Coalesces high-frequency mid-turn tool-call snapshot syncs to at most once per debounce window and offloads persistence without blocking the UI thread.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn sync_active_thread_snapshot_debounced(&self) {
+        let should_sync: bool = {
+            let Self {
+                last_call_snapshot_sync_at,
+                ..
+            } = self;
+            match last_call_snapshot_sync_at.get() {
+                Some(prev) => prev.elapsed_ms() >= THREADS_PERSIST_DEBOUNCE_MS as f64,
+                None => true,
+            }
+        };
+        if !should_sync {
+            return;
+        }
+        {
+            let Self {
+                last_call_snapshot_sync_at,
+                ..
+            } = self;
+            last_call_snapshot_sync_at.set(Some(MonotonicInstant::now()));
+        }
+        self.sync_active_thread_snapshot_inner(false);
+        self.schedule_persist_threads_store();
     }
 
     /// Captures the active thread's in-memory signals into `threads` without blocking on synchronous disk writes when `flush_now` is `false`.
@@ -6266,7 +6297,7 @@ impl AgentClientState {
                 if has_call_events
                     && self.upsert_call_records_for_thread_deferred(&thread_id, call_events)
                 {
-                    self.sync_active_thread_snapshot();
+                    self.sync_active_thread_snapshot_debounced();
                 }
                 if let Some(snap) = live_prompt_snapshot {
                     self.commit_thread_prompt_snapshot(&thread_id, Some(*snap), false);
@@ -7357,6 +7388,210 @@ impl AgentClientState {
             .unwrap_or_else(|| u64::from(DEFAULT_MODEL_CONTEXT_WINDOW))
     }
 
+    /// Computes a fast structural fingerprint over committed chat messages without scanning message text scalars.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[ChatMessageData]` - Committed chat messages in the active conversation.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Deterministic fingerprint detecting message insertions, removals, replacements, or content edits.
+    #[must_use]
+    fn committed_messages_fingerprint(messages: &[ChatMessageData]) -> u64 {
+        let mut hasher: DefaultHasher = DefaultHasher::new();
+        messages.len().hash(&mut hasher);
+        for msg in messages.iter() {
+            let id_str: &str = msg.get_id().as_str();
+            let content_bytes: &[u8] = msg.get_content().as_bytes();
+            id_str.len().hash(&mut hasher);
+            (id_str.as_ptr() as usize).hash(&mut hasher);
+            content_bytes.len().hash(&mut hasher);
+            (content_bytes.as_ptr() as usize).hash(&mut hasher);
+            content_bytes.first().copied().hash(&mut hasher);
+            content_bytes.last().copied().hash(&mut hasher);
+        }
+        hasher.finish()
+    }
+
+    /// Computes an `O(1)` leading-bytes fingerprint for detecting streaming buffer resets or replacements.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Live streaming text buffer.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Deterministic fingerprint over the first up to 16 bytes.
+    #[must_use]
+    fn stream_head_fingerprint(text: &str) -> u64 {
+        let bytes: &[u8] = text.as_bytes();
+        let prefix_len: usize = bytes.len().min(16);
+        let mut hasher: DefaultHasher = DefaultHasher::new();
+        bytes[..prefix_len].hash(&mut hasher);
+        hasher.finish()
+    }
+
+    /// Advances an incremental [`StreamTokenEstimateCache`] over a newly appended UTF-8 slice while preserving bit-exact parity with [`AgentClientState::estimate_text_tokens`].
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut StreamTokenEstimateCache` - Mutable running scalar counter state.
+    /// - `&str` - Newly appended UTF-8 delta slice.
+    fn advance_stream_token_cache(cache: &mut StreamTokenEstimateCache, delta: &str) {
+        let mut total_ascii: u64 = cache.get_total_ascii();
+        let mut total_non_ascii: u64 = cache.get_total_non_ascii();
+        let mut leading_ws_ascii: u64 = cache.get_leading_ws_ascii();
+        let mut leading_ws_non_ascii: u64 = cache.get_leading_ws_non_ascii();
+        let mut trailing_ws_ascii: u64 = cache.get_trailing_ws_ascii();
+        let mut trailing_ws_non_ascii: u64 = cache.get_trailing_ws_non_ascii();
+        let mut seen_non_ws: bool = cache.get_seen_non_ws();
+        for ch in delta.chars() {
+            let is_ascii: bool = ch.is_ascii();
+            if is_ascii {
+                total_ascii = total_ascii.saturating_add(1);
+            } else {
+                total_non_ascii = total_non_ascii.saturating_add(1);
+            }
+            if ch.is_whitespace() {
+                if !seen_non_ws {
+                    if is_ascii {
+                        leading_ws_ascii = leading_ws_ascii.saturating_add(1);
+                    } else {
+                        leading_ws_non_ascii = leading_ws_non_ascii.saturating_add(1);
+                    }
+                } else if is_ascii {
+                    trailing_ws_ascii = trailing_ws_ascii.saturating_add(1);
+                } else {
+                    trailing_ws_non_ascii = trailing_ws_non_ascii.saturating_add(1);
+                }
+            } else {
+                seen_non_ws = true;
+                trailing_ws_ascii = 0;
+                trailing_ws_non_ascii = 0;
+            }
+        }
+        let tokens: u64 = if !seen_non_ws {
+            0
+        } else {
+            let eff_ascii: u64 = total_ascii
+                .saturating_sub(leading_ws_ascii)
+                .saturating_sub(trailing_ws_ascii);
+            let eff_non_ascii: u64 = total_non_ascii
+                .saturating_sub(leading_ws_non_ascii)
+                .saturating_sub(trailing_ws_non_ascii);
+            let ascii_tok: u64 = eff_ascii.div_ceil(4);
+            let cjk_tok: u64 = eff_non_ascii.saturating_mul(2).div_ceil(3);
+            ascii_tok.saturating_add(cjk_tok).max(1)
+        };
+        let _: &mut StreamTokenEstimateCache = cache
+            .set_total_ascii(total_ascii)
+            .set_total_non_ascii(total_non_ascii)
+            .set_leading_ws_ascii(leading_ws_ascii)
+            .set_leading_ws_non_ascii(leading_ws_non_ascii)
+            .set_trailing_ws_ascii(trailing_ws_ascii)
+            .set_trailing_ws_non_ascii(trailing_ws_non_ascii)
+            .set_seen_non_ws(seen_non_ws)
+            .set_tokens(tokens);
+    }
+
+    /// Returns the cached committed token total across `chat_messages` and whether the history is empty, rescanning only when messages actually change.
+    ///
+    /// # Returns
+    ///
+    /// - `(u64, bool)` - Estimated committed token count and whether `chat_messages` is empty.
+    #[must_use]
+    pub(crate) fn cached_committed_message_tokens(&self) -> (u64, bool) {
+        self.get_chat_messages()
+            .try_with_ref_untracked(|messages: &Vec<ChatMessageData>| -> (u64, bool) {
+                let is_empty: bool = messages.is_empty();
+                let fp: u64 = Self::committed_messages_fingerprint(messages.as_slice());
+                let cached: CommittedTokenCache = {
+                    let Self {
+                        committed_token_cache,
+                        ..
+                    } = self;
+                    committed_token_cache.get()
+                };
+                if cached.get_len() == messages.len() && cached.get_fingerprint() == fp {
+                    return (cached.get_tokens(), is_empty);
+                }
+                let estimated: u64 = messages
+                    .iter()
+                    .map(|m: &ChatMessageData| Self::estimate_text_tokens(m.get_content().as_str()))
+                    .sum::<u64>();
+                let mut next_cache: CommittedTokenCache = CommittedTokenCache::default();
+                let _: &mut CommittedTokenCache = next_cache
+                    .set_len(messages.len())
+                    .set_fingerprint(fp)
+                    .set_tokens(estimated);
+                {
+                    let Self {
+                        committed_token_cache,
+                        ..
+                    } = self;
+                    committed_token_cache.set(next_cache);
+                }
+                (estimated, is_empty)
+            })
+            .unwrap_or((0, true))
+    }
+
+    /// Incrementally estimates the token footprint of `streaming_msg_content` in `O(|delta|)` per streamed chunk.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Exact token estimate matching `AgentClientState::estimate_text_tokens`.
+    #[must_use]
+    pub(crate) fn cached_streaming_content_tokens(&self) -> u64 {
+        self.get_streaming_msg_content()
+            .try_with_ref_untracked(|stream_buf: &String| -> u64 {
+                let text: &str = stream_buf.as_str();
+                if text.is_empty() {
+                    let Self {
+                        stream_token_cache, ..
+                    } = self;
+                    stream_token_cache.set(StreamTokenEstimateCache::default());
+                    return 0;
+                }
+                let head_fp: u64 = Self::stream_head_fingerprint(text);
+                let mut cache: StreamTokenEstimateCache = {
+                    let Self {
+                        stream_token_cache, ..
+                    } = self;
+                    stream_token_cache.get()
+                };
+                let prev_len: usize = cache.get_byte_len();
+                let can_extend: bool = prev_len > 0
+                    && text.len() >= prev_len
+                    && cache.get_head_fingerprint() == head_fp
+                    && text.is_char_boundary(prev_len);
+                if can_extend {
+                    if text.len() > prev_len {
+                        Self::advance_stream_token_cache(&mut cache, &text[prev_len..]);
+                        let _: &mut StreamTokenEstimateCache = cache.set_byte_len(text.len());
+                        let Self {
+                            stream_token_cache, ..
+                        } = self;
+                        stream_token_cache.set(cache);
+                    }
+                    return cache.get_tokens();
+                }
+                let mut fresh: StreamTokenEstimateCache = StreamTokenEstimateCache::default();
+                Self::advance_stream_token_cache(&mut fresh, text);
+                let _: &mut StreamTokenEstimateCache =
+                    fresh.set_byte_len(text.len()).set_head_fingerprint(head_fp);
+                {
+                    let Self {
+                        stream_token_cache, ..
+                    } = self;
+                    stream_token_cache.set(fresh);
+                }
+                fresh.get_tokens()
+            })
+            .unwrap_or(0)
+    }
+
     /// Computes current conversation context occupancy as an integer percentage (`0..=100`).
     ///
     /// # Returns
@@ -7364,15 +7599,7 @@ impl AgentClientState {
     /// - `u8` - Current context occupancy percentage clamped to `0..=100`.
     #[must_use]
     pub fn context_occupancy_pct(&self) -> u8 {
-        let est_ctx: u64 = self
-            .get_chat_messages()
-            .try_with_ref_untracked(|messages: &Vec<ChatMessageData>| {
-                messages
-                    .iter()
-                    .map(|m: &ChatMessageData| Self::estimate_text_tokens(m.get_content().as_str()))
-                    .sum::<u64>()
-            })
-            .unwrap_or(0);
+        let (est_ctx, _): (u64, bool) = self.cached_committed_message_tokens();
         let last_ctx: u64 = self.get_last_context_tokens().get();
         let ctx_tokens: u64 = last_ctx.max(est_ctx);
         let ctx_limit: u64 = self.active_context_window_tokens().max(1);
@@ -7794,23 +8021,12 @@ impl AgentClientState {
     pub fn refresh_composer_telemetry(&self) {
         let streaming: bool = self.get_composer_streaming().get_untracked();
         let stream_est: u64 = if streaming {
-            self.get_streaming_msg_content()
-                .with_ref(|stream_buf: &String| Self::estimate_text_tokens(stream_buf.as_str()))
+            self.cached_streaming_content_tokens()
         } else {
             0
         };
-        let (est_ctx, messages_empty): (u64, bool) =
-            self.get_chat_messages()
-                .with_ref(|messages: &Vec<ChatMessageData>| {
-                    let estimated: u64 = messages
-                        .iter()
-                        .map(|m: &ChatMessageData| {
-                            Self::estimate_text_tokens(m.get_content().as_str())
-                        })
-                        .sum::<u64>()
-                        .saturating_add(stream_est);
-                    (estimated, messages.is_empty())
-                });
+        let (committed_est, messages_empty): (u64, bool) = self.cached_committed_message_tokens();
+        let est_ctx: u64 = committed_est.saturating_add(stream_est);
         let last_ctx: u64 = self.get_last_context_tokens().get();
         let ctx_tokens: u64 = last_ctx.max(est_ctx);
         let total_tokens: u64 = self
@@ -19913,15 +20129,18 @@ impl AgentClientState {
             if task.get_state().is_terminal() {
                 continue;
             }
-            let threads_snap: Vec<AgentConversationThread> = self.get_threads().get_untracked();
-            let already_exists: bool =
-                task.try_get_child_thread_id().is_some_and(|cid: &str| {
-                    threads_snap
-                        .iter()
-                        .any(|t: &AgentConversationThread| t.get_id().as_str() == cid)
-                }) || threads_snap.iter().any(|t: &AgentConversationThread| {
-                    t.try_get_subagent_task_id().as_deref() == Some(task.get_task_id().as_str())
-                });
+            let already_exists: bool = self
+                .get_threads()
+                .try_with_ref_untracked(|threads_ref: &Vec<AgentConversationThread>| {
+                    task.try_get_child_thread_id().is_some_and(|cid: &str| {
+                        threads_ref
+                            .iter()
+                            .any(|t: &AgentConversationThread| t.get_id().as_str() == cid)
+                    }) || threads_ref.iter().any(|t: &AgentConversationThread| {
+                        t.try_get_subagent_task_id().as_deref() == Some(task.get_task_id().as_str())
+                    })
+                })
+                .unwrap_or(false);
             if already_exists {
                 continue;
             }

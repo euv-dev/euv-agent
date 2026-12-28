@@ -964,10 +964,15 @@ fn extract_bearer_token(headers: &BTreeMap<String, String>) -> &str {
         return "";
     };
     let trimmed: &str = raw.trim();
-    if trimmed.len() >= A2A_BEARER_PREFIX_LOWER.len()
-        && trimmed[..A2A_BEARER_PREFIX_LOWER.len()].eq_ignore_ascii_case(A2A_BEARER_PREFIX_LOWER)
+    let prefix_len: usize = A2A_BEARER_PREFIX_LOWER.len();
+    if trimmed
+        .as_bytes()
+        .get(..prefix_len)
+        .is_some_and(|prefix: &[u8]| {
+            prefix.eq_ignore_ascii_case(A2A_BEARER_PREFIX_LOWER.as_bytes())
+        })
     {
-        return trimmed[A2A_BEARER_PREFIX_LOWER.len()..].trim();
+        return trimmed[prefix_len..].trim();
     }
     ""
 }

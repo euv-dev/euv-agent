@@ -3414,9 +3414,8 @@ pub(crate) fn parse_progress_percent_from_text(message: &str) -> Option<u8> {
     let pct_idx: usize = message.find('%')?;
     let prefix: &str = message[..pct_idx].trim_end();
     let digit_start: usize = prefix
-        .rfind(|ch: char| !ch.is_ascii_digit())
-        .map(|idx: usize| idx + 1)
-        .unwrap_or(0);
+        .trim_end_matches(|ch: char| ch.is_ascii_digit())
+        .len();
     let raw_digits: &str = &prefix[digit_start..];
     if raw_digits.is_empty() {
         return None;

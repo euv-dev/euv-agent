@@ -962,6 +962,12 @@ pub(crate) const CHAT_LAYOUT_RESYNC_DELAY_MS: u64 = 16;
 /// Maximum consecutive post-layout resync ticks allowed while waiting for top chrome reveal transitions to settle.
 pub(crate) const CHAT_LAYOUT_RESYNC_MAX_TICKS: u8 = 24;
 
+/// Maximum post-layout resync ticks armed on generic pointer clicks without an explicit collapse/expand toggle.
+pub(crate) const CHAT_LAYOUT_RESYNC_POINTER_TICKS: u8 = 2;
+
+/// Delay in milliseconds before restoring the opaque background on `bottom_chrome_portal` once the Jump-to-Latest reveal-exit animation finishes.
+pub(crate) const CHAT_BOTTOM_PORTAL_RESTORE_DELAY_MS: u64 = 250;
+
 /// Minimum pixel delta that triggers re-applying measured top chrome heights and scroll spacers.
 pub(crate) const CHAT_LAYOUT_RESYNC_EPS_PX: f32 = 1.0;
 

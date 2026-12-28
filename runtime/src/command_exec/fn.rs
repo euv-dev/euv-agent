@@ -259,13 +259,16 @@ fn validate_git_clone_source(sandbox: &SandboxEngine, trimmed_url: &str) -> Resu
     }
     if lower.starts_with(GIT_FILE_SCHEME_PREFIX) {
         let rest: &str = &trimmed_url[GIT_FILE_SCHEME_PREFIX.len()..];
+        let localhost_len: usize = GIT_FILE_LOCALHOST.len();
         let local_str: &str = if rest.starts_with('/') {
             rest
-        } else if rest.len() > GIT_FILE_LOCALHOST.len()
-            && rest[..GIT_FILE_LOCALHOST.len()].eq_ignore_ascii_case(GIT_FILE_LOCALHOST)
-            && rest.as_bytes()[GIT_FILE_LOCALHOST.len()] == b'/'
+        } else if rest
+            .as_bytes()
+            .get(..localhost_len)
+            .is_some_and(|host: &[u8]| host.eq_ignore_ascii_case(GIT_FILE_LOCALHOST.as_bytes()))
+            && rest.as_bytes().get(localhost_len) == Some(&b'/')
         {
-            &rest[GIT_FILE_LOCALHOST.len()..]
+            &rest[localhost_len..]
         } else {
             return Err(ERR_GIT_CLONE_INVALID_URL.to_string());
         };

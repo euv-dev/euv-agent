@@ -203,3 +203,34 @@ pub(crate) const EB_NAME_VOICE_STUDIO: &str = "voice-studio";
 /// macOS System Settings deep link opening Privacy & Accessibility permissions.
 pub(crate) const PUI_CU_MACOS_A11Y_URL: &str =
     "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
+/// Minimum top clearance in logical pixels reserving macOS window traffic lights on outer workspace error-boundary fallbacks.
+pub(crate) const EB_FALLBACK_WORKSPACE_MIN_TOP_CLEARANCE_PX: f32 = 44.0;
+/// Minimum top clearance in logical pixels reserving the floating workspace header on faulted Chat error-boundary fallbacks.
+pub(crate) const EB_FALLBACK_CHAT_HEADER_MIN_TOP_CLEARANCE_PX: f32 = 56.0;
+/// Left vertical accent stripe width in logical pixels on error-boundary fallback cards.
+pub(crate) const EB_FALLBACK_ACCENT_BAR_W_PX: f32 = 4.0;
+/// Heading displayed when repeated consecutive faults trip an error boundary's safety circuit breaker.
+pub(crate) const EB_FALLBACK_TITLE_TRIPPED: &str = "Component Temporarily Suspended";
+/// Explanatory subtitle displayed on an isolated recoverable error-boundary fallback card.
+pub(crate) const EB_FALLBACK_SUBTITLE_ISOLATED: &str =
+    "This view encountered an error and was isolated without crashing the rest of the workspace.";
+/// Explanatory subtitle displayed when an error boundary's safety circuit breaker has tripped.
+pub(crate) const EB_FALLBACK_SUBTITLE_TRIPPED: &str = "Repeated faults tripped the safety circuit breaker. Reset the boundary after fixing the issue.";
+/// Toggle button label expanding diagnostic metadata inside an error-boundary fallback card.
+pub(crate) const EB_FALLBACK_DETAILS_SHOW: &str = "Show Details";
+/// Toggle button label collapsing diagnostic metadata inside an error-boundary fallback card.
+pub(crate) const EB_FALLBACK_DETAILS_HIDE: &str = "Hide Details";
+/// Accessible label prefix identifying an active error-boundary fallback alert region.
+pub(crate) const EB_FALLBACK_A11Y_PREFIX: &str = "Error boundary fallback: ";
+/// Badge label denoting a fault caught during component mount.
+pub(crate) const EB_FALLBACK_ORIGIN_MOUNT: &str = "Mount";
+/// Badge label denoting a fault caught inside a reactive effect.
+pub(crate) const EB_FALLBACK_ORIGIN_EFFECT: &str = "Effect";
+/// Badge label denoting a fault caught inside a user interaction callback.
+pub(crate) const EB_FALLBACK_ORIGIN_EVENT: &str = "Event";
+/// Badge label denoting a fault caught inside a canvas paint hook.
+pub(crate) const EB_FALLBACK_ORIGIN_PAINT: &str = "Paint";
+/// Badge label denoting a fault caught inside a background dispatcher task.
+pub(crate) const EB_FALLBACK_ORIGIN_DISPATCHER: &str = "Dispatcher";
+/// Badge label denoting a fault caught while loading an asset.
+pub(crate) const EB_FALLBACK_ORIGIN_ASSET: &str = "Asset";

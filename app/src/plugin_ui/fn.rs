@@ -2490,3 +2490,346 @@ fn mount_minimal_computer_use_view(
     let body_children: Vec<NodeId> = vec![header_row, cmd_input, quick_actions, output_stream];
     mount_minimal_plugin_scroll_stage(state, body_children, live_tok)
 }
+
+/// Maps a [`FaultOrigin`] variant to its concise human-readable diagnostic badge label.
+///
+/// # Arguments
+///
+/// - `FaultOrigin` - Intercepted fault origin phase.
+///
+/// # Returns
+///
+/// - `&'static str` - Human-readable badge label for the fault phase.
+#[must_use]
+fn error_boundary_fault_origin_label(origin: FaultOrigin) -> &'static str {
+    match origin {
+        FaultOrigin::ComponentMount => EB_FALLBACK_ORIGIN_MOUNT,
+        FaultOrigin::ReactiveEffect => EB_FALLBACK_ORIGIN_EFFECT,
+        FaultOrigin::UserCallback => EB_FALLBACK_ORIGIN_EVENT,
+        FaultOrigin::RenderHook => EB_FALLBACK_ORIGIN_PAINT,
+        FaultOrigin::DispatcherTask => EB_FALLBACK_ORIGIN_DISPATCHER,
+        FaultOrigin::AssetLoader => EB_FALLBACK_ORIGIN_ASSET,
+    }
+}
+
+/// Computes the top clearance in logical pixels for a faulted Chat `PluginView` error-boundary fallback so it renders cleanly below the floating workspace header.
+///
+/// # Arguments
+///
+/// - `Size` - Active logical viewport dimensions.
+/// - `SafeAreaInsets` - Hardware safe-area insets reported by the host platform.
+/// - `PlatformKind` - Active host platform kind.
+///
+/// # Returns
+///
+/// - `f32` - Top padding in logical pixels clearing the floating workspace header.
+#[must_use]
+pub(crate) fn compute_chat_error_boundary_top_clearance(
+    vp: Size,
+    safe: SafeAreaInsets,
+    platform: PlatformKind,
+) -> f32 {
+    let vp_mode: WorkspaceViewportMode = AgentClientState::classify_viewport(vp.get_width());
+    let (hdr_h, _, _, _): (f32, Edges, f32, f32) =
+        compute_workspace_header_geometry_for_platform(vp, safe, vp_mode, false, platform);
+    let min_hdr: f32 = safe.get_top().max(0.0) + EB_FALLBACK_CHAT_HEADER_MIN_TOP_CLEARANCE_PX;
+    hdr_h.max(min_hdr) + SPACE_MD
+}
+
+/// Computes the top clearance in logical pixels for the outer `workspace_boundary` fallback so it never clips behind macOS window traffic lights or hardware top safe-area cutouts.
+///
+/// # Arguments
+///
+/// - `SafeAreaInsets` - Hardware safe-area insets reported by the host platform.
+///
+/// # Returns
+///
+/// - `f32` - Top padding in logical pixels clearing traffic lights and top safe areas.
+#[must_use]
+pub(crate) fn compute_workspace_error_boundary_top_clearance(safe: SafeAreaInsets) -> f32 {
+    safe.get_top()
+        .max(0.0)
+        .max(EB_FALLBACK_WORKSPACE_MIN_TOP_CLEARANCE_PX)
+        + SPACE_MD
+}
+
+/// Mounts a scrollable, top-chrome-cleared WCAG error-boundary fallback card preserving Retry/Reset controls and collapsible diagnostics without clipping under headers or window controls.
+///
+/// # Arguments
+///
+/// - `&FaultRecord` - Latest intercepted fault record.
+/// - `ErrorBoundaryTelemetry` - Cumulative boundary fault and recovery telemetry.
+/// - `ErrorBoundaryRetryHandle` - Handle enabling retry or circuit-breaker reset.
+/// - `ThemeTokens` - Base design tokens resolved against the active live theme.
+/// - `f32` - Top clearance padding in logical pixels above the alert card.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted scrollable fallback container node handle.
+#[must_use]
+pub(crate) fn mount_safe_error_boundary_fallback(
+    record: &FaultRecord,
+    telemetry: ErrorBoundaryTelemetry,
+    retry: ErrorBoundaryRetryHandle,
+    base_tokens: ThemeTokens,
+    top_clearance: f32,
+) -> NodeId {
+    let live_tokens: ThemeTokens = UiThemeState::live_tokens_untracked(base_tokens);
+    let palette: ThemePalette = live_tokens.get_palette();
+    let geometry: ThemeGeometry = live_tokens.get_geometry();
+    let card_surf: SurfaceColors = palette.surface(SurfaceRole::Card);
+    let muted_surf: SurfaceColors = palette.surface(SurfaceRole::Muted);
+    let is_tripped: bool = retry.is_tripped();
+    let accent_color: Color = if is_tripped {
+        palette.get_destructive()
+    } else {
+        palette.get_warning()
+    };
+    let origin_text: &'static str = error_boundary_fault_origin_label(record.get_origin());
+    let i18n_err: UiI18nStrings = UiI18nStrings::current();
+    let title_text: String = if is_tripped {
+        EB_FALLBACK_TITLE_TRIPPED.to_string()
+    } else {
+        i18n_err.get_error_title().clone()
+    };
+    let subtitle_text: &'static str = if is_tripped {
+        EB_FALLBACK_SUBTITLE_TRIPPED
+    } else {
+        EB_FALLBACK_SUBTITLE_ISOLATED
+    };
+    let action_label: String = if is_tripped {
+        i18n_err.get_error_reset().clone()
+    } else {
+        i18n_err.get_error_retry().clone()
+    };
+    let a11y_label: String = format!(
+        "{EB_FALLBACK_A11Y_PREFIX}{} ({origin_text})",
+        record.get_scope()
+    );
+    let details_open: Signal<bool> = Signal::new(false);
+    let safe_bottom: f32 = Context::current()
+        .get_safe_area()
+        .get_untracked()
+        .get_bottom()
+        .max(0.0);
+    let wrapper_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Height::Size(Length::Percent(100.0))
+        Width::Min(Length::Number(0.0))
+        Height::Min(Length::Number(0.0))
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Flex::Direction(FlexDirection::Column)
+        Layout::Overflow(Overflow::Scroll)
+        Space::Padding(Edges::new(top_clearance.max(SPACE_MD), SPACE_MD, SPACE_MD + safe_bottom, SPACE_MD))
+        Paint::Background(palette.get_background())
+    };
+    let card_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Stretch)
+        Flex::Shrink(FlexFactor::None)
+        Paint::Background(card_surf.get_bg())
+        Paint::Border(Border::new(geometry.get_border_width(), accent_color.multiply_alpha(0.55)))
+        Paint::Radius(Length::Number(geometry.get_radius_lg()))
+        Layout::Overflow(Overflow::Hidden)
+    };
+    let accent_bar_style: Style = style! {
+        Width::Size(Length::Number(EB_FALLBACK_ACCENT_BAR_W_PX))
+        Flex::Shrink(FlexFactor::None)
+        Paint::Background(accent_color)
+    };
+    let body_style: Style = style! {
+        Flex::Grow(FlexFactor::One)
+        Flex::Direction(FlexDirection::Column)
+        Space::Padding(Edges::all(SPACE_MD))
+        Space::Gap(Length::Number(SPACE_SM))
+        Width::Min(Length::Number(0.0))
+    };
+    let header_row_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::Wrap(FlexWrap::Wrap)
+        Flex::AlignItems(AlignItems::Center)
+        Space::Gap(Length::Number(SPACE_XS))
+    };
+    let title_style: Style = style! {
+        Text::Size(Length::Number(15.0))
+        Text::Weight(FontWeight::SemiBold)
+        Text::Color(card_surf.get_fg())
+        Text::Overflow(TextOverflow::Wrap)
+    };
+    let subtitle_style: Style = style! {
+        Text::Size(Length::Number(13.0))
+        Text::Color(palette.get_muted_foreground())
+        Text::Overflow(TextOverflow::Wrap)
+    };
+    let msg_box_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Space::Padding(Edges::all(SPACE_SM))
+        Paint::Background(muted_surf.get_bg())
+        Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
+        Paint::Radius(Length::Number(geometry.get_radius_md()))
+    };
+    let msg_text_style: Style = style! {
+        Text::Family(FontFamily::Monospace)
+        Text::Size(Length::Number(12.0))
+        Text::Weight(FontWeight::Medium)
+        Text::Color(card_surf.get_fg())
+        Text::Overflow(TextOverflow::Wrap)
+    };
+    let details_host_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+    };
+    let actions_row_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::Wrap(FlexWrap::Wrap)
+        Flex::AlignItems(AlignItems::Center)
+        Space::Gap(Length::Number(SPACE_XS))
+    };
+    let badge_tone: EuvTone = if is_tripped {
+        EuvTone::Destructive
+    } else {
+        EuvTone::Warning
+    };
+    let origin_badge: NodeId =
+        EuvBadge::new(origin_text.to_string(), badge_tone, live_tokens).mount();
+    let scope_badge: NodeId = EuvBadge::new(
+        format!("{} #{}", record.get_scope(), record.get_sequence()),
+        EuvTone::Neutral,
+        live_tokens,
+    )
+    .mount();
+    let retry_for_btn: ErrorBoundaryRetryHandle = retry;
+    let on_action_click = move |_: &Event| {
+        if is_tripped {
+            let _: bool = retry_for_btn.reset_all();
+        } else {
+            let _: bool = retry_for_btn.retry();
+        }
+    };
+    let action_variant: EuvButtonVariant = if is_tripped {
+        EuvButtonVariant::Destructive
+    } else {
+        EuvButtonVariant::Primary
+    };
+    let retry_btn: NodeId = EuvButton::new(action_label, live_tokens)
+        .variant(action_variant)
+        .size(EuvButtonSize::Small)
+        .on_click(on_action_click)
+        .mount();
+    let on_toggle_details = move |_: &Event| {
+        let next_open: bool = !details_open.get_untracked();
+        let _: bool = details_open.set(next_open);
+    };
+    let details_btn_host: NodeId = view! {
+        row {}
+    };
+    let mut ctx: Context = Context::current();
+    ctx.bind_children(details_btn_host, move || -> Vec<NodeId> {
+        let label: &'static str = if details_open.get() {
+            EB_FALLBACK_DETAILS_HIDE
+        } else {
+            EB_FALLBACK_DETAILS_SHOW
+        };
+        let toggle_btn: NodeId = EuvButton::new(label.to_string(), live_tokens)
+            .variant(EuvButtonVariant::Outline)
+            .size(EuvButtonSize::Small)
+            .on_click(on_toggle_details)
+            .mount();
+        vec![toggle_btn]
+    });
+    let details_summary: String = format!(
+        "scope={} · phase={} · seq=#{} · faults={} (consecutive={}) · recoveries={} · ts={}ms",
+        record.get_scope(),
+        origin_text,
+        record.get_sequence(),
+        telemetry.get_total_faults(),
+        telemetry.get_consecutive_faults(),
+        telemetry.get_recoveries(),
+        record.get_timestamp_ms(),
+    );
+    let details_host: NodeId = view! {
+        column {
+            style: details_host_style
+        }
+    };
+    let details_box_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Space::Padding(Edges::all(SPACE_SM))
+        Paint::Background(muted_surf.get_bg())
+        Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
+        Paint::Radius(Length::Number(geometry.get_radius_sm()))
+    };
+    let details_text_style: Style = style! {
+        Text::Family(FontFamily::Monospace)
+        Text::Size(Length::Number(12.0))
+        Text::Color(palette.get_muted_foreground())
+        Text::Overflow(TextOverflow::Wrap)
+    };
+    ctx.bind_children(details_host, move || -> Vec<NodeId> {
+        if !details_open.get() {
+            return Vec::new();
+        }
+        let line: String = details_summary.clone();
+        let panel: NodeId = view! {
+            column {
+                style: details_box_style
+                text {
+                    style: details_text_style
+                    { line }
+                }
+            }
+        };
+        vec![panel]
+    });
+    let error_msg: String = record.get_message().clone();
+    view! {
+        column {
+            style: wrapper_style
+            row {
+                style: card_style
+                role: A11yRole::Alert
+                a11y_label: a11y_label
+                a11y_live_region: A11yLiveRegion::Assertive
+                column {
+                    style: accent_bar_style
+                    a11y_hidden: true
+                }
+                column {
+                    style: body_style
+                    row {
+                        style: header_row_style
+                        { origin_badge }
+                        { scope_badge }
+                    }
+                    text {
+                        style: title_style
+                        { title_text }
+                    }
+                    text {
+                        style: subtitle_style
+                        { subtitle_text }
+                    }
+                    column {
+                        style: msg_box_style
+                        text {
+                            style: msg_text_style
+                            { error_msg }
+                        }
+                    }
+                    { details_host }
+                    row {
+                        style: actions_row_style
+                        { retry_btn }
+                        { details_btn_host }
+                    }
+                }
+            }
+        }
+    }
+}

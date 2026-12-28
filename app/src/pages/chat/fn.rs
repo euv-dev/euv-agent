@@ -32,6 +32,124 @@ fn chat_message_horizontal_gutters(root_w: f32, is_user: bool) -> (f32, f32) {
     (CHAT_MSG_AVATAR_GUTTER_PX, CHAT_MSG_AVATAR_GUTTER_PX)
 }
 
+/// Enables interactive text selection and copy across a mounted chat message bubble and any embedded `EuvCodeBlock` code bodies while keeping headers, buttons, and line-number gutters non-selectable, reusing caller-owned scratch vectors to avoid per-node allocations.
+///
+/// # Arguments
+///
+/// - `&mut SceneTree` - Mutable retained scene tree containing the mounted bubble.
+/// - `NodeId` - Bubble container node handle.
+/// - `&mut Vec<NodeId>` - Reusable DFS traversal stack buffer.
+/// - `&mut Vec<NodeId>` - Reusable scratch buffer for horizontal code scroll children.
+fn enable_selectable_text_in_bubble_subtree_with_scratch(
+    tree: &mut SceneTree,
+    root: NodeId,
+    stack: &mut Vec<NodeId>,
+    code_children: &mut Vec<NodeId>,
+) {
+    let root_needs_sel: bool = tree.get_node(root).is_some_and(|node: &SceneNode| {
+        node.style_ref().text_ref().text_select_mode() != Some(TextSelectMode::SelectAndCopy)
+    });
+    if root_needs_sel && let Some(node) = tree.get_node_mut(root) {
+        let _: &mut TextStyle = node
+            .get_mut_style()
+            .get_mut_text()
+            .set_text_select(Some(TextSelectMode::SelectAndCopy));
+    }
+    stack.clear();
+    stack.push(root);
+    while let Some(cur) = stack.pop() {
+        let (cur_skip_subtree, mark_cur_text, is_code_h_scroll, mark_cur_scroll): (
+            bool,
+            bool,
+            bool,
+            bool,
+        ) = match tree.get_node(cur) {
+            Some(node) => {
+                let skip: bool = cur != root
+                    && (node.a11y_props_ref().is_some_and(|a: &A11yProps| {
+                        matches!(
+                            a.get_role(),
+                            A11yRole::Button
+                                | A11yRole::Switch
+                                | A11yRole::Checkbox
+                                | A11yRole::Link
+                        )
+                    }) || node.style_ref().get_paint().get_cursor() == CursorIcon::Pointer);
+                if skip {
+                    (true, false, false, false)
+                } else {
+                    let sel_mode: Option<TextSelectMode> =
+                        node.style_ref().text_ref().text_select_mode();
+                    let need_txt: bool = matches!(node.get_kind(), NodeKind::Text(_))
+                        && sel_mode != Some(TextSelectMode::None)
+                        && sel_mode != Some(TextSelectMode::SelectAndCopy);
+                    let code_scroll: bool = matches!(node.get_kind(), NodeKind::ScrollView)
+                        && node.parent_id().is_some_and(|pid: NodeId| {
+                            tree.get_node(pid).is_some_and(|pnode: &SceneNode| {
+                                pnode.style_ref().get_layout().get_flex_direction()
+                                    == FlexDirection::Row
+                            })
+                        });
+                    let need_scroll: bool =
+                        code_scroll && sel_mode != Some(TextSelectMode::SelectAndCopy);
+                    (false, need_txt, code_scroll, need_scroll)
+                }
+            }
+            None => (true, false, false, false),
+        };
+        if cur_skip_subtree {
+            continue;
+        }
+        if (mark_cur_text || mark_cur_scroll)
+            && let Some(node) = tree.get_node_mut(cur)
+        {
+            let _: &mut TextStyle = node
+                .get_mut_style()
+                .get_mut_text()
+                .set_text_select(Some(TextSelectMode::SelectAndCopy));
+        }
+        if !is_code_h_scroll {
+            stack.extend(tree.children_iter(cur));
+            continue;
+        }
+        code_children.clear();
+        code_children.extend(tree.children_iter(cur));
+        let child_count: usize = code_children.len();
+        for idx in 0..child_count {
+            let child_id: NodeId = code_children[idx];
+            let child_needs_sel: bool = tree.get_node(child_id).is_some_and(|cnode: &SceneNode| {
+                cnode.style_ref().text_ref().text_select_mode()
+                    != Some(TextSelectMode::SelectAndCopy)
+            });
+            if child_needs_sel && let Some(cnode) = tree.get_node_mut(child_id) {
+                let _: &mut TextStyle = cnode
+                    .get_mut_style()
+                    .get_mut_text()
+                    .set_text_select(Some(TextSelectMode::SelectAndCopy));
+            }
+            let gc_start: usize = code_children.len();
+            code_children.extend(tree.children_iter(child_id));
+            for gc_id in code_children.iter().skip(gc_start).copied() {
+                let gc_needs_sel: bool = tree.get_node(gc_id).is_some_and(|gc_node: &SceneNode| {
+                    let mode: Option<TextSelectMode> =
+                        gc_node.style_ref().text_ref().text_select_mode();
+                    mode != Some(TextSelectMode::SelectAndCopy)
+                        && (mode == Some(TextSelectMode::None)
+                            || matches!(gc_node.get_kind(), NodeKind::Text(_)))
+                });
+                if gc_needs_sel && let Some(gc_node) = tree.get_node_mut(gc_id) {
+                    let _: &mut TextStyle = gc_node
+                        .get_mut_style()
+                        .get_mut_text()
+                        .set_text_select(Some(TextSelectMode::SelectAndCopy));
+                }
+            }
+            code_children.truncate(gc_start);
+            stack.push(child_id);
+        }
+    }
+}
+
 /// Enables interactive text selection and copy across a mounted chat message bubble and any embedded `EuvCodeBlock` code bodies while keeping headers, buttons, and line-number gutters non-selectable.
 ///
 /// # Arguments
@@ -39,80 +157,14 @@ fn chat_message_horizontal_gutters(root_w: f32, is_user: bool) -> (f32, f32) {
 /// - `&mut SceneTree` - Mutable retained scene tree containing the mounted bubble.
 /// - `NodeId` - Bubble container node handle.
 fn enable_selectable_text_in_bubble_subtree(tree: &mut SceneTree, root: NodeId) {
-    if let Some(node) = tree.get_node_mut(root) {
-        let _: &mut TextStyle = node
-            .get_mut_style()
-            .get_mut_text()
-            .set_text_select(Some(TextSelectMode::SelectAndCopy));
-    }
-    let mut stack: Vec<NodeId> = vec![root];
-    while let Some(cur) = stack.pop() {
-        let cur_skip_subtree: bool = if cur == root {
-            false
-        } else {
-            tree.get_node(cur).is_some_and(|node: &SceneNode| {
-                node.a11y_props_ref().is_some_and(|a: &A11yProps| {
-                    matches!(
-                        a.get_role(),
-                        A11yRole::Button | A11yRole::Switch | A11yRole::Checkbox | A11yRole::Link
-                    )
-                }) || node.style_ref().get_paint().get_cursor() == CursorIcon::Pointer
-            })
-        };
-        if cur_skip_subtree {
-            continue;
-        }
-        if let Some(node) = tree.get_node_mut(cur)
-            && matches!(node.get_kind(), NodeKind::Text(_))
-            && node.style_ref().text_ref().text_select_mode() != Some(TextSelectMode::None)
-        {
-            let _: &mut TextStyle = node
-                .get_mut_style()
-                .get_mut_text()
-                .set_text_select(Some(TextSelectMode::SelectAndCopy));
-        }
-        let children: Vec<NodeId> = tree.children_iter(cur).collect();
-        let is_code_h_scroll: bool = tree.get_node(cur).is_some_and(|node: &SceneNode| {
-            matches!(node.get_kind(), NodeKind::ScrollView)
-                && node.parent_id().is_some_and(|pid: NodeId| {
-                    tree.get_node(pid).is_some_and(|pnode: &SceneNode| {
-                        pnode.style_ref().get_layout().get_flex_direction() == FlexDirection::Row
-                    })
-                })
-        });
-        if is_code_h_scroll {
-            if let Some(node) = tree.get_node_mut(cur) {
-                let _: &mut TextStyle = node
-                    .get_mut_style()
-                    .get_mut_text()
-                    .set_text_select(Some(TextSelectMode::SelectAndCopy));
-            }
-            for child_id in &children {
-                if let Some(cnode) = tree.get_node_mut(*child_id) {
-                    let _: &mut TextStyle = cnode
-                        .get_mut_style()
-                        .get_mut_text()
-                        .set_text_select(Some(TextSelectMode::SelectAndCopy));
-                }
-                let grand_children: Vec<NodeId> = tree.children_iter(*child_id).collect();
-                for gc_id in grand_children {
-                    if let Some(gc_node) = tree.get_node_mut(gc_id)
-                        && (gc_node.style_ref().text_ref().text_select_mode()
-                            == Some(TextSelectMode::None)
-                            || matches!(gc_node.get_kind(), NodeKind::Text(_)))
-                    {
-                        let _: &mut TextStyle = gc_node
-                            .get_mut_style()
-                            .get_mut_text()
-                            .set_text_select(Some(TextSelectMode::SelectAndCopy));
-                    }
-                }
-            }
-        }
-        for child_id in children {
-            stack.push(child_id);
-        }
-    }
+    let mut stack: Vec<NodeId> = Vec::with_capacity(32);
+    let mut code_children: Vec<NodeId> = Vec::new();
+    enable_selectable_text_in_bubble_subtree_with_scratch(
+        tree,
+        root,
+        &mut stack,
+        &mut code_children,
+    );
 }
 
 /// Attaches a scoped reactive effect to a live-streaming `EuvChatMessage` so newly materialized Markdown blocks and fenced `EuvCodeBlock` bodies inherit `TextSelectMode::SelectAndCopy` as chunks stream in.
@@ -124,6 +176,8 @@ fn enable_selectable_text_in_bubble_subtree(tree: &mut SceneTree, root: NodeId) 
 fn attach_live_bubble_selection_sync(msg_root: NodeId, content_sig: Signal<String>) {
     let ctx: Context = Context::current();
     let h_scene: SceneHandle = ctx.get_scene().clone();
+    let scratch_bufs: Rc<RefCell<(Vec<NodeId>, Vec<NodeId>)>> =
+        Rc::new(RefCell::new((Vec::with_capacity(32), Vec::new())));
     let (sel_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         Effect::new(move || {
             let _: usize = content_sig
@@ -134,7 +188,18 @@ fn attach_live_bubble_selection_sync(msg_root: NodeId, content_sig: Signal<Strin
                     if let Some(host_id) = tree.children_iter(msg_root).nth(1) {
                         let bubble_id: NodeId =
                             tree.children_iter(host_id).next().unwrap_or(host_id);
-                        enable_selectable_text_in_bubble_subtree(tree, bubble_id);
+                        if let Ok(mut guard) = scratch_bufs.try_borrow_mut() {
+                            let (stack, code_children): &mut (Vec<NodeId>, Vec<NodeId>) =
+                                &mut guard;
+                            enable_selectable_text_in_bubble_subtree_with_scratch(
+                                tree,
+                                bubble_id,
+                                stack,
+                                code_children,
+                            );
+                        } else {
+                            enable_selectable_text_in_bubble_subtree(tree, bubble_id);
+                        }
                     }
                 },
                 (),
@@ -884,14 +949,9 @@ fn schedule_chat_layout_resync(
             let next_tick: u64 = resync_sig.get_untracked().wrapping_add(1);
             let _: bool = resync_sig.set_if_changed(next_tick);
         }
-        let keep_polling: bool = [
-            geom_changed,
-            animating,
-            scroll_dirty,
-            unread_sig.get_untracked(),
-        ]
-        .into_iter()
-        .any(|flag: bool| flag);
+        let keep_polling: bool = [geom_changed, animating, scroll_dirty]
+            .into_iter()
+            .any(|flag: bool| flag);
         let next_ticks: u8 = ticks_left - 1;
         if next_ticks > 0 && keep_polling {
             schedule_chat_layout_resync(
@@ -4036,190 +4096,6 @@ fn draw_context_ring_gauge(pct: u8, bounds: Rect, dl: &mut DisplayList, base_tok
     });
 }
 
-/// Mounts a compact clickable pill indicating deferred prompt/skill/MCP updates awaiting the next `/compact refresh`.
-///
-/// # Arguments
-///
-/// - `&str` - Localized concise pill label text.
-/// - `String` - Localized accessibility label explaining the refresh action.
-/// - `f32` - Target pill height in logical pixels.
-/// - `ThemeTokens` - Active resolved theme tokens.
-/// - `ClickFn` - Click callback triggering `/compact refresh`.
-///
-/// # Returns
-///
-/// - `NodeId` - Mounted prompt-refresh indicator pill handle.
-fn mount_prompt_refresh_pill<ClickFn>(
-    label: &str,
-    a11y_text: String,
-    chip_h: f32,
-    tokens: ThemeTokens,
-    on_click_fn: ClickFn,
-) -> NodeId
-where
-    ClickFn: Fn(&Event) + 'static,
-{
-    let pal: ThemePalette = tokens.get_palette();
-    let geo: ThemeGeometry = tokens.get_geometry();
-    let (bg_color, fg_color, border_color, hover_bg): (Color, Color, Color, Color) =
-        resolve_composer_chip_colors(ComposerChipTone::WarningActive, pal);
-    let dot_style: Style = style! {
-        Width::Size(Length::Number(6.0))
-        Height::Size(Length::Number(6.0))
-        Paint::Background(fg_color)
-        Paint::Radius(Length::Number(RADIUS_PILL))
-        Flex::Shrink(FlexFactor::None)
-        Interact::PointerEvents(PointerEvents::None)
-    };
-    let lbl_style: Style = style! {
-        Text::Size(Length::Number(11.0))
-        Text::Weight(FontWeight::Medium)
-        Text::Color(fg_color)
-        Flex::Shrink(FlexFactor::None)
-        Interact::PointerEvents(PointerEvents::None)
-    };
-    let chip_style: Style = style! {
-        Width::Size(Length::FitContent)
-        Height::Size(Length::Number(chip_h))
-        Flex::Direction(FlexDirection::Row)
-        Flex::AlignItems(AlignItems::Center)
-        Flex::JustifyContent(JustifyContent::Center)
-        Space::Gap(Length::Number(5.0))
-        Space::Padding(Edges::new(0.0, 9.0, 0.0, 7.0))
-        Paint::Background(bg_color)
-        Paint::Border(Border::new(geo.get_border_width(), border_color))
-        Paint::Radius(Length::Number(RADIUS_PILL))
-        Flex::Shrink(FlexFactor::None)
-        Interact::Cursor(CursorIcon::Pointer)
-    };
-    let label_owned: String = label.to_string();
-    let pill_node: NodeId = view! {
-        row {
-            style: chip_style
-            role: A11yRole::Button
-            a11y_label: a11y_text
-            on_click: on_click_fn
-            row {
-                style: dot_style
-            }
-            text {
-                style: lbl_style
-                { label_owned }
-            }
-        }
-    };
-    let hover_paint: PaintStyle = style! {
-        Paint::Background(hover_bg)
-        Paint::Border(Border::new(geo.get_border_width(), border_color))
-    }
-    .get_paint();
-    Context::current().get_scene().with_write(
-        |tree: &mut SceneTree| {
-            if let Some(node) = tree.get_node_mut(pill_node) {
-                let _: &mut SceneNode = node.set_hover_style(Some(hover_paint));
-                let _: &mut InteractionState = node.get_mut_interaction().set_focusable(true);
-            }
-        },
-        (),
-    );
-    pill_node
-}
-
-/// Mounts a compact clickable `RADIUS_PILL` context occupancy indicator pairing the GPU annular circular ring gauge with a concise percentage readout.
-///
-/// # Arguments
-///
-/// - `u8` - Context window occupancy percentage (`0..=100`).
-/// - `u64` - Active context window capacity in tokens.
-/// - `f32` - Pill height in logical pixels matching sibling composer toolbar controls.
-/// - `AppLocale` - Active UI locale for accessible labeling.
-/// - `ThemeTokens` - Active design tokens.
-/// - `ClickFn` - Click callback triggering compaction or opening the Charter inspector.
-///
-/// # Returns
-///
-/// - `NodeId` - Mounted circular context occupancy pill button handle.
-fn mount_context_ring_pill<ClickFn>(
-    pct: u8,
-    window_tokens: u64,
-    chip_h: f32,
-    loc: AppLocale,
-    tokens: ThemeTokens,
-    on_click_fn: ClickFn,
-) -> NodeId
-where
-    ClickFn: Fn(&Event) + 'static,
-{
-    let pal: ThemePalette = tokens.get_palette();
-    let geo: ThemeGeometry = tokens.get_geometry();
-    let tone: ComposerChipTone = if pct >= CHAT_CONTEXT_RING_WARN_PCT {
-        ComposerChipTone::WarningActive
-    } else {
-        ComposerChipTone::Neutral
-    };
-    let (bg_color, fg_color, border_color, hover_bg): (Color, Color, Color, Color) =
-        resolve_composer_chip_colors(tone, pal);
-    let ring_style: Style = style! {
-        Width::Size(Length::Number(CHAT_CONTEXT_RING_CANVAS_PX))
-        Height::Size(Length::Number(CHAT_CONTEXT_RING_CANVAS_PX))
-        Flex::Shrink(FlexFactor::None)
-        Interact::PointerEvents(PointerEvents::None)
-    };
-    let paint_ring = move |bounds: Rect, dl: &mut DisplayList| {
-        draw_context_ring_gauge(pct, bounds, dl, tokens);
-    };
-    let lbl_style: Style = style! {
-        Text::Family(FontFamily::Monospace)
-        Text::Size(Length::Number(11.0))
-        Text::Weight(FontWeight::Medium)
-        Text::Color(fg_color)
-        Flex::Shrink(FlexFactor::None)
-        Interact::PointerEvents(PointerEvents::None)
-    };
-    let chip_style: Style = style! {
-        Width::Size(Length::FitContent)
-        Height::Size(Length::Number(chip_h))
-        Flex::Direction(FlexDirection::Row)
-        Flex::AlignItems(AlignItems::Center)
-        Flex::JustifyContent(JustifyContent::Center)
-        Space::Gap(Length::Number(5.0))
-        Space::Padding(Edges::new(0.0, 8.0, 0.0, 6.0))
-        Paint::Background(bg_color)
-        Paint::Border(Border::new(geo.get_border_width(), border_color))
-        Paint::Radius(Length::Number(RADIUS_PILL))
-        Flex::Shrink(FlexFactor::None)
-        Interact::Cursor(CursorIcon::Pointer)
-    };
-    let pct_text: String = format!("{pct}%");
-    let win_compact: String = AgentClientState::format_compact_tokens(window_tokens);
-    let ring_a11y_lbl: &str = t(loc, I18N_KEY_CHAT_A11Y_CONTEXT_RING);
-    let a11y_text: String = format!("{ring_a11y_lbl}: {pct}% ({win_compact})");
-    let pill_node: NodeId = view! {
-        row {
-            style: chip_style
-            role: A11yRole::Button
-            a11y_label: a11y_text
-            on_click: on_click_fn
-            canvas {
-                style: ring_style
-                painter: paint_ring
-            }
-            text {
-                style: lbl_style
-                { pct_text }
-            }
-        }
-    };
-    let hover_paint: PaintStyle = style! {
-        Paint::Background(hover_bg)
-        Paint::Border(Border::new(geo.get_border_width(), border_color))
-        Paint::Radius(Length::Number(RADIUS_PILL))
-    }
-    .get_paint();
-    attach_chat_hover_paint(pill_node, hover_paint);
-    pill_node
-}
-
 /// Mounts a compact Mission Charter section card with title and wrappable body text.
 ///
 /// # Arguments
@@ -6087,12 +5963,23 @@ fn mount_chat_message_action_bar(
                             tree.mark_dirty(read_btn, DIRTY_PAINT);
                         }
                         if let Some(tnode) = tree.get_node_mut(lbl_node) {
-                            let _: &mut SceneNode =
-                                tnode.set_kind(NodeKind::Text(next_lbl.to_string()));
+                            let text_changed: bool = !matches!(
+                                tnode.get_kind(),
+                                NodeKind::Text(cur) if cur.as_str() == next_lbl
+                            );
+                            if text_changed {
+                                let _: &mut SceneNode =
+                                    tnode.set_kind(NodeKind::Text(next_lbl.to_string()));
+                            }
                             let _: &mut TextStyle =
                                 tnode.get_mut_style().get_mut_text().set_color(fg);
-                            let dirty: u16 = DIRTY_TEXT | DIRTY_LAYOUT;
-                            tree.mark_dirty(lbl_node, dirty | DIRTY_PAINT);
+                            let dirty: u16 = if text_changed {
+                                let dirty_tl: u16 = DIRTY_TEXT | DIRTY_LAYOUT;
+                                dirty_tl | DIRTY_PAINT
+                            } else {
+                                DIRTY_PAINT
+                            };
+                            tree.mark_dirty(lbl_node, dirty);
                         }
                         tree.mark_dirty(icon_node, DIRTY_PAINT);
                     }
@@ -6243,8 +6130,8 @@ fn mount_primary_chat_message_bubble(
         None
     };
     let ctx: Context = Context::current();
-    ctx.get_scene().with_write(
-        |tree: &mut SceneTree| {
+    let legacy_actions: Option<NodeId> = ctx.get_scene().with_write(
+        |tree: &mut SceneTree| -> Option<NodeId> {
             if hide_empty_user_body && let Some(host_id) = tree.children_iter(mounted_msg).nth(1) {
                 let mut stack: Vec<NodeId> = vec![host_id];
                 while let Some(nid) = stack.pop() {
@@ -6263,27 +6150,103 @@ fn mount_primary_chat_message_bubble(
                     }
                 }
             }
-            let legacy_actions: Option<NodeId> = tree.children_iter(mounted_msg).nth(2);
-            if let Some(legacy_id) = legacy_actions
-                && let Some(legacy_node) = tree.get_node_mut(legacy_id)
-            {
-                let _: &mut LayoutStyle = legacy_node
-                    .get_mut_style()
-                    .get_mut_layout()
-                    .set_display(Display::None);
-                let _: &mut PaintStyle = legacy_node
-                    .get_mut_style()
-                    .get_mut_paint()
-                    .set_pointer_events(PointerEvents::None);
-                tree.mark_dirty(legacy_id, DIRTY_LAYOUT | DIRTY_PAINT);
-            }
-            if let Some(action_bar) = action_bar_opt {
-                tree.append_child(mounted_msg, action_bar);
-            }
+            tree.children_iter(mounted_msg).nth(2)
         },
-        (),
+        None,
     );
+    if let Some(legacy_id) = legacy_actions {
+        ctx.get_scene()
+            .remove_and_dispose_child(mounted_msg, legacy_id);
+    }
+    if let Some(action_bar) = action_bar_opt {
+        ctx.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                tree.append_child(mounted_msg, action_bar);
+            },
+            (),
+        );
+    }
     mounted_msg
+}
+
+/// Checks without allocating whether `markdown` contains at least one fenced `openui` / `openui-lang` / `openui_lang` block header.
+///
+/// # Arguments
+///
+/// - `&str` - Cleaned Markdown buffer.
+///
+/// # Returns
+///
+/// - `bool` - `true` when an OpenUI fence header is present.
+#[must_use]
+fn markdown_contains_openui_fence(markdown: &str) -> bool {
+    if !markdown.contains("```") {
+        return false;
+    }
+    for line in markdown.lines() {
+        let trimmed: &str = line.trim();
+        if let Some(after_fence) = trimmed.strip_prefix("```") {
+            let tag: &str = after_fence.trim();
+            if tag.eq_ignore_ascii_case(FENCE_TAG_OPENUI)
+                || tag.eq_ignore_ascii_case(FENCE_TAG_OPENUI_LANG)
+                || tag.eq_ignore_ascii_case(FENCE_TAG_OPENUI_UNDERSCORE)
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Finds the byte offset immediately after the closing fence line of the last completed OpenUI block in `markdown`, returning `None` if an OpenUI fence is still open or none completed.
+///
+/// # Arguments
+///
+/// - `&str` - Cleaned Markdown buffer.
+///
+/// # Returns
+///
+/// - `Option<usize>` - Byte offset right after the final completed OpenUI closing fence line.
+#[must_use]
+fn last_closed_openui_fence_end(markdown: &str) -> Option<usize> {
+    let mut in_ui_fence: bool = false;
+    let mut last_close_end: Option<usize> = None;
+    let mut offset: usize = 0;
+    for chunk in markdown.split_inclusive('\n') {
+        let trimmed: &str = chunk.trim();
+        if !in_ui_fence {
+            if let Some(after_fence) = trimmed.strip_prefix("```") {
+                let tag: &str = after_fence.trim();
+                if tag.eq_ignore_ascii_case(FENCE_TAG_OPENUI)
+                    || tag.eq_ignore_ascii_case(FENCE_TAG_OPENUI_LANG)
+                    || tag.eq_ignore_ascii_case(FENCE_TAG_OPENUI_UNDERSCORE)
+                {
+                    in_ui_fence = true;
+                }
+            }
+        } else if trimmed == "```" {
+            in_ui_fence = false;
+            last_close_end = Some(offset + chunk.len());
+        }
+        offset += chunk.len();
+    }
+    if in_ui_fence { None } else { last_close_end }
+}
+
+/// Computes a fast deterministic 64-bit hash over UTF-8 bytes for OpenUI prefix-cache validation.
+///
+/// # Arguments
+///
+/// - `&str` - Slice to fingerprint.
+///
+/// # Returns
+///
+/// - `u64` - 64-bit hash value.
+#[must_use]
+fn hash_streaming_prefix(text: &str) -> u64 {
+    let mut hasher: DefaultHasher = DefaultHasher::new();
+    text.as_bytes().hash(&mut hasher);
+    hasher.finish()
 }
 
 /// Splits a live streaming assistant Markdown buffer into clean prose (with fenced `openui`/`euv-ui` blocks stripped) and progressively parsed native [`DynamicUiBlock`] entries.
@@ -6298,7 +6261,7 @@ fn mount_primary_chat_message_bubble(
 #[must_use]
 pub(crate) fn split_streaming_markdown_and_openui(raw: &str) -> (String, Vec<DynamicUiBlock>) {
     let clean_raw: String = SwarmBoardEngine::strip_sentinel_markers_streaming(raw);
-    if !clean_raw.contains("```") {
+    if !markdown_contains_openui_fence(clean_raw.as_str()) {
         return (clean_raw, Vec::new());
     }
     let parsed: ParsedAiResponse = DynamicUiBlock::parse_ai_response_segments(clean_raw.as_str());
@@ -6321,6 +6284,93 @@ pub(crate) fn split_streaming_markdown_and_openui(raw: &str) -> (String, Vec<Dyn
             }
             ParsedResponseSegment::StreamingUiPlaceholder { .. } => {}
         }
+    }
+    (prose_parts.join("\n\n"), blocks)
+}
+
+/// Splits a live streaming assistant Markdown buffer into clean prose and native [`DynamicUiBlock`] entries while reusing previously compiled completed OpenUI blocks on trailing prose tokens.
+///
+/// # Arguments
+///
+/// - `&str` - Raw streaming Markdown content.
+/// - `&mut StreamingOpenUiParseCache` - Per-host memoized closed OpenUI prefix cache.
+///
+/// # Returns
+///
+/// - `(String, Vec<DynamicUiBlock>)` - Clean prose Markdown and compiled progressive dynamic UI blocks.
+#[must_use]
+pub(crate) fn split_streaming_markdown_and_openui_cached(
+    raw: &str,
+    cache: &mut StreamingOpenUiParseCache,
+) -> (String, Vec<DynamicUiBlock>) {
+    let clean_raw: String = SwarmBoardEngine::strip_sentinel_markers_streaming(raw);
+    if !markdown_contains_openui_fence(clean_raw.as_str()) {
+        if cache.get_has_closed_ui() {
+            *cache = StreamingOpenUiParseCache::default();
+        }
+        return (clean_raw, Vec::new());
+    }
+    if cache.get_has_closed_ui() {
+        let prefix_len: usize = cache.get_closed_prefix_len();
+        if clean_raw.len() >= prefix_len
+            && clean_raw.is_char_boundary(prefix_len)
+            && hash_streaming_prefix(&clean_raw[..prefix_len]) == cache.get_closed_prefix_hash()
+            && !clean_raw[prefix_len..].contains("```")
+        {
+            let tail_trimmed: &str = clean_raw[prefix_len..].trim();
+            let prefix_prose: &str = cache.get_closed_prefix_prose().as_str();
+            let prose: String = if prefix_prose.is_empty() {
+                tail_trimmed.to_string()
+            } else if tail_trimmed.is_empty() {
+                prefix_prose.to_string()
+            } else {
+                format!("{prefix_prose}\n\n{tail_trimmed}")
+            };
+            return (prose, cache.get_closed_blocks().clone());
+        }
+    }
+    let parsed: ParsedAiResponse = DynamicUiBlock::parse_ai_response_segments(clean_raw.as_str());
+    if parsed.get_ui_block_count() == 0 && !parsed.get_has_pending_ui_stream() {
+        *cache = StreamingOpenUiParseCache::default();
+        return (clean_raw, Vec::new());
+    }
+    let mut prose_parts: Vec<String> = Vec::new();
+    let mut blocks: Vec<DynamicUiBlock> = Vec::new();
+    for seg in parsed.get_segments().iter() {
+        match seg {
+            ParsedResponseSegment::Markdown(md) => {
+                if !md.trim().is_empty() {
+                    prose_parts.push(md.clone());
+                }
+            }
+            ParsedResponseSegment::UiBlock(blk) => {
+                if !matches!(blk, DynamicUiBlock::ApprovalGate { .. }) {
+                    blocks.push(blk.clone());
+                }
+            }
+            ParsedResponseSegment::StreamingUiPlaceholder { .. } => {}
+        }
+    }
+    if !parsed.get_has_pending_ui_stream()
+        && let Some(close_end) = last_closed_openui_fence_end(clean_raw.as_str())
+    {
+        let prefix_slice: &str = &clean_raw[..close_end];
+        let (prefix_prose, prefix_blocks): (String, Vec<DynamicUiBlock>) =
+            if close_end == clean_raw.len() {
+                (prose_parts.join("\n\n"), blocks.clone())
+            } else {
+                split_streaming_markdown_and_openui(prefix_slice)
+            };
+        let mut next_cache: StreamingOpenUiParseCache = StreamingOpenUiParseCache::default();
+        let _: &mut StreamingOpenUiParseCache = next_cache
+            .set_closed_prefix_len(close_end)
+            .set_closed_prefix_hash(hash_streaming_prefix(prefix_slice))
+            .set_has_closed_ui(true)
+            .set_closed_prefix_prose(prefix_prose)
+            .set_closed_blocks(prefix_blocks);
+        *cache = next_cache;
+    } else if cache.get_has_closed_ui() {
+        *cache = StreamingOpenUiParseCache::default();
     }
     (prose_parts.join("\n\n"), blocks)
 }
@@ -6376,10 +6426,17 @@ fn mount_streaming_openui_host(
     let st_dyn: AgentClientState = state.clone();
     let mut ctx: Context = Context::current();
     let scene_vis: SceneHandle = ctx.get_scene().clone();
+    let openui_parse_cache: Rc<RefCell<StreamingOpenUiParseCache>> =
+        Rc::new(RefCell::new(StreamingOpenUiParseCache::default()));
     let (sync_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         Effect::new(move || {
             let (next_prose, next_blocks): (String, Vec<DynamicUiBlock>) =
-                raw_sig.with_ref(|cur: &String| split_streaming_markdown_and_openui(cur.as_str()));
+                raw_sig.with_ref(|cur: &String| match openui_parse_cache.try_borrow_mut() {
+                    Ok(mut cache) => {
+                        split_streaming_markdown_and_openui_cached(cur.as_str(), &mut cache)
+                    }
+                    Err(_) => split_streaming_markdown_and_openui(cur.as_str()),
+                });
             let _: bool = prose_sig.set_if_changed(next_prose);
             let _: bool = blocks_sig.set_if_changed(next_blocks);
         })
@@ -6535,6 +6592,8 @@ fn mount_timeline_continuation_bubble_reactive(
         }
     };
     let prose_scene: SceneHandle = Context::current().get_scene().clone();
+    let cont_scratch: Rc<RefCell<(Vec<NodeId>, Vec<NodeId>)>> =
+        Rc::new(RefCell::new((Vec::with_capacity(32), Vec::new())));
     let (prose_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         Effect::new(move || {
             let has_prose: bool = prose_sig
@@ -6554,7 +6613,17 @@ fn mount_timeline_continuation_bubble_reactive(
                             node.get_mut_style().get_mut_layout().set_display(want_disp);
                         tree.mark_dirty(bubble_node, DIRTY_LAYOUT | DIRTY_PAINT);
                     }
-                    enable_selectable_text_in_bubble_subtree(tree, bubble_node);
+                    if let Ok(mut guard) = cont_scratch.try_borrow_mut() {
+                        let (stack, code_children): &mut (Vec<NodeId>, Vec<NodeId>) = &mut guard;
+                        enable_selectable_text_in_bubble_subtree_with_scratch(
+                            tree,
+                            bubble_node,
+                            stack,
+                            code_children,
+                        );
+                    } else {
+                        enable_selectable_text_in_bubble_subtree(tree, bubble_node);
+                    }
                 },
                 (),
             );
@@ -13316,23 +13385,43 @@ pub(crate) fn render_chat_panel(
             h_mode_scene.with_write(
                 |tree: &mut SceneTree| {
                     if let Some(node) = tree.get_node_mut(mode_chip) {
-                        let _: &mut LayoutStyle = node
-                            .get_mut_style()
-                            .get_mut_layout()
-                            .set_display(next_mode_disp);
+                        let disp_changed: bool =
+                            node.style_ref().get_layout().get_display() != next_mode_disp;
+                        if disp_changed {
+                            let _: &mut LayoutStyle = node
+                                .get_mut_style()
+                                .get_mut_layout()
+                                .set_display(next_mode_disp);
+                        }
                         let _: &mut PaintStyle = node
                             .get_mut_style()
                             .get_mut_paint()
                             .set_background(Some(eff_bg))
                             .set_border(Border::new(lg.get_border_width(), border));
                         let _: &mut SceneNode = node.set_hover_style(Some(next_hover));
-                        tree.mark_dirty(mode_chip, DIRTY_LAYOUT | DIRTY_PAINT);
+                        let chip_dirty: u16 = if disp_changed {
+                            DIRTY_LAYOUT | DIRTY_PAINT
+                        } else {
+                            DIRTY_PAINT
+                        };
+                        tree.mark_dirty(mode_chip, chip_dirty);
                     }
                     if let Some(tnode) = tree.get_node_mut(mode_txt_node) {
-                        let _: &mut SceneNode = tnode.set_kind(NodeKind::Text(next_lbl));
+                        let text_changed: bool = !matches!(
+                            tnode.get_kind(),
+                            NodeKind::Text(cur) if cur.as_str() == next_lbl.as_str()
+                        );
+                        if text_changed {
+                            let _: &mut SceneNode = tnode.set_kind(NodeKind::Text(next_lbl));
+                        }
                         let _: &mut TextStyle = tnode.get_mut_style().get_mut_text().set_color(fg);
-                        tree.mark_dirty(mode_txt_node, DIRTY_TEXT);
-                        tree.mark_dirty(mode_txt_node, DIRTY_LAYOUT | DIRTY_PAINT);
+                        let txt_dirty: u16 = if text_changed {
+                            let dirty_tl: u16 = DIRTY_TEXT | DIRTY_LAYOUT;
+                            dirty_tl | DIRTY_PAINT
+                        } else {
+                            DIRTY_PAINT
+                        };
+                        tree.mark_dirty(mode_txt_node, txt_dirty);
                     }
                     tree.mark_dirty(mode_icon_node, DIRTY_PAINT);
                 },
@@ -13485,21 +13574,41 @@ pub(crate) fn render_chat_panel(
             scene_queue.with_write(
                 |tree: &mut SceneTree| {
                     if let Some(node) = tree.get_node_mut(queue_chip) {
-                        let _: &mut LayoutStyle =
-                            node.get_mut_style().get_mut_layout().set_display(next_disp);
+                        let disp_changed: bool =
+                            node.style_ref().get_layout().get_display() != next_disp;
+                        if disp_changed {
+                            let _: &mut LayoutStyle =
+                                node.get_mut_style().get_mut_layout().set_display(next_disp);
+                        }
                         let _: &mut PaintStyle = node
                             .get_mut_style()
                             .get_mut_paint()
                             .set_background(Some(bg))
                             .set_border(Border::new(lg.get_border_width(), border));
                         let _: &mut SceneNode = node.set_hover_style(Some(next_hover));
-                        tree.mark_dirty(queue_chip, DIRTY_LAYOUT | DIRTY_PAINT);
+                        let q_dirty: u16 = if disp_changed {
+                            DIRTY_LAYOUT | DIRTY_PAINT
+                        } else {
+                            DIRTY_PAINT
+                        };
+                        tree.mark_dirty(queue_chip, q_dirty);
                     }
                     if let Some(tnode) = tree.get_node_mut(queue_txt_node) {
-                        let _: &mut SceneNode = tnode.set_kind(NodeKind::Text(q_label));
+                        let text_changed: bool = !matches!(
+                            tnode.get_kind(),
+                            NodeKind::Text(cur) if cur.as_str() == q_label.as_str()
+                        );
+                        if text_changed {
+                            let _: &mut SceneNode = tnode.set_kind(NodeKind::Text(q_label));
+                        }
                         let _: &mut TextStyle = tnode.get_mut_style().get_mut_text().set_color(fg);
-                        tree.mark_dirty(queue_txt_node, DIRTY_TEXT);
-                        tree.mark_dirty(queue_txt_node, DIRTY_LAYOUT | DIRTY_PAINT);
+                        let txt_dirty: u16 = if text_changed {
+                            let dirty_tl: u16 = DIRTY_TEXT | DIRTY_LAYOUT;
+                            dirty_tl | DIRTY_PAINT
+                        } else {
+                            DIRTY_PAINT
+                        };
+                        tree.mark_dirty(queue_txt_node, txt_dirty);
                     }
                     tree.mark_dirty(queue_icon_node, DIRTY_PAINT);
                     tree.mark_dirty(queue_close_node, DIRTY_PAINT);
@@ -13529,71 +13638,191 @@ pub(crate) fn render_chat_panel(
     let pending_refresh_sig: Signal<PendingPromptRefresh> =
         state.get_active_pending_prompt_refresh();
     let locale_refresh_sig: Signal<AppLocale> = state.get_active_locale();
-    let build_composer_context_chip = move || -> Vec<NodeId> {
-        let show_tele: bool = prefs_sig
-            .with_ref(|p: &UserPreferences| p.get_telemetry().get_show_composer_telemetry());
-        let pending_now: PendingPromptRefresh = pending_refresh_sig.get();
-        let has_pending_refresh: bool = pending_now.any();
-        let _msg_len: usize = messages_sig.with_ref(Vec::len);
-        let _tele_len: usize = raw_telemetry_sig.with_ref(String::len);
-        let _store_len: usize = store_sig.with_ref(|st: &ModelConfigStore| st.get_profiles().len());
-        let ctx_pct: u8 = if show_tele {
-            st_context.context_occupancy_pct()
-        } else {
-            0
-        };
-        let show_ring: bool = show_tele && ctx_pct > CHAT_CONTEXT_VISIBLE_THRESHOLD_PCT;
-        if !show_ring && !has_pending_refresh {
-            return Vec::new();
-        }
-        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
-        let mut pills: Vec<NodeId> = Vec::with_capacity(2);
-        if show_ring {
-            let ctx_win: u64 = st_context.active_context_window_tokens();
-            let ring_loc: AppLocale = locale_refresh_sig.get();
-            let st_ctx_ring: AgentClientState = st_context.clone();
-            let ring_pill: NodeId = mount_context_ring_pill(
-                ctx_pct,
-                ctx_win,
-                tb_btn_h,
-                ring_loc,
-                live_tok,
-                move |_: &Event| {
-                    if st_ctx_ring.context_occupancy_pct() > 0 {
-                        let _: bool =
-                            st_ctx_ring.compact_active_conversation(SET_COMPACT_TRIGGER_MANUAL);
-                    } else {
-                        st_ctx_ring.toggle_chat_inspector_tab(ChatInspectorTab::Charter);
-                    }
-                },
-            );
-            pills.push(ring_pill);
-        }
-        if has_pending_refresh {
-            let cur_loc: AppLocale = locale_refresh_sig.get();
-            let pill_label: &str = t(cur_loc, I18N_KEY_CHAT_PROMPT_REFRESH_PILL);
-            let base_a11y: &str = t(cur_loc, I18N_KEY_CHAT_PROMPT_REFRESH_A11Y);
-            let categories: Vec<&'static str> = pending_now.summary_labels();
-            let a11y_text: String = if categories.is_empty() {
-                base_a11y.to_string()
-            } else {
-                format!("{base_a11y} ({})", categories.join(", "))
-            };
-            let st_refresh: AgentClientState = st_context.clone();
-            let refresh_pill: NodeId = mount_prompt_refresh_pill(
-                pill_label,
-                a11y_text,
-                tb_btn_h,
-                live_tok,
-                move |_: &Event| {
-                    let _: bool = st_refresh.compact_active_conversation(COMPACT_TRIGGER_REFRESH);
-                },
-            );
-            pills.push(refresh_pill);
-        }
-        mark_chat_nodes_theme_owned(&pills);
-        pills
+    let init_show_tele: bool = prefs_sig
+        .try_with_ref_untracked(|p: &UserPreferences| {
+            p.get_telemetry().get_show_composer_telemetry()
+        })
+        .unwrap_or(true);
+    let init_ctx_pct: u8 = if init_show_tele {
+        st_context.context_occupancy_pct()
+    } else {
+        0
     };
+    let init_show_ring: bool = init_show_tele && init_ctx_pct > CHAT_CONTEXT_VISIBLE_THRESHOLD_PCT;
+    let init_ctx_win: u64 = st_context.active_context_window_tokens();
+    let init_ring_loc: AppLocale = locale_refresh_sig.get_untracked();
+    let init_pending: PendingPromptRefresh = pending_refresh_sig.get_untracked();
+    let init_has_refresh: bool = init_pending.any();
+    let init_ctx_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
+    let init_ctx_pal: ThemePalette = init_ctx_tok.get_palette();
+    let init_ctx_geo: ThemeGeometry = init_ctx_tok.get_geometry();
+    let init_ring_tone: ComposerChipTone = if init_ctx_pct >= CHAT_CONTEXT_RING_WARN_PCT {
+        ComposerChipTone::WarningActive
+    } else {
+        ComposerChipTone::Neutral
+    };
+    let (init_ring_bg, init_ring_fg, init_ring_border, init_ring_hov): (
+        Color,
+        Color,
+        Color,
+        Color,
+    ) = resolve_composer_chip_colors(init_ring_tone, init_ctx_pal);
+    let ring_pct_cell: Rc<Cell<u8>> = Rc::new(Cell::new(init_ctx_pct));
+    let ring_tok_cell: Rc<Cell<ThemeTokens>> = Rc::new(Cell::new(init_ctx_tok));
+    let ring_pct_paint: Rc<Cell<u8>> = Rc::clone(&ring_pct_cell);
+    let ring_tok_paint: Rc<Cell<ThemeTokens>> = Rc::clone(&ring_tok_cell);
+    let ring_canvas_style: Style = style! {
+        Width::Size(Length::Number(CHAT_CONTEXT_RING_CANVAS_PX))
+        Height::Size(Length::Number(CHAT_CONTEXT_RING_CANVAS_PX))
+        Flex::Shrink(FlexFactor::None)
+        Interact::PointerEvents(PointerEvents::None)
+    };
+    let ring_lbl_style: Style = style! {
+        Text::Family(FontFamily::Monospace)
+        Text::Size(Length::Number(11.0))
+        Text::Weight(FontWeight::Medium)
+        Text::Color(init_ring_fg)
+        Flex::Shrink(FlexFactor::None)
+        Interact::PointerEvents(PointerEvents::None)
+    };
+    let ring_chip_style: Style = style! {
+        if init_show_ring { Layout::Display(Display::Flex) } else { Layout::Display(Display::None) }
+        Width::Size(Length::FitContent)
+        Height::Size(Length::Number(tb_btn_h))
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Flex::JustifyContent(JustifyContent::Center)
+        Space::Gap(Length::Number(5.0))
+        Space::Padding(Edges::new(0.0, 8.0, 0.0, 6.0))
+        Paint::Background(init_ring_bg)
+        Paint::Border(Border::new(init_ctx_geo.get_border_width(), init_ring_border))
+        Paint::Radius(Length::Number(RADIUS_PILL))
+        Flex::Shrink(FlexFactor::None)
+        Interact::Cursor(CursorIcon::Pointer)
+    };
+    let init_ring_pct_text: String = format!("{init_ctx_pct}%");
+    let init_ring_win_compact: String = AgentClientState::format_compact_tokens(init_ctx_win);
+    let init_ring_a11y: String = format!(
+        "{}: {init_ctx_pct}% ({init_ring_win_compact})",
+        t(init_ring_loc, I18N_KEY_CHAT_A11Y_CONTEXT_RING)
+    );
+    let st_ctx_ring: AgentClientState = st_context.clone();
+    let mut ring_canvas_node: NodeId = NodeId::default();
+    let mut ring_lbl_node: NodeId = NodeId::default();
+    let ring_pill: NodeId = view! {
+        row {
+            style: ring_chip_style
+            role: A11yRole::Button
+            a11y_label: init_ring_a11y
+            on_click: move |_: &Event| {
+                if st_ctx_ring.context_occupancy_pct() > 0 {
+                    let _: bool =
+                        st_ctx_ring.compact_active_conversation(SET_COMPACT_TRIGGER_MANUAL);
+                } else {
+                    st_ctx_ring.toggle_chat_inspector_tab(ChatInspectorTab::Charter);
+                }
+            }
+            canvas {
+                node_ref: ring_canvas_node
+                style: ring_canvas_style
+                painter: move |bounds: Rect, dl: &mut DisplayList| {
+                    draw_context_ring_gauge(
+                        ring_pct_paint.get(),
+                        bounds,
+                        dl,
+                        ring_tok_paint.get(),
+                    );
+                }
+            }
+            text {
+                node_ref: ring_lbl_node
+                style: ring_lbl_style
+                { init_ring_pct_text }
+            }
+        }
+    };
+    let ring_init_hover: PaintStyle = style! {
+        Paint::Background(init_ring_hov)
+        Paint::Border(Border::new(init_ctx_geo.get_border_width(), init_ring_border))
+        Paint::Radius(Length::Number(RADIUS_PILL))
+    }
+    .get_paint();
+    attach_chat_hover_paint(ring_pill, ring_init_hover);
+    let (init_ref_bg, init_ref_fg, init_ref_border, init_ref_hov): (Color, Color, Color, Color) =
+        resolve_composer_chip_colors(ComposerChipTone::WarningActive, init_ctx_pal);
+    let refresh_dot_style: Style = style! {
+        Width::Size(Length::Number(6.0))
+        Height::Size(Length::Number(6.0))
+        Paint::Background(init_ref_fg)
+        Paint::Radius(Length::Number(RADIUS_PILL))
+        Flex::Shrink(FlexFactor::None)
+        Interact::PointerEvents(PointerEvents::None)
+    };
+    let refresh_lbl_style: Style = style! {
+        Text::Size(Length::Number(11.0))
+        Text::Weight(FontWeight::Medium)
+        Text::Color(init_ref_fg)
+        Flex::Shrink(FlexFactor::None)
+        Interact::PointerEvents(PointerEvents::None)
+    };
+    let refresh_chip_style: Style = style! {
+        if init_has_refresh { Layout::Display(Display::Flex) } else { Layout::Display(Display::None) }
+        Width::Size(Length::FitContent)
+        Height::Size(Length::Number(tb_btn_h))
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Flex::JustifyContent(JustifyContent::Center)
+        Space::Gap(Length::Number(5.0))
+        Space::Padding(Edges::new(0.0, 9.0, 0.0, 7.0))
+        Paint::Background(init_ref_bg)
+        Paint::Border(Border::new(init_ctx_geo.get_border_width(), init_ref_border))
+        Paint::Radius(Length::Number(RADIUS_PILL))
+        Flex::Shrink(FlexFactor::None)
+        Interact::Cursor(CursorIcon::Pointer)
+    };
+    let init_ref_label: String = if init_has_refresh {
+        t(init_ring_loc, I18N_KEY_CHAT_PROMPT_REFRESH_PILL).to_string()
+    } else {
+        String::new()
+    };
+    let init_ref_cats: Vec<&'static str> = init_pending.summary_labels();
+    let init_ref_a11y: String = if init_ref_cats.is_empty() {
+        t(init_ring_loc, I18N_KEY_CHAT_PROMPT_REFRESH_A11Y).to_string()
+    } else {
+        format!(
+            "{} ({})",
+            t(init_ring_loc, I18N_KEY_CHAT_PROMPT_REFRESH_A11Y),
+            init_ref_cats.join(", ")
+        )
+    };
+    let st_refresh: AgentClientState = st_context.clone();
+    let mut refresh_dot_node: NodeId = NodeId::default();
+    let mut refresh_lbl_node: NodeId = NodeId::default();
+    let refresh_pill: NodeId = view! {
+        row {
+            style: refresh_chip_style
+            role: A11yRole::Button
+            a11y_label: init_ref_a11y.clone()
+            on_click: move |_: &Event| {
+                let _: bool = st_refresh.compact_active_conversation(COMPACT_TRIGGER_REFRESH);
+            }
+            row {
+                node_ref: refresh_dot_node
+                style: refresh_dot_style
+            }
+            text {
+                node_ref: refresh_lbl_node
+                style: refresh_lbl_style
+                { init_ref_label }
+            }
+        }
+    };
+    let refresh_init_hover: PaintStyle = style! {
+        Paint::Background(init_ref_hov)
+        Paint::Border(Border::new(init_ctx_geo.get_border_width(), init_ref_border))
+    }
+    .get_paint();
+    attach_chat_hover_paint(refresh_pill, refresh_init_hover);
     let st_toolbar: AgentClientState = state.clone();
     let build_composer_dynamic_chips = move || -> Vec<NodeId> {
         let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
@@ -13648,13 +13877,291 @@ pub(crate) fn render_chat_panel(
         Flex::AlignItems(AlignItems::Center)
         Space::Gap(Length::Number(tb_gap))
         Flex::Shrink(FlexFactor::None)
+        if init_show_ring || init_has_refresh {
+            Layout::Display(Display::Flex)
+        } else {
+            Layout::Display(Display::None)
+        }
     };
     let context_chip_row: NodeId = view! {
         row {
             style: context_chip_row_style
-            bind_children: build_composer_context_chip
+            { ring_pill }
+            { refresh_pill }
         }
     };
+    let ctx_chip_scene: SceneHandle = Context::current().get_scene().clone();
+    let prev_ctx_chip_state: Cell<(bool, u8, u64, AppLocale, bool, ThemeKey)> = Cell::new((
+        init_show_ring,
+        init_ctx_pct,
+        init_ctx_win,
+        init_ring_loc,
+        init_has_refresh,
+        init_ctx_tok.key(),
+    ));
+    let prev_ref_a11y_cell: RefCell<String> = RefCell::new(init_ref_a11y);
+    let (ctx_chip_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        Effect::new(move || {
+            let show_tele: bool = prefs_sig
+                .with_ref(|p: &UserPreferences| p.get_telemetry().get_show_composer_telemetry());
+            let pending_now: PendingPromptRefresh = pending_refresh_sig.get();
+            let has_pending_refresh: bool = pending_now.any();
+            let _msg_len: usize = messages_sig.with_ref(Vec::len);
+            let _tele_len: usize = raw_telemetry_sig.with_ref(String::len);
+            let _store_len: usize =
+                store_sig.with_ref(|st: &ModelConfigStore| st.get_profiles().len());
+            let cur_loc: AppLocale = locale_refresh_sig.get();
+            let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
+            let ctx_pct: u8 = if show_tele {
+                st_context.context_occupancy_pct()
+            } else {
+                0
+            };
+            let show_ring: bool = show_tele && ctx_pct > CHAT_CONTEXT_VISIBLE_THRESHOLD_PCT;
+            let ctx_win: u64 = if show_ring {
+                st_context.active_context_window_tokens()
+            } else {
+                prev_ctx_chip_state.get().2
+            };
+            let next_ref_a11y: String = if has_pending_refresh {
+                let base_a11y: &str = t(cur_loc, I18N_KEY_CHAT_PROMPT_REFRESH_A11Y);
+                let categories: Vec<&'static str> = pending_now.summary_labels();
+                if categories.is_empty() {
+                    base_a11y.to_string()
+                } else {
+                    format!("{base_a11y} ({})", categories.join(", "))
+                }
+            } else {
+                String::new()
+            };
+            let prev_state: (bool, u8, u64, AppLocale, bool, ThemeKey) = prev_ctx_chip_state.get();
+            let next_state: (bool, u8, u64, AppLocale, bool, ThemeKey) = (
+                show_ring,
+                ctx_pct,
+                ctx_win,
+                cur_loc,
+                has_pending_refresh,
+                live_tok.key(),
+            );
+            let ref_a11y_changed: bool = has_pending_refresh
+                && prev_ref_a11y_cell
+                    .try_borrow()
+                    .map(|prev: Ref<'_, String>| prev.as_str() != next_ref_a11y.as_str())
+                    .unwrap_or(true);
+            if next_state == prev_state && !ref_a11y_changed {
+                return;
+            }
+            prev_ctx_chip_state.set(next_state);
+            if ref_a11y_changed && let Ok(mut slot) = prev_ref_a11y_cell.try_borrow_mut() {
+                *slot = next_ref_a11y.clone();
+            }
+            let ring_disp_changed: bool = prev_state.0 != show_ring;
+            let ring_pct_changed: bool = prev_state.1 != ctx_pct;
+            let ring_win_changed: bool = prev_state.2 != ctx_win;
+            let loc_changed: bool = prev_state.3 != cur_loc;
+            let refresh_disp_changed: bool = prev_state.4 != has_pending_refresh;
+            let theme_changed: bool = prev_state.5 != live_tok.key();
+            let prev_warn: bool = prev_state.1 >= CHAT_CONTEXT_RING_WARN_PCT;
+            let next_warn: bool = ctx_pct >= CHAT_CONTEXT_RING_WARN_PCT;
+            let ring_paint_changed: bool = theme_changed || prev_warn != next_warn;
+            ring_pct_cell.set(ctx_pct);
+            ring_tok_cell.set(live_tok);
+            let lp: ThemePalette = live_tok.get_palette();
+            let lg: ThemeGeometry = live_tok.get_geometry();
+            ctx_chip_scene.with_write(
+                |tree: &mut SceneTree| {
+                    if ring_disp_changed || refresh_disp_changed {
+                        let next_row_disp: Display = if show_ring || has_pending_refresh {
+                            Display::Flex
+                        } else {
+                            Display::None
+                        };
+                        if let Some(row_node) = tree.get_node_mut(context_chip_row)
+                            && row_node.style_ref().get_layout().get_display() != next_row_disp
+                        {
+                            let _: &mut LayoutStyle = row_node
+                                .get_mut_style()
+                                .get_mut_layout()
+                                .set_display(next_row_disp);
+                            tree.mark_dirty(context_chip_row, DIRTY_LAYOUT | DIRTY_PAINT);
+                        }
+                    }
+                    if ring_disp_changed
+                        || ring_paint_changed
+                        || ring_pct_changed
+                        || ring_win_changed
+                        || loc_changed
+                    {
+                        let ring_tone: ComposerChipTone = if next_warn {
+                            ComposerChipTone::WarningActive
+                        } else {
+                            ComposerChipTone::Neutral
+                        };
+                        let (r_bg, r_fg, r_border, r_hov): (Color, Color, Color, Color) =
+                            resolve_composer_chip_colors(ring_tone, lp);
+                        if let Some(node) = tree.get_node_mut(ring_pill) {
+                            if ring_disp_changed {
+                                let next_disp: Display = if show_ring {
+                                    Display::Flex
+                                } else {
+                                    Display::None
+                                };
+                                let _: &mut LayoutStyle =
+                                    node.get_mut_style().get_mut_layout().set_display(next_disp);
+                            }
+                            if ring_paint_changed {
+                                let _: &mut PaintStyle = node
+                                    .get_mut_style()
+                                    .get_mut_paint()
+                                    .set_background(Some(r_bg))
+                                    .set_border(Border::new(lg.get_border_width(), r_border));
+                                let r_hover_style: PaintStyle = style! {
+                                    Paint::Background(r_hov)
+                                    Paint::Border(Border::new(lg.get_border_width(), r_border))
+                                    Paint::Radius(Length::Number(RADIUS_PILL))
+                                }
+                                .get_paint();
+                                let _: &mut SceneNode = node.set_hover_style(Some(r_hover_style));
+                            }
+                            let ring_a11y_changed: bool =
+                                [ring_pct_changed, ring_win_changed, loc_changed]
+                                    .into_iter()
+                                    .any(|flag: bool| flag);
+                            if ring_a11y_changed && let Some(a11y) = node.get_mut_a11y().as_mut() {
+                                let win_compact: String =
+                                    AgentClientState::format_compact_tokens(ctx_win);
+                                let ring_a11y_lbl: &str =
+                                    t(cur_loc, I18N_KEY_CHAT_A11Y_CONTEXT_RING);
+                                let _: &mut A11yProps = a11y.set_label(format!(
+                                    "{ring_a11y_lbl}: {ctx_pct}% ({win_compact})"
+                                ));
+                            }
+                            let pill_dirty: u16 = if ring_disp_changed {
+                                DIRTY_LAYOUT | DIRTY_PAINT
+                            } else {
+                                DIRTY_PAINT
+                            };
+                            tree.mark_dirty(ring_pill, pill_dirty);
+                        }
+                        if (ring_pct_changed || theme_changed) && show_ring {
+                            tree.mark_dirty(ring_canvas_node, DIRTY_PAINT);
+                        }
+                        if (ring_pct_changed || ring_paint_changed)
+                            && let Some(tnode) = tree.get_node_mut(ring_lbl_node)
+                        {
+                            if ring_pct_changed {
+                                let _: &mut SceneNode =
+                                    tnode.set_kind(NodeKind::Text(format!("{ctx_pct}%")));
+                            }
+                            if ring_paint_changed {
+                                let _: &mut TextStyle =
+                                    tnode.get_mut_style().get_mut_text().set_color(r_fg);
+                            }
+                            let lbl_dirty: u16 = if ring_pct_changed {
+                                let dirty_tl: u16 = DIRTY_TEXT | DIRTY_LAYOUT;
+                                dirty_tl | DIRTY_PAINT
+                            } else {
+                                DIRTY_PAINT
+                            };
+                            tree.mark_dirty(ring_lbl_node, lbl_dirty);
+                        }
+                    }
+                    let refresh_any_changed: bool = [
+                        refresh_disp_changed,
+                        theme_changed,
+                        loc_changed,
+                        ref_a11y_changed,
+                    ]
+                    .into_iter()
+                    .any(|flag: bool| flag);
+                    if refresh_any_changed {
+                        let (rf_bg, rf_fg, rf_border, rf_hov): (Color, Color, Color, Color) =
+                            resolve_composer_chip_colors(ComposerChipTone::WarningActive, lp);
+                        if let Some(node) = tree.get_node_mut(refresh_pill) {
+                            if refresh_disp_changed {
+                                let next_disp: Display = if has_pending_refresh {
+                                    Display::Flex
+                                } else {
+                                    Display::None
+                                };
+                                let _: &mut LayoutStyle =
+                                    node.get_mut_style().get_mut_layout().set_display(next_disp);
+                            }
+                            if theme_changed {
+                                let _: &mut PaintStyle = node
+                                    .get_mut_style()
+                                    .get_mut_paint()
+                                    .set_background(Some(rf_bg))
+                                    .set_border(Border::new(lg.get_border_width(), rf_border));
+                                let rf_hover_style: PaintStyle = style! {
+                                    Paint::Background(rf_hov)
+                                    Paint::Border(Border::new(lg.get_border_width(), rf_border))
+                                }
+                                .get_paint();
+                                let _: &mut SceneNode = node.set_hover_style(Some(rf_hover_style));
+                            }
+                            if ref_a11y_changed && let Some(a11y) = node.get_mut_a11y().as_mut() {
+                                let _: &mut A11yProps = a11y.set_label(next_ref_a11y);
+                            }
+                            let rf_dirty: u16 = if refresh_disp_changed {
+                                DIRTY_LAYOUT | DIRTY_PAINT
+                            } else {
+                                DIRTY_PAINT
+                            };
+                            tree.mark_dirty(refresh_pill, rf_dirty);
+                        }
+                        if theme_changed && let Some(dnode) = tree.get_node_mut(refresh_dot_node) {
+                            let _: &mut PaintStyle = dnode
+                                .get_mut_style()
+                                .get_mut_paint()
+                                .set_background(Some(rf_fg));
+                            tree.mark_dirty(refresh_dot_node, DIRTY_PAINT);
+                        }
+                        let refresh_lbl_changed: bool =
+                            [refresh_disp_changed, loc_changed, theme_changed]
+                                .into_iter()
+                                .any(|flag: bool| flag);
+                        if refresh_lbl_changed
+                            && let Some(tnode) = tree.get_node_mut(refresh_lbl_node)
+                        {
+                            let next_ref_lbl: &str = if has_pending_refresh {
+                                t(cur_loc, I18N_KEY_CHAT_PROMPT_REFRESH_PILL)
+                            } else {
+                                ""
+                            };
+                            let txt_changed: bool = !matches!(
+                                tnode.get_kind(),
+                                NodeKind::Text(cur) if cur.as_str() == next_ref_lbl
+                            );
+                            if txt_changed {
+                                let _: &mut SceneNode =
+                                    tnode.set_kind(NodeKind::Text(next_ref_lbl.to_string()));
+                            }
+                            if theme_changed {
+                                let _: &mut TextStyle =
+                                    tnode.get_mut_style().get_mut_text().set_color(rf_fg);
+                            }
+                            let lbl_dirty: u16 = if txt_changed {
+                                let dirty_tl: u16 = DIRTY_TEXT | DIRTY_LAYOUT;
+                                dirty_tl | DIRTY_PAINT
+                            } else {
+                                DIRTY_PAINT
+                            };
+                            tree.mark_dirty(refresh_lbl_node, lbl_dirty);
+                        }
+                    }
+                },
+                (),
+            );
+        })
+    });
+    Context::current().get_scene().with_write(
+        |tree: &mut SceneTree| {
+            mark_chat_subtree_theme_owned(tree, context_chip_row);
+            tree.attach_scope(context_chip_row, ctx_chip_scope);
+        },
+        (),
+    );
     let composer_toolbar_host_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Row)
@@ -14059,7 +14566,7 @@ pub(crate) fn render_chat_panel(
         Flex::Direction(FlexDirection::Column)
         Flex::AlignItems(AlignItems::Center)
         Space::Gap(Length::Number(10.0))
-        Paint::Background(COLOR_TRANSPARENT)
+        Paint::Background(pal.get_background())
         Layout::ZIndex(ZIndex::Layer(Z_INDEX_CHROME))
         Interact::PointerEvents(PointerEvents::Auto)
         Flex::Shrink(FlexFactor::None)
@@ -14737,24 +15244,45 @@ pub(crate) fn render_chat_panel(
     let prev_scroll_content_key: Cell<ChatScrollContentKey> =
         Cell::new((0, 0, 0, false, 0, 0, 0, 0, 0, 0));
     let scroll_content_initialized: Cell<bool> = Cell::new(false);
+    let bottom_portal_transparent: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+    let bottom_portal_restore_tid: Rc<Cell<u64>> = Rc::new(Cell::new(0));
+    let bottom_portal_restore_cleanup: Rc<Cell<u64>> = Rc::clone(&bottom_portal_restore_tid);
+    let ctx_portal_cleanup: Context = ctx.clone();
+    let bottom_portal_trans_jump: Rc<Cell<bool>> = Rc::clone(&bottom_portal_transparent);
+    let bottom_portal_restore_jump: Rc<Cell<u64>> = Rc::clone(&bottom_portal_restore_tid);
+    let ctx_portal_jump: Context = ctx.clone();
+    let bottom_portal_trans_chrome: Rc<Cell<bool>> = Rc::clone(&bottom_portal_transparent);
+    let bottom_portal_restore_chrome: Rc<Cell<u64>> = Rc::clone(&bottom_portal_restore_tid);
+    let ctx_portal_chrome: Context = ctx.clone();
+    let bottom_portal_trans_theme: Rc<Cell<bool>> = Rc::clone(&bottom_portal_transparent);
+    let prev_collapse_key: Cell<(usize, usize, usize)> = Cell::new((0, 0, 0));
     let (panel_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         ReactiveRuntime::on_cleanup(move || {
             let (pending, _): (u64, u8) = timer_resync_cleanup.replace((0, 0));
             ctx_resync_cleanup.cancel_timeout(pending);
+            let restore_tid: u64 = bottom_portal_restore_cleanup.replace(0);
+            ctx_portal_cleanup.cancel_timeout(restore_tid);
         });
         let _: Effect = Effect::new(move || {
-            let _groups_len: usize = exp_groups_resync_sig.with_ref(BTreeSet::len);
-            let _calls_len: usize = exp_calls_resync_sig.with_ref(BTreeSet::len);
-            let _reasonings_len: usize = exp_reasonings_resync_sig.with_ref(BTreeSet::len);
+            let groups_len: usize = exp_groups_resync_sig.with_ref(BTreeSet::len);
+            let calls_len: usize = exp_calls_resync_sig.with_ref(BTreeSet::len);
+            let reasonings_len: usize = exp_reasonings_resync_sig.with_ref(BTreeSet::len);
             let _ptr_nonce: u64 = ptr_down_resync_sig.get();
+            let cur_collapse: (usize, usize, usize) = (groups_len, calls_len, reasonings_len);
+            let collapse_changed: bool = prev_collapse_key.replace(cur_collapse) != cur_collapse;
             if has_unread_below_sig.get_untracked() {
+                let tick_budget: u8 = if collapse_changed {
+                    CHAT_LAYOUT_RESYNC_MAX_TICKS
+                } else {
+                    CHAT_LAYOUT_RESYNC_POINTER_TICKS
+                };
                 schedule_chat_layout_resync(
                     &ctx_resync_collapse,
                     &timer_resync_collapse,
                     &metrics_collapse,
                     resync_nodes,
                     (layout_resync_sig, has_unread_below_sig, jump_stream_sig),
-                    CHAT_LAYOUT_RESYNC_MAX_TICKS,
+                    tick_budget,
                 );
             }
         });
@@ -14893,10 +15421,80 @@ pub(crate) fn render_chat_panel(
                     }
                     let was_shown: bool = prev_jump_shown.replace(effective_show);
                     if effective_show != was_shown {
+                        let prev_rtid: u64 = bottom_portal_restore_jump.replace(0);
+                        if prev_rtid != 0 {
+                            ctx_portal_jump.cancel_timeout(prev_rtid);
+                        }
                         if effective_show {
+                            bottom_portal_trans_jump.set(true);
+                            if let Some(pnode) = tree.get_node_mut(bottom_chrome_portal) {
+                                let _: &mut PaintStyle = pnode
+                                    .get_mut_style()
+                                    .get_mut_paint()
+                                    .set_background(Some(COLOR_TRANSPARENT));
+                            }
                             animate_reveal_section(tree, jump_latest_host, reduced_jump);
                         } else {
                             animate_reveal_exit(tree, jump_latest_host, reduced_jump);
+                            if !hidden_now {
+                                if reduced_jump {
+                                    bottom_portal_trans_jump.set(false);
+                                    let bg_now: Color = UiThemeState::live_tokens_untracked(tokens)
+                                        .get_palette()
+                                        .get_background();
+                                    if let Some(pnode) = tree.get_node_mut(bottom_chrome_portal) {
+                                        let _: &mut PaintStyle = pnode
+                                            .get_mut_style()
+                                            .get_mut_paint()
+                                            .set_background(Some(bg_now));
+                                    }
+                                } else {
+                                    let scene_restore: SceneHandle = handle_jump_vis.clone();
+                                    let trans_restore: Rc<Cell<bool>> =
+                                        Rc::clone(&bottom_portal_trans_jump);
+                                    let tid_restore: Rc<Cell<u64>> =
+                                        Rc::clone(&bottom_portal_restore_jump);
+                                    let hidden_sig_restore: Signal<bool> = chrome_hidden_sig;
+                                    let next_rtid: u64 = ctx_portal_jump.schedule_timeout(
+                                        CHAT_BOTTOM_PORTAL_RESTORE_DELAY_MS,
+                                        move || {
+                                            tid_restore.set(0);
+                                            if hidden_sig_restore.get_untracked() {
+                                                return;
+                                            }
+                                            scene_restore.with_write(
+                                                |t_ref: &mut SceneTree| {
+                                                    if !is_node_displayed(t_ref, jump_latest_host)
+                                                        && is_node_displayed(t_ref, composer_dock)
+                                                    {
+                                                        trans_restore.set(false);
+                                                        let bg_now: Color =
+                                                            UiThemeState::live_tokens_untracked(
+                                                                tokens,
+                                                            )
+                                                            .get_palette()
+                                                            .get_background();
+                                                        if let Some(pnode) =
+                                                            t_ref.get_node_mut(bottom_chrome_portal)
+                                                        {
+                                                            let _: &mut PaintStyle = pnode
+                                                                .get_mut_style()
+                                                                .get_mut_paint()
+                                                                .set_background(Some(bg_now));
+                                                            t_ref.mark_dirty(
+                                                                bottom_chrome_portal,
+                                                                DIRTY_PAINT,
+                                                            );
+                                                        }
+                                                    }
+                                                },
+                                                (),
+                                            );
+                                        },
+                                    );
+                                    bottom_portal_restore_jump.set(next_rtid);
+                                }
+                            }
                         }
                         tree.mark_dirty(bottom_chrome_portal, dirty_all);
                     }
@@ -15346,6 +15944,32 @@ pub(crate) fn render_chat_panel(
                         );
                     }
                     if prev_hidden != hidden_now {
+                        let prev_rtid: u64 = bottom_portal_restore_chrome.replace(0);
+                        if prev_rtid != 0 {
+                            ctx_portal_chrome.cancel_timeout(prev_rtid);
+                        }
+                        if hidden_now {
+                            bottom_portal_trans_chrome.set(true);
+                            if let Some(pnode) = tree.get_node_mut(bottom_chrome_portal) {
+                                let _: &mut PaintStyle = pnode
+                                    .get_mut_style()
+                                    .get_mut_paint()
+                                    .set_background(Some(COLOR_TRANSPARENT));
+                                tree.mark_dirty(bottom_chrome_portal, DIRTY_PAINT);
+                            }
+                        } else if !is_node_displayed(tree, jump_latest_host) {
+                            bottom_portal_trans_chrome.set(false);
+                            let bg_now: Color = UiThemeState::live_tokens_untracked(tokens)
+                                .get_palette()
+                                .get_background();
+                            if let Some(pnode) = tree.get_node_mut(bottom_chrome_portal) {
+                                let _: &mut PaintStyle = pnode
+                                    .get_mut_style()
+                                    .get_mut_paint()
+                                    .set_background(Some(bg_now));
+                                tree.mark_dirty(bottom_chrome_portal, DIRTY_PAINT);
+                            }
+                        }
                         animate_chrome_bar_visibility(
                             tree,
                             composer_dock,
@@ -15391,8 +16015,23 @@ pub(crate) fn render_chat_panel(
                 |tree: &mut SceneTree| {
                     UiThemeState::mark_owned(
                         tree,
-                        &[root, inspector_strip_host, composer_dock, dock_top_divider],
+                        &[
+                            root,
+                            inspector_strip_host,
+                            bottom_chrome_portal,
+                            composer_dock,
+                            dock_top_divider,
+                        ],
                     );
+                    if !bottom_portal_trans_theme.get()
+                        && let Some(node) = tree.get_node_mut(bottom_chrome_portal)
+                    {
+                        let _: &mut PaintStyle = node
+                            .get_mut_style()
+                            .get_mut_paint()
+                            .set_background(Some(bg));
+                        tree.mark_dirty(bottom_chrome_portal, DIRTY_PAINT);
+                    }
                     if let Some(node) = tree.get_node_mut(root) {
                         let _: &mut PaintStyle = node
                             .get_mut_style()

@@ -1475,3 +1475,14 @@ fn omni_http_tools_enforce_sandbox_network_policy_for_all_modes() {
     assert!(wf_err.contains("\"ok\":false"));
     let _: Result<(), io::Error> = fs::remove_dir_all(&repo);
 }
+
+#[test]
+fn parse_git_status_porcelain_output_handles_non_ascii_lines_without_panicking() {
+    let raw: &str = "## main\n今天天气真好\n?? 中文文件.txt\n M src/lib.rs\n";
+    let snap: GitStatusSnapshot = parse_git_status_porcelain_output(raw);
+    assert_eq!(snap.get_branch(), "main");
+    assert!(!snap.get_clean());
+    assert_eq!(snap.get_entries().len(), 2);
+    assert_eq!(snap.get_entries()[0].get_path(), "中文文件.txt");
+    assert_eq!(snap.get_entries()[1].get_path(), "src/lib.rs");
+}

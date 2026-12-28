@@ -2467,3 +2467,316 @@ fn ui_i18n_strings_sync_with_app_locale() {
     );
     ReactiveRuntime::reset();
 }
+
+#[test]
+fn parse_progress_percent_from_text_handles_cjk_prefixes_without_panicking() {
+    assert_eq!(parse_progress_percent_from_text("下载进度42%"), Some(42));
+    assert_eq!(parse_progress_percent_from_text("进度：100%"), Some(100));
+    assert_eq!(
+        parse_progress_percent_from_text("Downloading 50%"),
+        Some(50)
+    );
+    assert_eq!(parse_progress_percent_from_text("进度：150%"), Some(100));
+    assert_eq!(parse_progress_percent_from_text("下载进度%"), None);
+    assert_eq!(parse_progress_percent_from_text("无进度文本"), None);
+}
+
+#[test]
+fn error_boundary_fallbacks_preserve_top_chrome_clearance_and_scroll_overflow() {
+    let _ui_guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let desktop_vp: Size = Size::new(1280.0, 800.0);
+    let zero_safe: SafeAreaInsets = SafeAreaInsets::default();
+    let notch_safe: SafeAreaInsets = SafeAreaInsets::new(59.0, 0.0, 34.0, 0.0);
+    let chat_desktop_top: f32 =
+        compute_chat_error_boundary_top_clearance(desktop_vp, zero_safe, PlatformKind::MacOs);
+    assert!(chat_desktop_top >= 68.0);
+    let chat_mobile_top: f32 = compute_chat_error_boundary_top_clearance(
+        Size::new(390.0, 844.0),
+        notch_safe,
+        PlatformKind::Ios,
+    );
+    assert!(chat_mobile_top >= 115.0);
+    let ws_macos_top: f32 = compute_workspace_error_boundary_top_clearance(zero_safe);
+    assert!(ws_macos_top >= 44.0 + SPACE_MD);
+    let ws_notch_top: f32 = compute_workspace_error_boundary_top_clearance(notch_safe);
+    assert!(ws_notch_top >= 59.0 + SPACE_MD);
+    ReactiveRuntime::reset();
+    let home: PathBuf = make_app_temp_dir("v0108-eb-home");
+    let ws: PathBuf = make_app_temp_dir("v0108-eb-ws");
+    seed_sample_workspace(&ws);
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        800,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (mut app, _state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home.clone())).unwrap();
+    let _: FrameStats = settle_app_animations(&mut app);
+    let opaque_portals_ok: bool = app.get_scene().with_read(
+        |tree: &SceneTree| -> bool {
+            let mut portal_count: usize = 0;
+            let mut all_visible_chrome_opaque: bool = true;
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                if !matches!(node.get_kind(), NodeKind::Portal) {
+                    continue;
+                }
+                let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                if !tree.is_node_structurally_visible(nid) {
+                    continue;
+                }
+                let bounds: Rect = node.get_layout_box().get_bounds();
+                if bounds.get_width() < 200.0 || bounds.get_height() < 20.0 {
+                    continue;
+                }
+                portal_count += 1;
+                let bg_opaque: bool = node
+                    .style_ref()
+                    .get_paint()
+                    .background_color()
+                    .is_some_and(|col: Color| col.get_alpha() == 255);
+                if !bg_opaque {
+                    all_visible_chrome_opaque = false;
+                }
+            }
+            portal_count >= 2 && all_visible_chrome_opaque
+        },
+        false,
+    );
+    assert!(opaque_portals_ok);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&home);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+    ReactiveRuntime::reset();
+}
+
+#[test]
+fn streaming_token_and_openui_caches_match_uncached_estimates_bit_for_bit() {
+    let _ui_guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    ReactiveRuntime::reset();
+    let home: PathBuf = make_app_temp_dir("v0108-cache-home");
+    let ws: PathBuf = make_app_temp_dir("v0108-cache-ws");
+    seed_sample_workspace(&ws);
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        800,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (_app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home.clone())).unwrap();
+    let chunks: [&str; 8] = [
+        "   ",
+        "Hello ",
+        "世界今天天气真不错 ",
+        "with streaming tokens ",
+        "and 🚀✨ emojis ",
+        "   ",
+        "tail!   ",
+        "\n\n",
+    ];
+    let mut full: String = String::new();
+    for chunk in chunks.iter() {
+        full.push_str(chunk);
+        let _: bool = state.get_streaming_msg_content().set(full.clone());
+        assert_eq!(
+            state.cached_streaming_content_tokens(),
+            AgentClientState::estimate_text_tokens(full.as_str())
+        );
+    }
+    let _: bool = state.get_streaming_msg_content().set(String::new());
+    assert_eq!(state.cached_streaming_content_tokens(), 0);
+    let _: bool = state
+        .get_streaming_msg_content()
+        .set("全新替换内容 12345".to_string());
+    assert_eq!(
+        state.cached_streaming_content_tokens(),
+        AgentClientState::estimate_text_tokens("全新替换内容 12345")
+    );
+    state.push_chat_turn(
+        ChatRole::User,
+        CHAT_AUTHOR_USER,
+        "First message 你好世界".to_string(),
+        Vec::new(),
+    );
+    let (tok_after_one, empty_one): (u64, bool) = state.cached_committed_message_tokens();
+    assert!(!empty_one);
+    assert_eq!(
+        tok_after_one,
+        AgentClientState::estimate_text_tokens("First message 你好世界")
+    );
+    state.push_chat_turn(
+        ChatRole::Assistant,
+        CHAT_AUTHOR_CLIENT,
+        "Second assistant message with more words.".to_string(),
+        Vec::new(),
+    );
+    let (tok_after_two, empty_two): (u64, bool) = state.cached_committed_message_tokens();
+    assert!(!empty_two);
+    assert_eq!(
+        tok_after_two,
+        AgentClientState::estimate_text_tokens("First message 你好世界")
+            + AgentClientState::estimate_text_tokens("Second assistant message with more words.")
+    );
+    let mut openui_cache: StreamingOpenUiParseCache = StreamingOpenUiParseCache::default();
+    let stream_steps: [&str; 5] = [
+        "Plain intro prose without fences.",
+        "Intro with normal code:\n```rust\nfn demo() {}\n```\nDone.",
+        "Intro\n```openui\nroot = Card([Text(\"Hi\")])\n```",
+        "Intro\n```openui\nroot = Card([Text(\"Hi\")])\n```\nTrailing ",
+        "Intro\n```openui\nroot = Card([Text(\"Hi\")])\n```\nTrailing prose complete!",
+    ];
+    for step in stream_steps.iter() {
+        let cached_res: (String, Vec<DynamicUiBlock>) =
+            split_streaming_markdown_and_openui_cached(step, &mut openui_cache);
+        let direct_res: (String, Vec<DynamicUiBlock>) = split_streaming_markdown_and_openui(step);
+        assert_eq!(cached_res, direct_res);
+    }
+    let _: Result<(), io::Error> = fs::remove_dir_all(&home);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+    ReactiveRuntime::reset();
+}
+
+#[test]
+fn faulted_error_boundary_fallback_renders_below_top_clearance_with_scroll_overflow() {
+    let _ui_guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    ReactiveRuntime::reset();
+    let mut win_cfg: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win_cfg
+        .set_title("eb-clearance-test".to_string())
+        .set_size(1024, 720)
+        .set_render(RenderConfig::default());
+    let mut app_cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = app_cfg.set_window(win_cfg).set_mode(AppMode::Headless);
+    let mut app: App = App::new(app_cfg).unwrap();
+    let tokens: ThemeTokens = ThemeTokens::default();
+    app.mount(move || -> NodeId {
+        let host_style: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Column)
+        };
+        let panic_content = move || -> NodeId {
+            panic_any("simulated chat boundary panic");
+        };
+        let mut boundary: EuvErrorBoundary =
+            EuvErrorBoundary::new("test-chat-clearance".to_string(), tokens)
+                .content(panic_content)
+                .fallback(
+                    move |record: &FaultRecord,
+                          telemetry: ErrorBoundaryTelemetry,
+                          retry: ErrorBoundaryRetryHandle|
+                          -> NodeId {
+                        mount_safe_error_boundary_fallback(record, telemetry, retry, tokens, 72.0)
+                    },
+                );
+        let _: &mut EuvErrorBoundary = boundary.set_style(Some(host_style));
+        boundary.mount()
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let (alert_y, parent_scrollable): (f32, bool) = app.get_scene().with_read(
+        |tree: &SceneTree| -> (f32, bool) {
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                if node
+                    .a11y_props_ref()
+                    .is_some_and(|a: &A11yProps| a.get_role() == A11yRole::Alert)
+                {
+                    let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                    let y: f32 = tree
+                        .node_screen_bounds(nid)
+                        .map(|r: Rect| r.get_y())
+                        .unwrap_or(0.0);
+                    let parent_scroll: bool = node
+                        .parent_id()
+                        .and_then(|pid: NodeId| tree.get_node(pid))
+                        .is_some_and(|p: &SceneNode| {
+                            p.style_ref().get_layout().get_overflow() == Overflow::Scroll
+                        });
+                    return (y, parent_scroll);
+                }
+            }
+            (0.0, false)
+        },
+        (0.0, false),
+    );
+    assert!(alert_y >= 71.5);
+    assert!(parent_scrollable);
+    drop(app);
+    ReactiveRuntime::reset();
+}
+
+#[test]
+fn context_ring_pill_updates_in_place_without_teardown_on_streaming_telemetry() {
+    let _ui_guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    ReactiveRuntime::reset();
+    let home: PathBuf = make_app_temp_dir("v0108-ring-inplace-home");
+    let ws: PathBuf = make_app_temp_dir("v0108-ring-inplace-ws");
+    seed_sample_workspace(&ws);
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        800,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home.clone())).unwrap();
+    state.set_ui_locale(AppLocale::En);
+    let mut prefs: UserPreferences = state.get_user_preferences().get_untracked();
+    let _: &mut UserPreferences =
+        prefs.set_telemetry(TelemetryVisibility::new(true, false, false, false));
+    let _: bool = state.get_user_preferences().set(prefs);
+    let high_ctx_tokens: u64 = state.active_context_window_tokens() * 65 / 100;
+    state.get_last_context_tokens().set(high_ctx_tokens);
+    let _: bool = state
+        .get_composer_telemetry()
+        .set("0.1s · 100 tok · 65%".to_string());
+    let _: FrameStats = settle_app_animations(&mut app);
+    let find_ring_id: fn(&App) -> Option<NodeId> = |target_app: &App| -> Option<NodeId> {
+        target_app.get_scene().with_read(
+            |tree: &SceneTree| -> Option<NodeId> {
+                let prefix: &str = t(AppLocale::En, I18N_KEY_CHAT_A11Y_CONTEXT_RING);
+                for (idx, node) in tree.get_nodes().iter().enumerate() {
+                    if !node.get_alive() {
+                        continue;
+                    }
+                    let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                    if !tree.is_node_structurally_visible(nid) {
+                        continue;
+                    }
+                    if node
+                        .a11y_props_ref()
+                        .is_some_and(|a: &A11yProps| a.get_label().starts_with(prefix))
+                    {
+                        return Some(nid);
+                    }
+                }
+                None
+            },
+            None,
+        )
+    };
+    let initial_ring_id: NodeId = find_ring_id(&app).expect("context ring pill must be visible");
+    for step in 0..10_u32 {
+        let _: bool = state
+            .get_composer_telemetry()
+            .set(format!("0.{step}s · {} tok · 65%", 110 + step));
+        let _: FrameStats = app.step_frame().unwrap();
+    }
+    let after_ring_id: NodeId =
+        find_ring_id(&app).expect("context ring pill must stay mounted in place");
+    assert_eq!(initial_ring_id, after_ring_id);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&home);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+    ReactiveRuntime::reset();
+}

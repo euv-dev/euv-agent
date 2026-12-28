@@ -533,6 +533,9 @@ pub const CLIENT_CONTROL_TIMEOUT_SECS: u64 = 10;
 /// High-frequency 60 Hz (`16ms`) polling interval ONLY while the custom GPU Voice Call overlay is open (0 Hz / 0% idle CPU when closed).
 pub const VOICE_CALL_POLL_INTERVAL_MS: u64 = 16;
 
+/// Reduced polling interval (`120ms`) while a Voice Call session is active but minimized to the floating pill without orb animation.
+pub const VOICE_CALL_MINIMIZED_POLL_INTERVAL_MS: u64 = 120;
+
 /// Concise voice-call system directive appended during active Voice Calls to minimize LLM TTFT and opening-clause latency.
 pub const VOICE_CALL_FAST_SYSTEM_DIRECTIVE: &str = "You are in a live real-time voice call. Reply concisely in natural spoken prose. Deliver the direct answer in the opening short clause (4-15 words) so speech playback begins immediately. Avoid markdown tables, raw URLs, and verbose preambles.";
 
