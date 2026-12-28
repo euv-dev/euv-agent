@@ -8,6 +8,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(test)]
+use euv::{AppConfig, AppMode, RenderConfig, SystemEvent, WindowConfig};
+#[cfg(test)]
+use std::{fs, io, process};
 use {
     euv::{
         App, Context, FrameStats, GuestUpdaterSyncState, PanicForensicsRecord, PlatformError,
@@ -67,6 +71,21 @@ fn compute_interactive_frame_deadline(
     }
 }
 
+/// Synchronizes the platform frame-pump pause state for foreground idle sleep.
+///
+/// # Arguments
+///
+/// - `&mut App` - Live native `euv` application instance.
+/// - `&mut bool` - Tracked foreground idle-sleep frame-pump pause flag.
+/// - `bool` - `true` to pause platform frame-pump ticks while parked; `false` to resume.
+fn sync_idle_frame_pump_paused(app: &mut App, idle_pump_paused: &mut bool, desired_paused: bool) {
+    let target: bool = desired_paused && app.get_running() && app.should_pump_frames();
+    if *idle_pump_paused != target {
+        app.set_frame_pump_paused(target);
+        *idle_pump_paused = target;
+    }
+}
+
 /// Runs the interactive native event loop with zero-wakeup event-driven idle sleep and optional `devtools` bridge polling.
 ///
 /// # Arguments
@@ -92,6 +111,7 @@ fn run_interactive_agent(app: &mut App, state: &AgentClientState) -> FrameStats 
     let mut last_peer_poll: Instant = prev_tick;
     let peer_poll_interval: Duration = Duration::from_millis(PEER_EVENT_POLL_INTERVAL_MS);
     let mut rendered_initial: bool = false;
+    let mut idle_pump_paused: bool = false;
     let mut window_focused: bool = app.should_pump_frames() && app.get_window_state().get_focused();
     let mut force_resume_frame: bool = false;
     let mut pending_foreground_sync: bool = false;
@@ -152,6 +172,7 @@ fn run_interactive_agent(app: &mut App, state: &AgentClientState) -> FrameStats 
         }
         let bridge_requires_poll: bool = DevAutomationBridge::is_enabled() && explicit_bridge_env;
         if !app.should_pump_frames() {
+            idle_pump_paused = false;
             window_focused = false;
             if has_bg_work {
                 if let Err(err) = app.wait_idle_events_timeout(BACKGROUND_ACTIVE_POLL_INTERVAL_MS) {
@@ -186,6 +207,7 @@ fn run_interactive_agent(app: &mut App, state: &AgentClientState) -> FrameStats 
             && !app.has_pending_work()
             && !bridge_requires_poll;
         if idle_sleep {
+            sync_idle_frame_pump_paused(app, &mut idle_pump_paused, true);
             let settle_delay: Option<u64> = app.idle_settle_delay_ms();
             if settle_delay.is_some()
                 && app.has_idle_settle_elapsed()
@@ -194,6 +216,7 @@ fn run_interactive_agent(app: &mut App, state: &AgentClientState) -> FrameStats 
                 let resume_now: Instant = Instant::now();
                 prev_tick = resume_now;
                 next_deadline = resume_now;
+                sync_idle_frame_pump_paused(app, &mut idle_pump_paused, false);
                 continue;
             }
             let mut timeout_ms: Option<u64> = settle_delay;
@@ -287,8 +310,10 @@ fn run_interactive_agent(app: &mut App, state: &AgentClientState) -> FrameStats 
             let resume_now: Instant = Instant::now();
             prev_tick = resume_now;
             next_deadline = resume_now;
+            sync_idle_frame_pump_paused(app, &mut idle_pump_paused, !app.has_pending_work());
             continue;
         }
+        sync_idle_frame_pump_paused(app, &mut idle_pump_paused, false);
         force_resume_frame = false;
         let frame_start: Instant = Instant::now();
         let dt: f32 = frame_start

@@ -426,6 +426,9 @@ pub const SET_SCHEME_STRIPE: &str = "Stripe";
 /// Human-friendly display name for the Supabase scheme.
 pub const SET_SCHEME_SUPABASE: &str = "Supabase";
 
+/// Human-friendly display name for a runtime-registered custom design scheme.
+pub const SET_SCHEME_CUSTOM: &str = "Custom";
+
 /// Section title for active workspace directory switching and recent folders.
 pub const SET_SEC_WORKSPACE_TITLE: &str = "Workspace";
 

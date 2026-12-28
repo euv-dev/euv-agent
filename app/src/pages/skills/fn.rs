@@ -32,7 +32,7 @@ fn skill_store_for_state(state: &AgentClientState) -> DotAgentsSkillStore {
 ///
 /// - `(Color, Color, Color, Color)` - Tuple of `(idle_bg, hover_bg, fg, border_col)`.
 #[must_use]
-fn skills_pill_colors(pal: ThemePalette, tone: EuvTone) -> (Color, Color, Color, Color) {
+pub(crate) fn skills_pill_colors(pal: ThemePalette, tone: EuvTone) -> (Color, Color, Color, Color) {
     match tone {
         EuvTone::Primary => {
             let bg: Color = pal.get_primary();
@@ -59,6 +59,12 @@ fn skills_pill_colors(pal: ThemePalette, tone: EuvTone) -> (Color, Color, Color,
             pal.get_foreground(),
             pal.get_border(),
         ),
+        EuvTone::Custom(colors) => {
+            let bg: Color = colors.get_bg();
+            let text_col: Color = pal.readable_foreground_with(colors.get_fg(), bg);
+            let hov: Color = ThemeTokens::blend_over(pal.get_background().with_alpha(32), bg);
+            (bg, hov, text_col, colors.get_border())
+        }
     }
 }
 
