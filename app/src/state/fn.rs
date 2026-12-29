@@ -1,5 +1,54 @@
 use super::*;
 
+/// Dispatches a plugin tool call without holding the shared [`PluginRegistry`] lock across blocking OS accessibility IPC or external tool I/O.
+///
+/// # Arguments
+///
+/// - `&SharedPluginRegistry` - Shared thread-safe plugin registry lock.
+/// - `&PluginToolCallRequest` - Tool identifier and serialized JSON arguments.
+///
+/// # Returns
+///
+/// - `Option<PluginToolCallResult>` - Tool execution outcome when handled by an enabled plugin.
+#[must_use]
+pub(crate) fn dispatch_registry_tool_call(
+    registry: &SharedPluginRegistry,
+    req: &PluginToolCallRequest,
+) -> Option<PluginToolCallResult> {
+    if ComputerUsePlugin::is_computer_use_tool(req.get_tool_name()) {
+        let perm_mode: PermissionMode = {
+            let mut guard: RwLockWriteGuard<'_, PluginRegistry> = registry.blocking_write();
+            match guard.prepare_lock_free_plugin_tool(req, PLUGIN_ID_BUILTIN_COMPUTER_USE) {
+                Ok(Some(mode)) => mode,
+                Ok(None) => return None,
+                Err(denied) => return Some(denied),
+            }
+        };
+        let outcome: PluginToolCallResult =
+            ComputerUsePlugin::execute_tool_lock_free(req, perm_mode)?;
+        {
+            let mut guard: RwLockWriteGuard<'_, PluginRegistry> = registry.blocking_write();
+            guard.finish_parallel_external_tool(PLUGIN_ID_BUILTIN_COMPUTER_USE, req, &outcome);
+        }
+        return Some(outcome);
+    }
+    let prepared_opt: Option<PreparedExternalToolCall> = {
+        let mut guard: RwLockWriteGuard<'_, PluginRegistry> = registry.blocking_write();
+        match guard.prepare_parallel_external_tool(req) {
+            Ok(Some(prepared)) => Some(prepared),
+            Ok(None) => return guard.dispatch_tool_call(req),
+            Err(denied) => return Some(denied),
+        }
+    };
+    let prepared: PreparedExternalToolCall = prepared_opt?;
+    let outcome: PluginToolCallResult = prepared.execute(req.get_arguments_json());
+    {
+        let mut guard: RwLockWriteGuard<'_, PluginRegistry> = registry.blocking_write();
+        guard.finish_parallel_external_tool(prepared.get_plugin_id(), req, &outcome);
+    }
+    Some(outcome)
+}
+
 /// Converts a [`SwarmSession`] roster into four reactive `EuvKanbanColumn` lanes (`Working`, `Waiting`, `Stopped`, `Killed`).
 ///
 /// # Arguments
@@ -1917,7 +1966,6 @@ pub(crate) fn try_load_threads_bundle(
 /// # Returns
 ///
 /// - `String` - Base64-encoded ASCII string.
-#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 #[must_use]
 pub(crate) fn encode_base64_bytes(bytes: &[u8]) -> String {
     let mut out: String = String::with_capacity(bytes.len().div_ceil(3) * 4);
@@ -1946,29 +1994,941 @@ pub(crate) fn encode_base64_bytes(bytes: &[u8]) -> String {
     out
 }
 
-/// Detects canonical MIME type and whether `path` refers to a native multimodal image format.
+/// Detects canonical MIME type and high-level [`AttachmentMediaKind`] from a filename or path extension.
 ///
 /// # Arguments
 ///
-/// - `&Path` - Local filesystem path.
+/// - `&Path` - Local filesystem path or synthetic filename.
 ///
 /// # Returns
 ///
-/// - `(&'static str, bool)` - `(mime_type, is_image)` tuple.
-#[cfg(not(target_arch = "wasm32"))]
+/// - `(&'static str, AttachmentMediaKind)` - Canonical MIME type and media category.
 #[must_use]
-pub(crate) fn detect_attachment_mime_and_is_image(path: &Path) -> (&'static str, bool) {
+pub(crate) fn detect_attachment_mime_and_kind(path: &Path) -> (&'static str, AttachmentMediaKind) {
     let ext: String = path
         .extension()
         .and_then(OsStr::to_str)
         .unwrap_or("")
         .to_ascii_lowercase();
     match ext.as_str() {
-        EXT_PNG => (MIME_IMAGE_PNG, true),
-        EXT_JPG | EXT_JPEG => (MIME_IMAGE_JPEG, true),
-        EXT_GIF => (MIME_IMAGE_GIF, true),
-        EXT_WEBP => (MIME_IMAGE_WEBP, true),
-        _ => (MIME_TEXT_PLAIN, false),
+        EXT_PNG => (MIME_IMAGE_PNG, AttachmentMediaKind::Image),
+        EXT_JPG | EXT_JPEG => (MIME_IMAGE_JPEG, AttachmentMediaKind::Image),
+        EXT_GIF => (MIME_IMAGE_GIF, AttachmentMediaKind::Image),
+        EXT_WEBP => (MIME_IMAGE_WEBP, AttachmentMediaKind::Image),
+        EXT_BMP => (MIME_IMAGE_BMP, AttachmentMediaKind::Image),
+        EXT_AVIF => (MIME_IMAGE_AVIF, AttachmentMediaKind::Image),
+        EXT_SVG => (MIME_IMAGE_SVG, AttachmentMediaKind::Image),
+        EXT_MP4 | EXT_M4V => (MIME_VIDEO_MP4, AttachmentMediaKind::Video),
+        EXT_MOV => (MIME_VIDEO_QUICKTIME, AttachmentMediaKind::Video),
+        EXT_WEBM => (MIME_VIDEO_WEBM, AttachmentMediaKind::Video),
+        EXT_MKV => (MIME_VIDEO_MKV, AttachmentMediaKind::Video),
+        EXT_AVI => (MIME_VIDEO_AVI, AttachmentMediaKind::Video),
+        EXT_MP3 => (MIME_AUDIO_MPEG, AttachmentMediaKind::Audio),
+        EXT_WAV => (MIME_AUDIO_WAV, AttachmentMediaKind::Audio),
+        EXT_M4A => (MIME_AUDIO_MP4, AttachmentMediaKind::Audio),
+        EXT_OGG => (MIME_AUDIO_OGG, AttachmentMediaKind::Audio),
+        EXT_FLAC => (MIME_AUDIO_FLAC, AttachmentMediaKind::Audio),
+        EXT_AAC => (MIME_AUDIO_AAC, AttachmentMediaKind::Audio),
+        EXT_PDF => (MIME_APPLICATION_PDF, AttachmentMediaKind::Pdf),
+        EXT_ZIP | EXT_TAR | EXT_GZ | EXT_DMG | EXT_EXE | EXT_BIN | EXT_WASM | EXT_7Z => {
+            (MIME_APPLICATION_OCTET_STREAM, AttachmentMediaKind::Binary)
+        }
+        _ => (MIME_TEXT_PLAIN, AttachmentMediaKind::Text),
+    }
+}
+
+/// Resolves normalized MIME type and [`AttachmentMediaKind`] from an optional caller-supplied MIME string and filename.
+///
+/// # Arguments
+///
+/// - `&str` - Display filename or path leaf.
+/// - `&str` - Optional raw MIME type (empty or generic falls back to filename extension detection).
+///
+/// # Returns
+///
+/// - `(String, AttachmentMediaKind)` - Normalized lowercase MIME type and resolved media category.
+#[must_use]
+pub(crate) fn infer_attachment_mime_and_kind(
+    filename: &str,
+    raw_mime: &str,
+) -> (String, AttachmentMediaKind) {
+    let trimmed: &str = raw_mime.trim();
+    if !trimmed.is_empty() {
+        let lower: String = trimmed.to_ascii_lowercase();
+        if lower.starts_with(MIME_PREFIX_IMAGE) {
+            return (lower, AttachmentMediaKind::Image);
+        }
+        if lower.starts_with(MIME_PREFIX_VIDEO) {
+            return (lower, AttachmentMediaKind::Video);
+        }
+        if lower.starts_with(MIME_PREFIX_AUDIO) {
+            return (lower, AttachmentMediaKind::Audio);
+        }
+        if lower == MIME_APPLICATION_PDF {
+            return (lower, AttachmentMediaKind::Pdf);
+        }
+        if lower.starts_with(MIME_PREFIX_TEXT)
+            || lower == MIME_APPLICATION_JSON
+            || lower == MIME_APPLICATION_XML
+        {
+            return (lower, AttachmentMediaKind::Text);
+        }
+        if lower != MIME_APPLICATION_OCTET_STREAM {
+            return (lower, AttachmentMediaKind::Binary);
+        }
+    }
+    let (detected_mime, kind): (&'static str, AttachmentMediaKind) =
+        detect_attachment_mime_and_kind(Path::new(filename));
+    (detected_mime.to_string(), kind)
+}
+
+/// Formats a structured non-text attachment metadata summary preserving filename, MIME type, byte size, and optional local path.
+///
+/// # Arguments
+///
+/// - `AttachmentMediaKind` - Resolved non-text media category.
+/// - `&str` - Display filename.
+/// - `&str` - Canonical MIME content type.
+/// - `u64` - Total payload size in bytes.
+/// - `Option<&Path>` - Optional backing filesystem path.
+///
+/// # Returns
+///
+/// - `String` - Clean UTF-8 metadata descriptor safe for every multimodal and text LLM endpoint.
+#[must_use]
+pub(crate) fn format_binary_attachment_metadata(
+    kind: AttachmentMediaKind,
+    filename: &str,
+    mime_type: &str,
+    size_bytes: u64,
+    source_path: Option<&Path>,
+) -> String {
+    let kind_label: &str = match kind {
+        AttachmentMediaKind::Video => ATTACHMENT_KIND_LABEL_VIDEO,
+        AttachmentMediaKind::Audio => ATTACHMENT_KIND_LABEL_AUDIO,
+        AttachmentMediaKind::Pdf => ATTACHMENT_KIND_LABEL_PDF,
+        AttachmentMediaKind::Binary | AttachmentMediaKind::Image | AttachmentMediaKind::Text => {
+            ATTACHMENT_KIND_LABEL_BINARY
+        }
+    };
+    if let Some(path) = source_path {
+        format!(
+            "[{kind_label}: {filename} | MIME: {mime_type} | Size: {size_bytes} bytes | Path: {}]",
+            path.display()
+        )
+    } else {
+        format!("[{kind_label}: {filename} | MIME: {mime_type} | Size: {size_bytes} bytes]")
+    }
+}
+
+/// Returns `true` when `raw_bytes` contains binary NUL bytes or non-UTF-8 byte sequences in its leading probe window.
+///
+/// # Arguments
+///
+/// - `&[u8]` - Raw file payload bytes.
+///
+/// # Returns
+///
+/// - `bool` - `true` when the payload should be handled as binary instead of UTF-8 text.
+#[must_use]
+fn payload_looks_binary(raw_bytes: &[u8]) -> bool {
+    if raw_bytes.is_empty() {
+        return false;
+    }
+    let mut end: usize = raw_bytes.len().min(ATTACHMENT_BINARY_SNIFF_BYTES);
+    let mut back: usize = 0;
+    while end > 0 && back < 3 && (raw_bytes[end - 1] & 0b1100_0000) == 0b1000_0000 {
+        end -= 1;
+        back += 1;
+    }
+    if end > 0 && end < raw_bytes.len() && (raw_bytes[end - 1] & 0b1100_0000) == 0b1100_0000 {
+        end -= 1;
+    }
+    let sample: &[u8] = &raw_bytes[..end];
+    sample.contains(&0u8) || from_utf8(sample).is_err()
+}
+
+/// Builds a validated [`LlmMediaAttachment`] from raw bytes for images, videos, audio, PDFs, plain text, and generic binaries without corrupting binary payloads.
+///
+/// # Arguments
+///
+/// - `&str` - Display filename or path leaf.
+/// - `&str` - Optional raw MIME type (empty triggers extension detection).
+/// - `&[u8]` - Raw file payload bytes.
+/// - `Option<&Path>` - Optional backing local filesystem path for metadata and large-file truncation notices.
+///
+/// # Returns
+///
+/// - `Result<LlmMediaAttachment, String>` - Encoded multimodal attachment or localized size-limit diagnostic error.
+pub(crate) fn build_attachment_from_bytes(
+    filename: &str,
+    raw_mime: &str,
+    raw_bytes: &[u8],
+    source_path: Option<&Path>,
+) -> Result<LlmMediaAttachment, String> {
+    let loc: AppLocale = current_ui_locale();
+    let trimmed_name: &str = filename.trim();
+    let effective_name: String = if trimmed_name.is_empty() {
+        DEFAULT_ATTACHMENT_FILENAME.to_string()
+    } else {
+        trimmed_name.to_string()
+    };
+    let (mut resolved_mime, mut kind): (String, AttachmentMediaKind) =
+        infer_attachment_mime_and_kind(&effective_name, raw_mime);
+    if kind == AttachmentMediaKind::Image {
+        if raw_bytes.len() > MAX_ATTACHMENT_IMAGE_BYTES {
+            let base: &str = t(loc, I18N_KEY_STATE_ERR_ATTACH_TOO_LARGE);
+            return Err(format!(
+                "{base} ({} / {})",
+                raw_bytes.len(),
+                MAX_ATTACHMENT_IMAGE_BYTES
+            ));
+        }
+        let b64: String = encode_base64_bytes(raw_bytes);
+        return Ok(LlmMediaAttachment::new(
+            resolved_mime,
+            effective_name,
+            b64,
+            String::new(),
+        ));
+    }
+    if kind == AttachmentMediaKind::Text && payload_looks_binary(raw_bytes) {
+        kind = AttachmentMediaKind::Binary;
+        resolved_mime = MIME_APPLICATION_OCTET_STREAM.to_string();
+    }
+    if kind != AttachmentMediaKind::Text {
+        let base64_data: String = if raw_bytes.len() <= MAX_ATTACHMENT_BINARY_INLINE_BYTES {
+            encode_base64_bytes(raw_bytes)
+        } else {
+            String::new()
+        };
+        let metadata_summary: String = format_binary_attachment_metadata(
+            kind,
+            &effective_name,
+            &resolved_mime,
+            raw_bytes.len() as u64,
+            source_path,
+        );
+        return Ok(LlmMediaAttachment::new(
+            resolved_mime,
+            effective_name,
+            base64_data,
+            metadata_summary,
+        ));
+    }
+    let text_extract: String = if raw_bytes.len() > MAX_ATTACHMENT_TEXT_BYTES {
+        let mut end: usize = MAX_ATTACHMENT_TEXT_BYTES;
+        while end > 0 && (raw_bytes[end] & 0b1100_0000) == 0b1000_0000 {
+            end -= 1;
+        }
+        let head: String = String::from_utf8_lossy(&raw_bytes[..end]).into_owned();
+        let display_label: String = source_path
+            .map(|p: &Path| p.display().to_string())
+            .unwrap_or_else(|| effective_name.clone());
+        format!(
+            "[File: {display_label} ({} bytes; showing first {end} bytes — use read_file for remaining lines)]\n{head}",
+            raw_bytes.len()
+        )
+    } else {
+        String::from_utf8_lossy(raw_bytes).into_owned()
+    };
+    Ok(LlmMediaAttachment::new(
+        resolved_mime,
+        effective_name,
+        String::new(),
+        text_extract,
+    ))
+}
+
+/// Decodes RFC 3986 `%XX` percent-encoded byte sequences in a file URI path into a UTF-8 string.
+///
+/// # Arguments
+///
+/// - `&str` - Raw percent-encoded path slice.
+///
+/// # Returns
+///
+/// - `String` - Decoded filesystem path string.
+#[cfg(any(test, target_os = "macos", target_os = "linux"))]
+#[must_use]
+fn decode_percent_encoded_path(raw: &str) -> String {
+    let bytes: &[u8] = raw.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut idx: usize = 0;
+    while idx < bytes.len() {
+        if bytes[idx] == b'%'
+            && idx + 2 < bytes.len()
+            && let (Some(hi), Some(lo)) = (
+                (bytes[idx + 1] as char).to_digit(16),
+                (bytes[idx + 2] as char).to_digit(16),
+            )
+        {
+            out.push(((hi << 4) | lo) as u8);
+            idx += 3;
+            continue;
+        }
+        out.push(bytes[idx]);
+        idx += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Parses an RFC 2483 `text/uri-list` or newline-separated `file://` clipboard payload into decoded local filesystem paths.
+///
+/// # Arguments
+///
+/// - `&str` - Raw clipboard `text/uri-list` payload.
+///
+/// # Returns
+///
+/// - `Vec<PathBuf>` - Ordered list of decoded local file paths.
+#[cfg(any(test, target_os = "macos", target_os = "linux"))]
+#[must_use]
+pub(crate) fn parse_clipboard_file_uri_list(raw: &str) -> Vec<PathBuf> {
+    let mut paths: Vec<PathBuf> = Vec::new();
+    for line in raw.lines() {
+        let trimmed: &str = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let stripped: Option<&str> = trimmed
+            .strip_prefix(FILE_URI_LOCALHOST_PREFIX)
+            .or_else(|| trimmed.strip_prefix(FILE_URI_PREFIX));
+        let Some(raw_path) = stripped else {
+            continue;
+        };
+        let mut decoded: String = decode_percent_encoded_path(raw_path);
+        let decoded_bytes: &[u8] = decoded.as_bytes();
+        if decoded_bytes.len() >= 3
+            && decoded_bytes[0] == b'/'
+            && decoded_bytes[1].is_ascii_alphabetic()
+            && decoded_bytes[2] == b':'
+        {
+            decoded.remove(0);
+        }
+        if !decoded.is_empty() {
+            paths.push(PathBuf::from(decoded));
+        }
+    }
+    paths
+}
+
+/// Extracts raw bytes from a non-null Objective-C `NSData` pointer on macOS.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Objective-C `NSData` instance pointer.
+/// - `*mut c_void` - Registered `bytes` selector.
+/// - `*mut c_void` - Registered `length` selector.
+///
+/// # Returns
+///
+/// - `Option<Vec<u8>>` - Copied byte buffer when `NSData` is non-empty.
+#[cfg(target_os = "macos")]
+unsafe fn macos_nsdata_to_vec(
+    data: *mut c_void,
+    sel_bytes: *mut c_void,
+    sel_length: *mut c_void,
+) -> Option<Vec<u8>> {
+    #[link(name = "objc")]
+    unsafe extern "C" {
+        /// Invokes an Objective-C method dynamically by selector.
+        fn objc_msgSend();
+    }
+    if data.is_null() {
+        return None;
+    }
+    let msg_len: unsafe extern "C" fn(*mut c_void, *mut c_void) -> usize =
+        unsafe { transmute(objc_msgSend as *const c_void) };
+    let msg_ptr: unsafe extern "C" fn(*mut c_void, *mut c_void) -> *const u8 =
+        unsafe { transmute(objc_msgSend as *const c_void) };
+    let len: usize = unsafe { msg_len(data, sel_length) };
+    if len == 0 {
+        return None;
+    }
+    let ptr: *const u8 = unsafe { msg_ptr(data, sel_bytes) };
+    if ptr.is_null() {
+        return None;
+    }
+    Some(unsafe { slice::from_raw_parts(ptr, len) }.to_vec())
+}
+
+/// Reads raw `NSData` bytes for a null-terminated UTI string from a macOS `NSPasteboard` handle.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Objective-C `NSPasteboard` instance pointer.
+/// - `*mut c_void` - Objective-C `NSString` class pointer.
+/// - `&[*mut c_void; 4]` - Registered selectors `[stringWithUTF8String:, dataForType:, bytes, length]`.
+/// - `&[u8]` - Null-terminated ASCII UTI type identifier.
+///
+/// # Returns
+///
+/// - `Option<(*mut c_void, Vec<u8>)>` - Raw `NSData` pointer and copied byte buffer when present and non-empty.
+#[cfg(target_os = "macos")]
+unsafe fn macos_pb_read_uti_bytes(
+    pb: *mut c_void,
+    cls_str: *mut c_void,
+    sels: &[*mut c_void; 4],
+    uti_cstr: &[u8],
+) -> Option<(*mut c_void, Vec<u8>)> {
+    #[link(name = "objc")]
+    unsafe extern "C" {
+        /// Invokes an Objective-C method dynamically by selector.
+        fn objc_msgSend();
+    }
+    let msg1_cstr: unsafe extern "C" fn(*mut c_void, *mut c_void, *const c_char) -> *mut c_void =
+        unsafe { transmute(objc_msgSend as *const c_void) };
+    let msg1_obj: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> *mut c_void =
+        unsafe { transmute(objc_msgSend as *const c_void) };
+    let ns_type: *mut c_void = unsafe { msg1_cstr(cls_str, sels[0], uti_cstr.as_ptr().cast()) };
+    if ns_type.is_null() {
+        return None;
+    }
+    let data: *mut c_void = unsafe { msg1_obj(pb, sels[1], ns_type) };
+    let bytes: Vec<u8> = unsafe { macos_nsdata_to_vec(data, sels[2], sels[3]) }?;
+    Some((data, bytes))
+}
+
+/// Reads copied files, images, videos, or media items from a caller-provided macOS `NSPasteboard` instance without spawning subprocesses.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Objective-C `NSPasteboard` instance pointer.
+///
+/// # Returns
+///
+/// - `NativeClipboardMedia` - Extracted file list, binary image payload, or `NativeClipboardMedia::None`.
+#[cfg(target_os = "macos")]
+pub(crate) unsafe fn read_macos_clipboard_media_from_pb(pb: *mut c_void) -> NativeClipboardMedia {
+    #[link(name = "AppKit", kind = "framework")]
+    #[link(name = "objc")]
+    unsafe extern "C" {
+        /// Looks up an Objective-C class pointer by null-terminated ASCII name.
+        ///
+        /// # Arguments
+        ///
+        /// - `*const c_char` - Null-terminated Objective-C class name.
+        ///
+        /// # Returns
+        ///
+        /// - `*mut c_void` - Matching Objective-C class pointer or null.
+        fn objc_getClass(name: *const c_char) -> *mut c_void;
+        /// Registers or looks up an Objective-C selector by null-terminated ASCII name.
+        ///
+        /// # Arguments
+        ///
+        /// - `*const c_char` - Null-terminated Objective-C selector name.
+        ///
+        /// # Returns
+        ///
+        /// - `*mut c_void` - Registered selector pointer.
+        fn sel_registerName(name: *const c_char) -> *mut c_void;
+        /// Invokes an Objective-C method dynamically by selector.
+        fn objc_msgSend();
+    }
+    if pb.is_null() {
+        return NativeClipboardMedia::None;
+    }
+    unsafe {
+        let cls_str: *mut c_void = objc_getClass(MACOS_CLASS_NS_STRING.as_ptr().cast());
+        if cls_str.is_null() {
+            return NativeClipboardMedia::None;
+        }
+        let sel_str_utf8: *mut c_void =
+            sel_registerName(MACOS_SEL_STRING_WITH_UTF8.as_ptr().cast());
+        let sel_plist: *mut c_void =
+            sel_registerName(MACOS_SEL_PROPERTY_LIST_FOR_TYPE.as_ptr().cast());
+        let sel_data: *mut c_void = sel_registerName(MACOS_SEL_DATA_FOR_TYPE.as_ptr().cast());
+        let sel_count: *mut c_void = sel_registerName(MACOS_SEL_COUNT.as_ptr().cast());
+        let sel_obj_at: *mut c_void = sel_registerName(MACOS_SEL_OBJECT_AT_INDEX.as_ptr().cast());
+        let sel_utf8: *mut c_void = sel_registerName(MACOS_SEL_UTF8_STRING.as_ptr().cast());
+        let sel_bytes: *mut c_void = sel_registerName(MACOS_SEL_BYTES.as_ptr().cast());
+        let sel_length: *mut c_void = sel_registerName(MACOS_SEL_LENGTH.as_ptr().cast());
+        let data_sels: [*mut c_void; 4] = [sel_str_utf8, sel_data, sel_bytes, sel_length];
+        let msg0: unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void =
+            transmute(objc_msgSend as *const c_void);
+        let msg1_cstr: unsafe extern "C" fn(
+            *mut c_void,
+            *mut c_void,
+            *const c_char,
+        ) -> *mut c_void = transmute(objc_msgSend as *const c_void);
+        let msg1_obj: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> *mut c_void =
+            transmute(objc_msgSend as *const c_void);
+        let msg_usize: unsafe extern "C" fn(*mut c_void, *mut c_void) -> usize =
+            transmute(objc_msgSend as *const c_void);
+        let msg1_usize: unsafe extern "C" fn(*mut c_void, *mut c_void, usize) -> *mut c_void =
+            transmute(objc_msgSend as *const c_void);
+        let msg_cstr: unsafe extern "C" fn(*mut c_void, *mut c_void) -> *const c_char =
+            transmute(objc_msgSend as *const c_void);
+        let ns_filenames: *mut c_void = msg1_cstr(
+            cls_str,
+            sel_str_utf8,
+            MACOS_PB_TYPE_FILENAMES.as_ptr().cast(),
+        );
+        if !ns_filenames.is_null() {
+            let arr: *mut c_void = msg1_obj(pb, sel_plist, ns_filenames);
+            if !arr.is_null() {
+                let count: usize = msg_usize(arr, sel_count);
+                let mut paths: Vec<PathBuf> = Vec::with_capacity(count);
+                for idx in 0..count {
+                    let item: *mut c_void = msg1_usize(arr, sel_obj_at, idx);
+                    if !item.is_null() {
+                        let cptr: *const c_char = msg_cstr(item, sel_utf8);
+                        if !cptr.is_null()
+                            && let Ok(path_str) = CStr::from_ptr(cptr).to_str()
+                            && !path_str.is_empty()
+                        {
+                            paths.push(PathBuf::from(path_str));
+                        }
+                    }
+                }
+                if !paths.is_empty() {
+                    return NativeClipboardMedia::Files(paths);
+                }
+            }
+        }
+        if let Some((_, raw_bytes)) =
+            macos_pb_read_uti_bytes(pb, cls_str, &data_sels, MACOS_PB_TYPE_FILE_URL)
+        {
+            let uri_text: String = String::from_utf8_lossy(&raw_bytes).into_owned();
+            let paths: Vec<PathBuf> = parse_clipboard_file_uri_list(&uri_text);
+            if !paths.is_empty() {
+                return NativeClipboardMedia::Files(paths);
+            }
+        }
+        for (uti, mime, name) in [
+            (
+                MACOS_PB_TYPE_PNG,
+                MIME_IMAGE_PNG,
+                CLIPBOARD_PASTED_IMAGE_PNG_NAME,
+            ),
+            (
+                MACOS_PB_TYPE_JPEG,
+                MIME_IMAGE_JPEG,
+                CLIPBOARD_PASTED_IMAGE_JPG_NAME,
+            ),
+        ] {
+            if let Some((_, bytes)) = macos_pb_read_uti_bytes(pb, cls_str, &data_sels, uti) {
+                return NativeClipboardMedia::Binary {
+                    filename: name.to_string(),
+                    mime_type: mime.to_string(),
+                    bytes,
+                };
+            }
+        }
+        if let Some((tiff_data, _)) =
+            macos_pb_read_uti_bytes(pb, cls_str, &data_sels, MACOS_PB_TYPE_TIFF)
+        {
+            let cls_bmp: *mut c_void =
+                objc_getClass(MACOS_CLASS_NS_BITMAP_IMAGE_REP.as_ptr().cast());
+            let cls_dict: *mut c_void = objc_getClass(MACOS_CLASS_NS_DICTIONARY.as_ptr().cast());
+            if !cls_bmp.is_null() && !cls_dict.is_null() {
+                let sel_rep: *mut c_void =
+                    sel_registerName(MACOS_SEL_IMAGE_REP_WITH_DATA.as_ptr().cast());
+                let sel_repr: *mut c_void =
+                    sel_registerName(MACOS_SEL_REPRESENTATION_USING_TYPE.as_ptr().cast());
+                let sel_dict: *mut c_void = sel_registerName(MACOS_SEL_DICTIONARY.as_ptr().cast());
+                let msg_repr: unsafe extern "C" fn(
+                    *mut c_void,
+                    *mut c_void,
+                    usize,
+                    *mut c_void,
+                ) -> *mut c_void = transmute(objc_msgSend as *const c_void);
+                let rep: *mut c_void = msg1_obj(cls_bmp, sel_rep, tiff_data);
+                let empty_dict: *mut c_void = msg0(cls_dict, sel_dict);
+                if !rep.is_null() && !empty_dict.is_null() {
+                    let png_data: *mut c_void = msg_repr(
+                        rep,
+                        sel_repr,
+                        MACOS_NS_BITMAP_IMAGE_FILE_TYPE_PNG,
+                        empty_dict,
+                    );
+                    if let Some(bytes) = macos_nsdata_to_vec(png_data, sel_bytes, sel_length) {
+                        return NativeClipboardMedia::Binary {
+                            filename: CLIPBOARD_PASTED_IMAGE_PNG_NAME.to_string(),
+                            mime_type: MIME_IMAGE_PNG.to_string(),
+                            bytes,
+                        };
+                    }
+                }
+            }
+        }
+        NativeClipboardMedia::None
+    }
+}
+
+/// Reads copied files, images, videos, or media items from the native macOS `NSPasteboard` without spawning subprocesses.
+///
+/// # Returns
+///
+/// - `NativeClipboardMedia` - Extracted file list, binary image payload, or `NativeClipboardMedia::None`.
+#[cfg(target_os = "macos")]
+fn read_macos_clipboard_media() -> NativeClipboardMedia {
+    #[link(name = "objc")]
+    unsafe extern "C" {
+        /// Looks up an Objective-C class pointer by null-terminated ASCII name.
+        ///
+        /// # Arguments
+        ///
+        /// - `*const c_char` - Null-terminated Objective-C class name.
+        ///
+        /// # Returns
+        ///
+        /// - `*mut c_void` - Matching Objective-C class pointer or null.
+        fn objc_getClass(name: *const c_char) -> *mut c_void;
+        /// Registers or looks up an Objective-C selector by null-terminated ASCII name.
+        ///
+        /// # Arguments
+        ///
+        /// - `*const c_char` - Null-terminated Objective-C selector name.
+        ///
+        /// # Returns
+        ///
+        /// - `*mut c_void` - Registered selector pointer.
+        fn sel_registerName(name: *const c_char) -> *mut c_void;
+        /// Invokes an Objective-C method dynamically by selector.
+        fn objc_msgSend();
+    }
+    unsafe {
+        let cls_pb: *mut c_void = objc_getClass(MACOS_CLASS_NS_PASTEBOARD.as_ptr().cast());
+        if cls_pb.is_null() {
+            return NativeClipboardMedia::None;
+        }
+        let sel_gen: *mut c_void = sel_registerName(MACOS_SEL_GENERAL_PASTEBOARD.as_ptr().cast());
+        let msg0: unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void =
+            transmute(objc_msgSend as *const c_void);
+        let pb: *mut c_void = msg0(cls_pb, sel_gen);
+        read_macos_clipboard_media_from_pb(pb)
+    }
+}
+
+/// Reads copied files or raw image payloads from the native Windows clipboard via Win32 FFI.
+///
+/// # Returns
+///
+/// - `NativeClipboardMedia` - Extracted file list, binary image payload, or `NativeClipboardMedia::None`.
+#[cfg(target_os = "windows")]
+fn read_windows_clipboard_media() -> NativeClipboardMedia {
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        /// Opens the Win32 clipboard for inspection.
+        ///
+        /// # Arguments
+        ///
+        /// - `*mut c_void` - Optional owner window handle (`null_mut()` for current task).
+        ///
+        /// # Returns
+        ///
+        /// - `i32` - Non-zero when the clipboard opened successfully.
+        fn OpenClipboard(hwnd_new_owner: *mut c_void) -> i32;
+        /// Closes the Win32 clipboard after inspection.
+        ///
+        /// # Returns
+        ///
+        /// - `i32` - Non-zero on success.
+        fn CloseClipboard() -> i32;
+        /// Retrieves a handle to clipboard data in the specified format.
+        ///
+        /// # Arguments
+        ///
+        /// - `u32` - Standard or registered Win32 clipboard format identifier.
+        ///
+        /// # Returns
+        ///
+        /// - `*mut c_void` - Clipboard memory handle or null when unavailable.
+        fn GetClipboardData(u_format: u32) -> *mut c_void;
+        /// Registers or looks up a custom Win32 clipboard format identifier by UTF-16 name.
+        ///
+        /// # Arguments
+        ///
+        /// - `*const u16` - Null-terminated UTF-16 format name.
+        ///
+        /// # Returns
+        ///
+        /// - `u32` - Registered clipboard format identifier or `0` on failure.
+        fn RegisterClipboardFormatW(lpsz_format: *const u16) -> u32;
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        /// Locks a global Win32 memory handle and returns its data pointer.
+        ///
+        /// # Arguments
+        ///
+        /// - `*mut c_void` - Global memory handle returned by `GetClipboardData`.
+        ///
+        /// # Returns
+        ///
+        /// - `*mut c_void` - Pointer to the first byte of the memory block or null.
+        fn GlobalLock(h_mem: *mut c_void) -> *mut c_void;
+        /// Unlocks a previously locked global Win32 memory handle.
+        ///
+        /// # Arguments
+        ///
+        /// - `*mut c_void` - Global memory handle previously passed to `GlobalLock`.
+        ///
+        /// # Returns
+        ///
+        /// - `i32` - Non-zero while lock count remains positive, or `0` when unlocked.
+        fn GlobalUnlock(h_mem: *mut c_void) -> i32;
+        /// Returns the allocated byte size of a global Win32 memory handle.
+        ///
+        /// # Arguments
+        ///
+        /// - `*mut c_void` - Global memory handle returned by `GetClipboardData`.
+        ///
+        /// # Returns
+        ///
+        /// - `usize` - Allocated size in bytes or `0` on failure.
+        fn GlobalSize(h_mem: *mut c_void) -> usize;
+    }
+    #[link(name = "shell32")]
+    unsafe extern "system" {
+        /// Queries file count or UTF-16 file paths from a Win32 `HDROP` handle.
+        ///
+        /// # Arguments
+        ///
+        /// - `*mut c_void` - `HDROP` handle returned for `CF_HDROP`.
+        /// - `u32` - Zero-based file index or `u32::MAX` to query total count.
+        /// - `*mut u16` - Optional destination UTF-16 buffer or null to query required length.
+        /// - `u32` - Capacity of the destination buffer in UTF-16 code units.
+        ///
+        /// # Returns
+        ///
+        /// - `u32` - File count, required character count, or characters written.
+        fn DragQueryFileW(h_drop: *mut c_void, i_file: u32, lpsz_file: *mut u16, cch: u32) -> u32;
+    }
+    unsafe {
+        if OpenClipboard(null_mut()) == 0 {
+            return NativeClipboardMedia::None;
+        }
+        let h_drop: *mut c_void = GetClipboardData(WIN_CF_HDROP);
+        if !h_drop.is_null() {
+            let count: u32 = DragQueryFileW(h_drop, u32::MAX, null_mut(), 0);
+            let mut paths: Vec<PathBuf> = Vec::with_capacity(count as usize);
+            for idx in 0..count {
+                let len: u32 = DragQueryFileW(h_drop, idx, null_mut(), 0);
+                if len > 0 {
+                    let mut buf: Vec<u16> = vec![0u16; (len as usize) + 1];
+                    let written: u32 = DragQueryFileW(h_drop, idx, buf.as_mut_ptr(), len + 1);
+                    if written > 0 {
+                        let path_str: String = String::from_utf16_lossy(&buf[..written as usize]);
+                        if !path_str.is_empty() {
+                            paths.push(PathBuf::from(path_str));
+                        }
+                    }
+                }
+            }
+            if !paths.is_empty() {
+                let _: i32 = CloseClipboard();
+                return NativeClipboardMedia::Files(paths);
+            }
+        }
+        let png_fmt: u32 = RegisterClipboardFormatW(WIN_CLIPBOARD_FMT_PNG_UTF16.as_ptr());
+        if png_fmt != 0 {
+            let h_png: *mut c_void = GetClipboardData(png_fmt);
+            if !h_png.is_null() {
+                let size: usize = GlobalSize(h_png);
+                let ptr: *const u8 = GlobalLock(h_png).cast();
+                if !ptr.is_null() && size > 0 {
+                    let bytes: Vec<u8> = slice::from_raw_parts(ptr, size).to_vec();
+                    let _: i32 = GlobalUnlock(h_png);
+                    let _: i32 = CloseClipboard();
+                    return NativeClipboardMedia::Binary {
+                        filename: CLIPBOARD_PASTED_IMAGE_PNG_NAME.to_string(),
+                        mime_type: MIME_IMAGE_PNG.to_string(),
+                        bytes,
+                    };
+                }
+                if !ptr.is_null() {
+                    let _: i32 = GlobalUnlock(h_png);
+                }
+            }
+        }
+        let h_dib: *mut c_void = GetClipboardData(WIN_CF_DIB);
+        if !h_dib.is_null() {
+            let size: usize = GlobalSize(h_dib);
+            let ptr: *const u8 = GlobalLock(h_dib).cast();
+            if !ptr.is_null() && size >= WIN_BMP_MIN_INFO_HEADER_SIZE {
+                let dib: &[u8] = slice::from_raw_parts(ptr, size);
+                let header_size: u32 = u32::from_le_bytes([dib[0], dib[1], dib[2], dib[3]]);
+                let bpp: u16 = u16::from_le_bytes([dib[14], dib[15]]);
+                let clr_used: u32 = u32::from_le_bytes([dib[32], dib[33], dib[34], dib[35]]);
+                let palette_entries: u32 = if clr_used != 0 {
+                    clr_used
+                } else if bpp <= 8 {
+                    1u32 << bpp
+                } else {
+                    0
+                };
+                let pixel_offset: u32 = (WIN_BMP_FILE_HEADER_SIZE as u32)
+                    .saturating_add(header_size)
+                    .saturating_add(palette_entries.saturating_mul(4));
+                let file_size: u32 = (WIN_BMP_FILE_HEADER_SIZE as u32).saturating_add(size as u32);
+                let mut bmp: Vec<u8> = Vec::with_capacity(WIN_BMP_FILE_HEADER_SIZE + size);
+                bmp.extend_from_slice(b"BM");
+                bmp.extend_from_slice(&file_size.to_le_bytes());
+                bmp.extend_from_slice(&[0u8; 4]);
+                bmp.extend_from_slice(&pixel_offset.to_le_bytes());
+                bmp.extend_from_slice(dib);
+                let _: i32 = GlobalUnlock(h_dib);
+                let _: i32 = CloseClipboard();
+                return NativeClipboardMedia::Binary {
+                    filename: CLIPBOARD_PASTED_IMAGE_BMP_NAME.to_string(),
+                    mime_type: MIME_IMAGE_BMP.to_string(),
+                    bytes: bmp,
+                };
+            }
+            if !ptr.is_null() {
+                let _: i32 = GlobalUnlock(h_dib);
+            }
+        }
+        let _: i32 = CloseClipboard();
+        NativeClipboardMedia::None
+    }
+}
+
+/// Selects the highest-priority non-text Linux clipboard MIME target (`text/uri-list`, PNG, JPEG, WebP) from an advertised target list.
+///
+/// # Arguments
+///
+/// - `&str` - Newline-separated MIME target list reported by `wl-paste --list-types` or `xclip -t TARGETS -o`.
+///
+/// # Returns
+///
+/// - `Option<(&'static str, &'static str)>` - Matched `(mime_type, suggested_filename)` pair or `None` for plain text.
+#[cfg(any(test, target_os = "linux"))]
+#[must_use]
+pub(crate) fn select_linux_clipboard_mime_and_name(
+    targets_output: &str,
+) -> Option<(&'static str, &'static str)> {
+    for (mime, name) in [
+        (LINUX_MIME_URI_LIST, ""),
+        (MIME_IMAGE_PNG, CLIPBOARD_PASTED_IMAGE_PNG_NAME),
+        (MIME_IMAGE_JPEG, CLIPBOARD_PASTED_IMAGE_JPG_NAME),
+        (MIME_IMAGE_WEBP, CLIPBOARD_PASTED_IMAGE_WEBP_NAME),
+    ] {
+        if targets_output.lines().any(|l: &str| l.trim() == mime) {
+            return Some((mime, name));
+        }
+    }
+    None
+}
+
+/// Decodes raw bytes read for a selected Linux clipboard MIME target into [`NativeClipboardMedia`].
+///
+/// # Arguments
+///
+/// - `&str` - Selected MIME target string.
+/// - `&str` - Suggested filename for binary image payloads.
+/// - `Vec<u8>` - Raw bytes emitted by `wl-paste` or `xclip`.
+///
+/// # Returns
+///
+/// - `NativeClipboardMedia` - Decoded file paths, binary image payload, or `NativeClipboardMedia::None`.
+#[cfg(any(test, target_os = "linux"))]
+#[must_use]
+pub(crate) fn decode_linux_clipboard_payload(
+    mime: &str,
+    filename: &str,
+    payload: Vec<u8>,
+) -> NativeClipboardMedia {
+    if payload.is_empty() {
+        return NativeClipboardMedia::None;
+    }
+    if mime == LINUX_MIME_URI_LIST {
+        let text: String = String::from_utf8_lossy(&payload).into_owned();
+        let paths: Vec<PathBuf> = parse_clipboard_file_uri_list(&text);
+        return if paths.is_empty() {
+            NativeClipboardMedia::None
+        } else {
+            NativeClipboardMedia::Files(paths)
+        };
+    }
+    NativeClipboardMedia::Binary {
+        filename: filename.to_string(),
+        mime_type: mime.to_string(),
+        bytes: payload,
+    }
+}
+
+/// Reads copied files or raw image payloads from Wayland (`wl-paste`) or X11 (`xclip`) clipboards on Linux.
+///
+/// # Returns
+///
+/// - `NativeClipboardMedia` - Extracted file list, binary image payload, or `NativeClipboardMedia::None`.
+#[cfg(target_os = "linux")]
+fn read_linux_clipboard_media() -> NativeClipboardMedia {
+    if let Ok(list_out) = Command::new(LINUX_TOOL_WL_PASTE)
+        .arg(LINUX_ARG_LIST_TYPES)
+        .output()
+        && list_out.status.success()
+    {
+        let targets: String = String::from_utf8_lossy(&list_out.stdout).into_owned();
+        if let Some((mime, name)) = select_linux_clipboard_mime_and_name(&targets)
+            && let Ok(out) = Command::new(LINUX_TOOL_WL_PASTE)
+                .arg(LINUX_ARG_TYPE_FLAG)
+                .arg(mime)
+                .output()
+            && out.status.success()
+        {
+            return decode_linux_clipboard_payload(mime, name, out.stdout);
+        }
+        return NativeClipboardMedia::None;
+    }
+    if let Ok(list_out) = Command::new(LINUX_TOOL_XCLIP)
+        .args([
+            LINUX_ARG_SELECTION,
+            LINUX_ARG_CLIPBOARD,
+            LINUX_ARG_TYPE_FLAG,
+            LINUX_ARG_TARGETS,
+            LINUX_ARG_OUT_FLAG,
+        ])
+        .output()
+        && list_out.status.success()
+    {
+        let targets: String = String::from_utf8_lossy(&list_out.stdout).into_owned();
+        if let Some((mime, name)) = select_linux_clipboard_mime_and_name(&targets)
+            && let Ok(out) = Command::new(LINUX_TOOL_XCLIP)
+                .args([
+                    LINUX_ARG_SELECTION,
+                    LINUX_ARG_CLIPBOARD,
+                    LINUX_ARG_TYPE_FLAG,
+                    mime,
+                    LINUX_ARG_OUT_FLAG,
+                ])
+                .output()
+            && out.status.success()
+        {
+            return decode_linux_clipboard_payload(mime, name, out.stdout);
+        }
+    }
+    NativeClipboardMedia::None
+}
+
+/// Reads copied files, images, videos, or media items from the native desktop OS clipboard when available.
+///
+/// # Returns
+///
+/// - `NativeClipboardMedia` - Copied file paths, binary image payload, or `NativeClipboardMedia::None` when plain text should be pasted.
+#[cfg(any(test, target_os = "macos", target_os = "windows", target_os = "linux"))]
+#[must_use]
+pub(crate) fn read_native_clipboard_media() -> NativeClipboardMedia {
+    #[cfg(target_os = "macos")]
+    {
+        read_macos_clipboard_media()
+    }
+    #[cfg(target_os = "windows")]
+    {
+        read_windows_clipboard_media()
+    }
+    #[cfg(target_os = "linux")]
+    {
+        read_linux_clipboard_media()
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+    {
+        NativeClipboardMedia::None
     }
 }
 
@@ -2075,7 +3035,7 @@ fn read_directory_attachment(path: &Path) -> Result<LlmMediaAttachment, String> 
     ))
 }
 
-/// Reads a local image, UTF-8 text file, or directory listing into a bounded [`LlmMediaAttachment`] suitable for multimodal LLM wire APIs.
+/// Reads a local image, video, audio, PDF, UTF-8 text file, generic binary file, or directory listing into a bounded [`LlmMediaAttachment`] suitable for multimodal LLM wire APIs.
 ///
 /// # Arguments
 ///
@@ -2091,7 +3051,7 @@ pub(crate) fn read_attachment_from_path(path: &Path) -> Result<LlmMediaAttachmen
             return read_directory_attachment(path);
         }
         let loc: AppLocale = current_ui_locale();
-        let raw_bytes: Vec<u8> = fs::read(path).map_err(|err: io::Error| {
+        let meta: fs::Metadata = fs::metadata(path).map_err(|err: io::Error| {
             let base: &str = t(loc, I18N_KEY_STATE_ERR_ATTACH_NOT_FOUND);
             format!("{base}: {err}")
         })?;
@@ -2100,46 +3060,37 @@ pub(crate) fn read_attachment_from_path(path: &Path) -> Result<LlmMediaAttachmen
             .and_then(OsStr::to_str)
             .unwrap_or(DEFAULT_ATTACHMENT_FILENAME)
             .to_string();
-        let (mime_type, is_image): (&'static str, bool) = detect_attachment_mime_and_is_image(path);
-        if is_image {
-            if raw_bytes.len() > MAX_ATTACHMENT_IMAGE_BYTES {
-                let base: &str = t(loc, I18N_KEY_STATE_ERR_ATTACH_TOO_LARGE);
-                return Err(format!(
-                    "{base} ({} / {})",
-                    raw_bytes.len(),
-                    MAX_ATTACHMENT_IMAGE_BYTES
-                ));
-            }
-            let b64: String = encode_base64_bytes(&raw_bytes);
+        let (mime_type, kind): (&'static str, AttachmentMediaKind) =
+            detect_attachment_mime_and_kind(path);
+        let file_len: u64 = meta.len();
+        if kind == AttachmentMediaKind::Image && file_len > MAX_ATTACHMENT_IMAGE_BYTES as u64 {
+            let base: &str = t(loc, I18N_KEY_STATE_ERR_ATTACH_TOO_LARGE);
+            return Err(format!(
+                "{base} ({file_len} / {MAX_ATTACHMENT_IMAGE_BYTES})"
+            ));
+        }
+        if matches!(
+            kind,
+            AttachmentMediaKind::Video
+                | AttachmentMediaKind::Audio
+                | AttachmentMediaKind::Pdf
+                | AttachmentMediaKind::Binary
+        ) && file_len > MAX_ATTACHMENT_BINARY_INLINE_BYTES as u64
+        {
+            let metadata_summary: String =
+                format_binary_attachment_metadata(kind, &filename, mime_type, file_len, Some(path));
             return Ok(LlmMediaAttachment::new(
                 mime_type.to_string(),
                 filename,
-                b64,
                 String::new(),
+                metadata_summary,
             ));
         }
-        let text_extract: String = if raw_bytes.len() > MAX_ATTACHMENT_TEXT_BYTES {
-            let mut end: usize = MAX_ATTACHMENT_TEXT_BYTES;
-            while end > 0 && (raw_bytes[end] & 0b1100_0000) == 0b1000_0000 {
-                end -= 1;
-            }
-            let head: String = String::from_utf8_lossy(&raw_bytes[..end]).into_owned();
-            format!(
-                "[File: {} ({} bytes; showing first {} bytes — use read_file for remaining lines)]\n{}",
-                path.display(),
-                raw_bytes.len(),
-                end,
-                head
-            )
-        } else {
-            String::from_utf8_lossy(&raw_bytes).into_owned()
-        };
-        Ok(LlmMediaAttachment::new(
-            mime_type.to_string(),
-            filename,
-            String::new(),
-            text_extract,
-        ))
+        let raw_bytes: Vec<u8> = fs::read(path).map_err(|err: io::Error| {
+            let base: &str = t(loc, I18N_KEY_STATE_ERR_ATTACH_NOT_FOUND);
+            format!("{base}: {err}")
+        })?;
+        build_attachment_from_bytes(&filename, mime_type, &raw_bytes, Some(path))
     }
     #[cfg(target_arch = "wasm32")]
     {

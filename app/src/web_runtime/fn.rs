@@ -59,37 +59,7 @@ pub(crate) fn web_export_mime_type(format: ExportFormat) -> &'static str {
     }
 }
 
-/// Infers a clean MIME type for a browser-selected file using browser metadata and filename extension fallback.
-///
-/// # Arguments
-///
-/// - `&str` - Filename reported by the browser file picker.
-/// - `&str` - Raw MIME type string reported by `File::type_()`.
-///
-/// # Returns
-///
-/// - `String` - Normalized lowercase MIME type string.
-#[must_use]
-fn infer_web_attachment_mime(filename: &str, raw_mime: &str) -> String {
-    let trimmed: &str = raw_mime.trim();
-    if !trimmed.is_empty() {
-        return trimmed.to_ascii_lowercase();
-    }
-    let ext: String = Path::new(filename)
-        .extension()
-        .and_then(OsStr::to_str)
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    match ext.as_str() {
-        "png" => WEB_MIME_IMAGE_PNG.to_string(),
-        "jpg" | WEB_IMAGE_EXT_JPEG => WEB_MIME_IMAGE_JPEG.to_string(),
-        WEB_IMAGE_EXT_WEBP => WEB_MIME_IMAGE_WEBP.to_string(),
-        "gif" => WEB_MIME_IMAGE_GIF.to_string(),
-        _ => WEB_ATTACHMENT_MIME_TEXT_PLAIN.to_string(),
-    }
-}
-
-/// Converts raw bytes read from a browser `<input type="file">` selection into a validated [`LlmMediaAttachment`] using `locale` for validation diagnostics.
+/// Converts raw bytes read from a browser `<input type="file">`, clipboard paste, or drag-and-drop selection into a validated [`LlmMediaAttachment`] using `locale` for validation diagnostics.
 ///
 /// # Arguments
 ///
@@ -100,7 +70,7 @@ fn infer_web_attachment_mime(filename: &str, raw_mime: &str) -> String {
 ///
 /// # Returns
 ///
-/// - `Result<LlmMediaAttachment, String>` - Staged multimodal image or text attachment or localized validation error.
+/// - `Result<LlmMediaAttachment, String>` - Staged multimodal image, video, audio, PDF, text, or binary attachment or localized validation error.
 pub(crate) fn build_web_attachment_from_bytes_localized(
     locale: AppLocale,
     filename: &str,
@@ -119,8 +89,9 @@ pub(crate) fn build_web_attachment_from_bytes_localized(
     } else {
         clean_name
     };
-    let resolved_mime: String = infer_web_attachment_mime(&effective_name, mime_type);
-    if resolved_mime.starts_with(WEB_MIME_PREFIX_IMAGE) {
+    let (resolved_mime, resolved_kind): (String, AttachmentMediaKind) =
+        infer_attachment_mime_and_kind(&effective_name, mime_type);
+    if resolved_kind == AttachmentMediaKind::Image {
         let encoded: String = encode_base64_bytes(bytes);
         return Ok(LlmMediaAttachment::new(
             resolved_mime,
@@ -129,7 +100,28 @@ pub(crate) fn build_web_attachment_from_bytes_localized(
             String::new(),
         ));
     }
-    if let Ok(utf8_text) = from_utf8(bytes) {
+    if matches!(
+        resolved_kind,
+        AttachmentMediaKind::Video | AttachmentMediaKind::Audio | AttachmentMediaKind::Pdf
+    ) {
+        let encoded: String = encode_base64_bytes(bytes);
+        let metadata_summary: String = format_binary_attachment_metadata(
+            resolved_kind,
+            &effective_name,
+            &resolved_mime,
+            bytes.len() as u64,
+            None,
+        );
+        return Ok(LlmMediaAttachment::new(
+            resolved_mime,
+            effective_name,
+            encoded,
+            metadata_summary,
+        ));
+    }
+    if !bytes.contains(&0u8)
+        && let Ok(utf8_text) = from_utf8(bytes)
+    {
         let excerpt: String = utf8_text
             .chars()
             .take(WEB_MAX_TEXT_ATTACHMENT_CHARS)
@@ -147,11 +139,23 @@ pub(crate) fn build_web_attachment_from_bytes_localized(
         ));
     }
     let encoded: String = encode_base64_bytes(bytes);
+    let binary_mime: String = if resolved_kind == AttachmentMediaKind::Binary {
+        resolved_mime
+    } else {
+        WEB_MIME_OCTET_STREAM.to_string()
+    };
+    let metadata_summary: String = format_binary_attachment_metadata(
+        AttachmentMediaKind::Binary,
+        &effective_name,
+        &binary_mime,
+        bytes.len() as u64,
+        None,
+    );
     Ok(LlmMediaAttachment::new(
-        WEB_MIME_OCTET_STREAM.to_string(),
+        binary_mime,
         effective_name,
         encoded,
-        String::new(),
+        metadata_summary,
     ))
 }
 
@@ -1075,23 +1079,42 @@ where
     if cancel_flag.get() {
         return Err(t(current_ui_locale(), I18N_KEY_WEB_ERR_STREAM_ABORTED).to_string());
     }
-    let (url, payload): (String, Value) =
+    let (url, mut payload): (String, Value) =
         ProviderStepResponse::build_provider_request_payload_with_epoch(
             profile, messages, tools, true, epoch_meta,
         );
-    let body_str: String =
-        to_string(&payload).map_err(|err: Error| format!("encode LLM payload failed: {err}"))?;
+    ProviderStepResponse::apply_cached_provider_param_compat(profile, &mut payload);
     let headers: Vec<(String, String)> =
         ProviderStepResponse::build_provider_request_headers(profile, resolved_key, true);
-    let resp: Response = web_fetch_response_with_retry(
-        WEB_HTTP_POST,
-        &url,
-        &headers,
-        Some(&body_str),
-        Some(abort_ctrl),
-        Some(cancel_flag),
-    )
-    .await?;
+    let mut compat_attempt: usize = 0;
+    let resp: Response = loop {
+        let body_str: String = to_string(&payload)
+            .map_err(|err: Error| format!("encode LLM payload failed: {err}"))?;
+        match web_fetch_response_with_retry(
+            WEB_HTTP_POST,
+            &url,
+            &headers,
+            Some(&body_str),
+            Some(abort_ctrl),
+            Some(cancel_flag),
+        )
+        .await
+        {
+            Ok(ok_resp) => break ok_resp,
+            Err(err_msg)
+                if compat_attempt < LLM_COMPAT_MAX_MUTATIONS
+                    && !cancel_flag.get()
+                    && ProviderStepResponse::try_mutate_payload_for_param_error(
+                        profile,
+                        &mut payload,
+                        &err_msg,
+                    ) =>
+            {
+                compat_attempt = compat_attempt.saturating_add(1);
+            }
+            Err(err_msg) => return Err(err_msg),
+        }
+    };
     let content_type: String = resp
         .headers()
         .get(WEB_HEADER_CONTENT_TYPE_LOWER)

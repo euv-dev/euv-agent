@@ -2536,6 +2536,174 @@ fn web_agent_extract_paste_text(ev: &JsValue) -> Option<String> {
         .filter(|text_val: &String| !text_val.is_empty())
 }
 
+/// Extracts all browser `File` objects carried inside a DOM `DataTransfer` (`clipboardData` or `dataTransfer`).
+///
+/// # Arguments
+///
+/// - `&JsValue` - DOM `DataTransfer` object.
+///
+/// # Returns
+///
+/// - `Vec<File>` - Ordered list of pasted or dropped browser files.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+fn web_agent_extract_files_from_transfer(transfer: &JsValue) -> Vec<File> {
+    let mut out: Vec<File> = Vec::new();
+    if let Ok(files_val) = Reflect::get(transfer, &JsValue::from_str(WEB_PROP_FILES))
+        && let Ok(file_list) = files_val.dyn_into::<FileList>()
+    {
+        let count: u32 = file_list.length();
+        for idx in 0..count {
+            if let Some(file) = file_list.get(idx) {
+                out.push(file);
+            }
+        }
+    }
+    if !out.is_empty() {
+        return out;
+    }
+    if let Ok(items_val) = Reflect::get(transfer, &JsValue::from_str(WEB_PROP_ITEMS))
+        && !items_val.is_null()
+        && !items_val.is_undefined()
+        && let Ok(len_val) = Reflect::get(&items_val, &JsValue::from_str(WEB_PROP_LENGTH))
+    {
+        let count: u32 = len_val.as_f64().unwrap_or(0.0).max(0.0) as u32;
+        for idx in 0..count {
+            let Ok(item) = Reflect::get(&items_val, &JsValue::from_f64(idx as f64)) else {
+                continue;
+            };
+            let is_file_kind: bool = Reflect::get(&item, &JsValue::from_str(WEB_PROP_KIND))
+                .ok()
+                .and_then(|v: JsValue| v.as_string())
+                .is_some_and(|k: String| k == WEB_ITEM_KIND_FILE);
+            if !is_file_kind {
+                continue;
+            }
+            if let Ok(get_fn_val) = Reflect::get(&item, &JsValue::from_str(WEB_METHOD_GET_AS_FILE))
+                && let Ok(get_fn) = get_fn_val.dyn_into::<Function>()
+                && let Ok(file_val) = get_fn.call0(&item)
+                && let Ok(file) = file_val.dyn_into::<File>()
+            {
+                out.push(file);
+            }
+        }
+    }
+    out
+}
+
+/// Reads pasted or externally dropped browser `File` objects asynchronously via `FileReader` and stages them into the active `AgentClientState`.
+///
+/// # Arguments
+///
+/// - `Vec<File>` - Browser `File` handles collected from a `paste` or `drop` event.
+/// - `bool` - `true` for external drag-and-drop (creates a new thread when outside Chat); `false` for direct clipboard paste into the active composer.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+fn web_agent_ingest_browser_files(files: Vec<File>, from_external_drop: bool) {
+    if files.is_empty() {
+        return;
+    }
+    let state_opt: Option<AgentClientState> = WEB_AGENT_RUNTIME.with(
+        |slot: &RefCell<Option<(App, AgentClientState)>>| -> Option<AgentClientState> {
+            slot.try_borrow()
+                .ok()
+                .and_then(|b: Ref<'_, Option<(App, AgentClientState)>>| {
+                    b.as_ref()
+                        .map(|pair: &(App, AgentClientState)| pair.1.clone())
+                })
+        },
+    );
+    let Some(state) = state_opt else {
+        return;
+    };
+    let batch_state: WebFileIngestBatch = Rc::new(RefCell::new((
+        files.len(),
+        Vec::with_capacity(files.len()),
+        None,
+    )));
+    for file in files {
+        let file_name: String = file.name();
+        let file_mime: String = file.type_();
+        let Ok(reader) = FileReader::new() else {
+            if let Ok(mut guard) = batch_state.try_borrow_mut() {
+                guard.0 = guard.0.saturating_sub(1);
+            }
+            continue;
+        };
+        let reader_done: FileReader = reader.clone();
+        let st_done: AgentClientState = state.clone();
+        let shared_batch: WebFileIngestBatch = Rc::clone(&batch_state);
+        let on_load: Closure<dyn FnMut(JsValue)> = Closure::wrap(Box::new(move |_: JsValue| {
+            let loc: AppLocale = st_done.active_locale_untracked();
+            let parsed_att: Option<Result<LlmMediaAttachment, String>> = reader_done
+                .result()
+                .ok()
+                .and_then(|res_val: JsValue| res_val.dyn_into::<ArrayBuffer>().ok())
+                .map(|buf: ArrayBuffer| {
+                    let arr: Uint8Array = Uint8Array::new(&buf);
+                    let mut bytes: Vec<u8> = vec![0; arr.length() as usize];
+                    arr.copy_to(&mut bytes);
+                    build_web_attachment_from_bytes_localized(loc, &file_name, &file_mime, &bytes)
+                });
+            let finished: Option<(Vec<LlmMediaAttachment>, Option<String>)> =
+                if let Ok(mut guard) = shared_batch.try_borrow_mut() {
+                    if let Some(outcome) = parsed_att {
+                        match outcome {
+                            Ok(att) => guard.1.push(att),
+                            Err(err_msg) => guard.2 = Some(err_msg),
+                        }
+                    }
+                    guard.0 = guard.0.saturating_sub(1);
+                    if guard.0 == 0 {
+                        Some((take(&mut guard.1), guard.2.take()))
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+            if let Some((collected, last_err)) = finished {
+                if !collected.is_empty() {
+                    if from_external_drop {
+                        let _: usize = st_done.handle_external_dropped_attachments(collected);
+                    } else {
+                        let count: usize = collected.len();
+                        let last_name: String = collected
+                            .last()
+                            .map(|a: &LlmMediaAttachment| a.get_filename().clone())
+                            .unwrap_or_default();
+                        let mut staged: Vec<LlmMediaAttachment> =
+                            st_done.get_pending_attachments().get_untracked();
+                        staged.extend(collected);
+                        let _: bool = st_done.get_pending_attachments().set(staged);
+                        st_done.close_overlay(OverlayLayer::AttachModal);
+                        let label: String = if count == 1 {
+                            last_name
+                        } else {
+                            format!("{last_name} (+{})", count.saturating_sub(1))
+                        };
+                        let notice: String = t_replace(
+                            loc,
+                            I18N_KEY_WEB_MSG_ATTACHED_FILE,
+                            &[(I18N_PH_LABEL, label.as_str())],
+                        );
+                        let _: bool = st_done.get_status_banner().set_if_changed(notice);
+                        st_done.request_composer_focus();
+                    }
+                } else if let Some(err_msg) = last_err {
+                    let _: bool = st_done.get_status_banner().set_if_changed(err_msg);
+                }
+                web_agent_mark_needs_frame();
+            }
+        })
+            as Box<dyn FnMut(JsValue)>);
+        let _: Result<(), JsValue> = reader.add_event_listener_with_callback(
+            WEB_BOOT_EVENT_LOADEND,
+            on_load.as_ref().unchecked_ref(),
+        );
+        on_load.forget();
+        let _: Result<(), JsValue> = reader.read_as_array_buffer(&file);
+    }
+}
+
 /// Dispatches an [`ImeEvent`] into the active WebAssembly runtime and schedules a repaint.
 ///
 /// # Arguments
@@ -3577,6 +3745,17 @@ pub fn mount_euv_agent_web() -> Result<(), JsValue> {
     );
     on_key_up.forget();
     let on_paste: Closure<dyn FnMut(JsValue)> = Closure::wrap(Box::new(move |ev: JsValue| {
+        if let Ok(data) = Reflect::get(&ev, &JsValue::from_str(WEB_PROP_CLIPBOARD_DATA))
+            && !data.is_null()
+            && !data.is_undefined()
+        {
+            let files: Vec<File> = web_agent_extract_files_from_transfer(&data);
+            if !files.is_empty() {
+                web_agent_prevent_default(&ev);
+                web_agent_ingest_browser_files(files, false);
+                return;
+            }
+        }
         if let Some(pasted) = web_agent_extract_paste_text(&ev)
             && !pasted.is_empty()
         {
@@ -3586,6 +3765,39 @@ pub fn mount_euv_agent_web() -> Result<(), JsValue> {
     }) as Box<dyn FnMut(JsValue)>);
     drop(win.add_event_listener_with_callback(WEB_EVENT_PASTE, on_paste.as_ref().unchecked_ref()));
     on_paste.forget();
+    let on_drag_over: Closure<dyn FnMut(JsValue)> = Closure::wrap(Box::new(move |ev: JsValue| {
+        web_agent_prevent_default(&ev);
+        if let Ok(dt) = Reflect::get(&ev, &JsValue::from_str(WEB_PROP_DATA_TRANSFER))
+            && !dt.is_null()
+            && !dt.is_undefined()
+        {
+            let _: Result<bool, JsValue> = Reflect::set(
+                &dt,
+                &JsValue::from_str(WEB_PROP_DROP_EFFECT),
+                &JsValue::from_str(WEB_DROP_EFFECT_COPY),
+            );
+        }
+    })
+        as Box<dyn FnMut(JsValue)>);
+    drop(win.add_event_listener_with_callback(
+        WEB_EVENT_DRAG_OVER,
+        on_drag_over.as_ref().unchecked_ref(),
+    ));
+    on_drag_over.forget();
+    let on_drop: Closure<dyn FnMut(JsValue)> = Closure::wrap(Box::new(move |ev: JsValue| {
+        web_agent_prevent_default(&ev);
+        if let Ok(dt) = Reflect::get(&ev, &JsValue::from_str(WEB_PROP_DATA_TRANSFER))
+            && !dt.is_null()
+            && !dt.is_undefined()
+        {
+            let files: Vec<File> = web_agent_extract_files_from_transfer(&dt);
+            if !files.is_empty() {
+                web_agent_ingest_browser_files(files, true);
+            }
+        }
+    }) as Box<dyn FnMut(JsValue)>);
+    drop(win.add_event_listener_with_callback(WEB_EVENT_DROP, on_drop.as_ref().unchecked_ref()));
+    on_drop.forget();
     let win_resize: Window = win.clone();
     let on_resize: Closure<dyn FnMut(JsValue)> = Closure::wrap(Box::new(move |_: JsValue| {
         WEB_AGENT_OBSERVER_HAS_RECT.with(|flag: &Cell<bool>| flag.set(false));

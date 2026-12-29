@@ -417,6 +417,7 @@ impl Default for SignalNetworkStore {
         Self {
             version: SIGNAL_NETWORK_STORE_VERSION,
             networks: Vec::new(),
+            device_id: String::new(),
         }
     }
 }

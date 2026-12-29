@@ -1331,11 +1331,21 @@ pub(crate) fn render_terminal_panel(state: &AgentClientState, tokens: ThemeToken
         }
         row_nodes
     };
+    let term_right_gutter: f32 = if state.active_device_platform().is_mobile() {
+        0.0
+    } else {
+        DESKTOP_SCROLLBAR_GUTTER_PX
+    };
     let rows_host_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Column)
         Space::Gap(Length::Number(0.0))
-        Space::Padding(Edges::new(0.0, 0.0, initial_safe.get_bottom().max(SPACE_SM), 0.0))
+        Space::Padding(Edges::new(
+            0.0,
+            term_right_gutter,
+            initial_safe.get_bottom().max(SPACE_SM),
+            0.0,
+        ))
         Flex::Shrink(FlexFactor::None)
     };
     let rows_host: NodeId = view! {

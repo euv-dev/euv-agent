@@ -73,6 +73,28 @@ pub struct ComputerUseReport {
     #[get(skip)]
     #[serde(default)]
     pub(crate) escalation: Option<ComputerUseEscalation>,
+    /// Resolved operating system process identifier of the inspected target application.
+    #[new(skip)]
+    #[get(type(copy))]
+    #[serde(default)]
+    pub(crate) target_pid: Option<u32>,
+}
+
+/// Live desktop accessibility and screen-recording permission posture for the current host process.
+#[derive(Clone, Copy, Data, Debug, Default, Deserialize, Eq, New, PartialEq, Serialize)]
+pub struct ComputerUsePermissionStatus {
+    /// Whether OS accessibility trust is currently granted to this process.
+    #[get(type(copy))]
+    pub(crate) accessibility_trusted: bool,
+    /// Whether OS screen-recording trust is currently granted to this process.
+    #[get(type(copy))]
+    pub(crate) screen_recording_trusted: bool,
+    /// Whether the host OS version requires screen-recording trust for accessibility tree reads (macOS 26+).
+    #[get(type(copy))]
+    pub(crate) screen_recording_required: bool,
+    /// Detected macOS major version (`0` on non-macOS targets or when unavailable).
+    #[get(type(copy))]
+    pub(crate) macos_major_version: u32,
 }
 
 /// Compact accessibility node assigned a stable short reference (`e1`, `e2`, ...) within a cached window snapshot.

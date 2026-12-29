@@ -25,11 +25,11 @@ pub(crate) fn constant_time_token_eq(expected: &str, provided: &str) -> bool {
     diff == 0
 }
 
-/// Extracts `host:port` authority from a peer HTTP endpoint URL.
+/// Extracts `host:port` authority from a peer HTTP or HTTPS endpoint URL, applying default ports `80`/`443` when omitted.
 ///
 /// # Arguments
 ///
-/// - `&str` - Peer base URL (for example `"http://192.168.1.5:47890"` or `"127.0.0.1:47890"`).
+/// - `&str` - Peer base URL (for example `"http://192.168.1.5:47890"`, `"https://peer.example.com"`, or `"127.0.0.1:47890"`).
 ///
 /// # Returns
 ///
@@ -37,15 +37,125 @@ pub(crate) fn constant_time_token_eq(expected: &str, provided: &str) -> bool {
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn parse_peer_authority(endpoint_url: &str) -> Result<String, String> {
     let trimmed: &str = endpoint_url.trim().trim_end_matches('/');
-    let without_scheme: &str = trimmed
-        .strip_prefix(HTTP_SCHEME_PREFIX)
-        .or_else(|| trimmed.strip_prefix(HTTPS_SCHEME_PREFIX))
-        .unwrap_or(trimmed);
-    let authority: &str = without_scheme.split('/').next().unwrap_or("").trim();
-    if authority.is_empty() || !authority.contains(':') {
+    let lower: String = trimmed.to_ascii_lowercase();
+    let (without_scheme, default_port): (&str, u16) = if lower.starts_with(HTTPS_SCHEME_PREFIX) {
+        (
+            &trimmed[HTTPS_SCHEME_PREFIX.len()..],
+            BRIDGE_DEFAULT_HTTPS_PORT,
+        )
+    } else if lower.starts_with(HTTP_SCHEME_PREFIX) {
+        (
+            &trimmed[HTTP_SCHEME_PREFIX.len()..],
+            BRIDGE_DEFAULT_HTTP_PORT,
+        )
+    } else {
+        (trimmed, BRIDGE_DEFAULT_HTTP_PORT)
+    };
+    let authority: &str = without_scheme
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or("")
+        .trim();
+    if authority.is_empty() || authority.chars().any(char::is_whitespace) {
         return Err(ERR_INVALID_PEER_ENDPOINT.to_string());
     }
-    Ok(authority.to_string())
+    if authority.starts_with('[') {
+        let Some(close_idx) = authority.find(']') else {
+            return Err(ERR_INVALID_PEER_ENDPOINT.to_string());
+        };
+        let rest: &str = &authority[close_idx + 1..];
+        if rest.is_empty() {
+            return Ok(format!("{authority}:{default_port}"));
+        }
+        if let Some(port_str) = rest.strip_prefix(':')
+            && !port_str.is_empty()
+            && port_str.parse::<u16>().is_ok()
+        {
+            return Ok(authority.to_string());
+        }
+        return Err(ERR_INVALID_PEER_ENDPOINT.to_string());
+    }
+    if let Some((host, port_str)) = authority.rsplit_once(':') {
+        if host.is_empty() || port_str.is_empty() || port_str.parse::<u16>().is_err() {
+            return Err(ERR_INVALID_PEER_ENDPOINT.to_string());
+        }
+        return Ok(authority.to_string());
+    }
+    Ok(format!("{authority}:{default_port}"))
+}
+
+/// Resolves `authority` and opens a TCP stream using a bounded per-address connect timeout.
+///
+/// # Arguments
+///
+/// - `&str` - Socket `host:port` authority string.
+/// - `Duration` - Maximum connect timeout per resolved socket address.
+///
+/// # Returns
+///
+/// - `Result<TcpStream, String>` - Connected TCP stream or descriptive connect error.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn connect_peer_tcp(authority: &str, timeout: Duration) -> Result<TcpStream, String> {
+    let addrs: Vec<SocketAddr> = authority
+        .to_socket_addrs()
+        .map_err(|err: io::Error| format!("resolve `{authority}` failed: {err}"))?
+        .collect();
+    let mut last_err: Option<io::Error> = None;
+    for addr in addrs.iter() {
+        match TcpStream::connect_timeout(addr, timeout) {
+            Ok(connected) => return Ok(connected),
+            Err(err) => {
+                last_err = Some(err);
+            }
+        }
+    }
+    let detail: String = last_err
+        .map(|err: io::Error| err.to_string())
+        .unwrap_or_else(|| "no resolved socket address".to_string());
+    Err(format!("connect `{authority}` failed: {detail}"))
+}
+
+/// Resolves the appropriate I/O read/write timeout in seconds for a peer [`AgentRpcRequest`].
+///
+/// # Arguments
+///
+/// - `&AgentRpcRequest` - Outgoing typed peer RPC request.
+///
+/// # Returns
+///
+/// - `u64` - Read/write timeout in seconds matched to the RPC's expected duration.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub(crate) fn rpc_io_timeout_secs(request: &AgentRpcRequest) -> u64 {
+    match request {
+        AgentRpcRequest::ExecuteCommand { .. } | AgentRpcRequest::GitClone { .. } => {
+            BRIDGE_LONG_RPC_TIMEOUT_SECS
+        }
+        AgentRpcRequest::GetDeviceInfo | AgentRpcRequest::PollEvents { .. } => {
+            BRIDGE_IO_TIMEOUT_SECS
+        }
+        _ => BRIDGE_STANDARD_RPC_TIMEOUT_SECS,
+    }
+}
+
+/// Parses the three-digit HTTP status code from raw HTTP response header bytes.
+///
+/// # Arguments
+///
+/// - `&[u8]` - Raw HTTP response header bytes preceding `\r\n\r\n`.
+///
+/// # Returns
+///
+/// - `Option<u16>` - Parsed HTTP status code when the status line is valid.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub(crate) fn parse_http_status_code(head: &[u8]) -> Option<u16> {
+    let head_str: Cow<'_, str> = String::from_utf8_lossy(head);
+    let first_line: &str = head_str.lines().next()?;
+    first_line
+        .split_whitespace()
+        .nth(1)
+        .and_then(|code: &str| code.parse::<u16>().ok())
 }
 
 /// Acquires a shared read guard on a `tokio::sync::RwLock` safely from both Tokio and OS threads.

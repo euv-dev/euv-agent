@@ -1067,8 +1067,8 @@ fn build_settings_update_body(
         Text::Size(Length::Number(12.5))
         Text::Color(if phase == ReleaseUpdatePhase::Failed {
             pal.readable_foreground_with(pal.get_destructive(), pal.get_card())
-        } else {
-            pal.readable_foreground_with(pal.get_muted_foreground(), pal.get_card())
+            } else {
+                pal.readable_foreground_with(pal.get_muted_foreground(), pal.get_card())
         })
         Text::Overflow(TextOverflow::Wrap)
     };
@@ -5246,6 +5246,7 @@ fn mount_pair_with_pc_section(state: &AgentClientState, tokens: ThemeTokens) -> 
         let lp: ThemePalette = live_tok.get_palette();
         let lg: ThemeGeometry = live_tok.get_geometry();
         let pcs: Vec<PairedPcProfile> = paired_pcs_sig.get();
+        let health_snap: BTreeMap<String, bool> = st_cards.get_remote_peer_health().get();
         if pcs.is_empty() {
             let empty_style: Style = style! {
                 Text::Size(Length::Number(12.0))
@@ -5266,7 +5267,10 @@ fn mount_pair_with_pc_section(state: &AgentClientState, tokens: ThemeTokens) -> 
             let pc_name: String = pc.get_name().clone();
             let ws_name: String = pc.get_workspace_name().clone();
             let endpoint_url: String = pc.get_endpoint_url().clone();
-            let is_online: bool = pc.get_online();
+            let is_online: bool = health_snap
+                .get(pc_id.as_str())
+                .copied()
+                .unwrap_or_else(|| pc.get_online());
             let dot_col: Color = if is_online {
                 lp.get_success()
             } else {
@@ -6444,10 +6448,8 @@ fn mount_extensions_sync_tab(state: &AgentClientState, tokens: ThemeTokens) -> N
     let st_connect: AgentClientState = state.clone();
     let on_connect = move |_: &Event| {
         let ep: String = st_connect.get_peer_endpoint_input().get_untracked();
-        let tok: String = st_connect.get_peer_token_input().get_untracked();
-        if let Err(err_msg) = st_connect.connect_remote_peer(&ep, &tok) {
-            st_connect.push_log(LogLevel::Error, LOG_SRC_PEER, err_msg);
-        }
+        let tok: String = st_connect.get_remote_peer_token_input().get_untracked();
+        st_connect.connect_remote_peer_async(&ep, &tok, false);
     };
     let connect_btn_style: Style = style! {
         Width::Size(Length::FitContent)
@@ -6478,6 +6480,76 @@ fn mount_extensions_sync_tab(state: &AgentClientState, tokens: ThemeTokens) -> N
             tokens: tokens
         }
     };
+    let remote_token_input: NodeId = view! {
+        EuvInput {
+            value: state.get_remote_peer_token_input()
+            placeholder: t(ext_loc, I18N_KEY_SETTINGS_FIELD_TOKEN_PLACEHOLDER).to_string()
+            tokens: tokens
+        }
+    };
+    let remote_token_field: NodeId = view! {
+        EuvField {
+            label: t(ext_loc, I18N_KEY_PAIR_FIELD_TOKEN).to_string()
+            error: String::new()
+            control: remote_token_input
+            tokens: tokens
+        }
+    };
+    let remote_conn_sig: Signal<PeerConnectionConfig> = state.get_peer_connection();
+    let remote_connecting_sig: Signal<bool> = state.get_remote_peer_connecting();
+    let remote_err_sig: Signal<String> = state.get_remote_peer_connect_error();
+    let build_remote_status_badge = move || -> Vec<NodeId> {
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
+        let conn: PeerConnectionConfig = remote_conn_sig.get();
+        let connecting: bool = remote_connecting_sig.get();
+        let err_msg: String = remote_err_sig.get();
+        let (lbl, tone): (String, EuvTone) = if connecting {
+            (PEER_STATUS_CONNECTING.to_string(), EuvTone::Primary)
+        } else if conn.get_connected() {
+            let target_lbl: String = conn
+                .remote_device_ref()
+                .map(|dev: &PeerDeviceInfo| dev.get_display_name().clone())
+                .filter(|name: &String| !name.trim().is_empty())
+                .unwrap_or_else(|| conn.get_endpoint_url().clone());
+            (
+                format!("{PEER_STATUS_CONNECTED_PREFIX}{target_lbl}"),
+                EuvTone::Success,
+            )
+        } else if !err_msg.trim().is_empty() {
+            (
+                format!("{PEER_STATUS_ERROR_PREFIX}{err_msg}"),
+                EuvTone::Destructive,
+            )
+        } else {
+            (PEER_STATUS_DISCONNECTED.to_string(), EuvTone::Neutral)
+        };
+        vec![view! {
+            EuvBadge {
+                label: lbl
+                tone: tone
+                tokens: live_tok
+            }
+        }]
+    };
+    let remote_badge_host: NodeId = view! {
+        row {
+            style: badge_row_style
+            bind_children: build_remote_status_badge
+        }
+    };
+    let remote_fields_row: NodeId = view! {
+        row {
+            style: pair_row_style
+            column {
+                style: pair_cell_style
+                { endpoint_field }
+            }
+            column {
+                style: pair_cell_style
+                { remote_token_field }
+            }
+        }
+    };
     let st_sync: AgentClientState = state.clone();
     let on_sync = move |_: &Event| {
         let _: usize = st_sync.poll_remote_events();
@@ -6504,10 +6576,10 @@ fn mount_extensions_sync_tab(state: &AgentClientState, tokens: ThemeTokens) -> N
     let remote_section: NodeId = view! {
         EuvSection {
             title: t(ext_loc, I18N_KEY_PAIR_SEC_REMOTE).to_string()
-            trailing_actions: vec![sync_btn, disc_btn]
+            trailing_actions: vec![remote_badge_host, sync_btn, disc_btn]
             tokens: tokens
             style: remote_no_shrink
-            { endpoint_field }
+            { remote_fields_row }
         }
     };
     let qr_host_section: NodeId = mount_host_pc_qr_section(state, tokens);
@@ -7492,7 +7564,7 @@ fn mount_distributed_signal_section(state: &AgentClientState, tokens: ThemeToken
                     small()
                     on_click: move |_: &Event| {
                         let target_raw: String =
-                            st_send.get_signal_relay_target_input().get_untracked();
+                        st_send.get_signal_relay_target_input().get_untracked();
                         let msg_raw: String = st_send.get_signal_relay_input().get_untracked();
                         let target_opt: Option<String> = if target_raw.trim().is_empty() {
                             None
@@ -7507,12 +7579,12 @@ fn mount_distributed_signal_section(state: &AgentClientState, tokens: ThemeToken
                         match st_send.send_signal_relay(scope, target_opt, None, &msg_raw) {
                             Ok(()) => {
                                 let _: bool = st_send
-                                    .get_signal_relay_input()
-                                    .set_if_changed(String::new());
+                                .get_signal_relay_input()
+                                .set_if_changed(String::new());
                             }
                             Err(err) => {
                                 let _: bool =
-                                    st_send.get_signal_status_notice().set_if_changed(err);
+                                st_send.get_signal_status_notice().set_if_changed(err);
                             }
                         }
                     }
@@ -7587,7 +7659,7 @@ fn mount_distributed_signal_section(state: &AgentClientState, tokens: ThemeToken
                 let desc_str: String =
                     format!("{} · {}", prof.get_server_url(), prof.get_role().as_str());
                 let st_reconn: AgentClientState = st_live.clone();
-                let reconn_id: String = net_id;
+                let reconn_id: String = net_id.clone();
                 let reconn_btn: NodeId = view! {
                     EuvButton {
                         label: t(cur_loc, I18N_KEY_SIGNAL_BTN_RECONNECT).to_string()
@@ -7597,9 +7669,35 @@ fn mount_distributed_signal_section(state: &AgentClientState, tokens: ThemeToken
                         on_click: move |_: &Event| {
                             if let Err(err) = st_reconn.reconnect_saved_signal_network(&reconn_id) {
                                 let _: bool =
-                                    st_reconn.get_signal_status_notice().set_if_changed(err);
+                                st_reconn.get_signal_status_notice().set_if_changed(err);
                             }
                         }
+                    }
+                };
+                let st_rm_sig: AgentClientState = st_live.clone();
+                let rm_sig_id: String = net_id;
+                let rm_sig_btn: NodeId = view! {
+                    EuvButton {
+                        label: t(cur_loc, I18N_KEY_PLUGINS_BTN_REMOVE).to_string()
+                        tokens: live_tok
+                        outline()
+                        small()
+                        on_click: move |_: &Event| {
+                            let _: bool = st_rm_sig.remove_saved_signal_network(&rm_sig_id);
+                        }
+                    }
+                };
+                let saved_actions_style: Style = style! {
+                    Flex::Direction(FlexDirection::Row)
+                    Flex::AlignItems(AlignItems::Center)
+                    Space::Gap(Length::Number(SPACE_XS))
+                    Flex::Shrink(FlexFactor::None)
+                };
+                let saved_actions_row: NodeId = view! {
+                    row {
+                        style: saved_actions_style
+                        { reconn_btn }
+                        { rm_sig_btn }
                     }
                 };
                 let row_no_shrink: Style = settings_no_shrink_style();
@@ -7607,7 +7705,7 @@ fn mount_distributed_signal_section(state: &AgentClientState, tokens: ThemeToken
                     EuvSettingRow {
                         title: title_str
                         description: desc_str
-                        control: reconn_btn
+                        control: saved_actions_row
                         divider: true
                         tokens: live_tok
                         style: row_no_shrink
@@ -8157,7 +8255,12 @@ pub(crate) fn render_settings_modal_body(state: &AgentClientState, tokens: Theme
                 Flex::Shrink(FlexFactor::None)
                 Flex::Direction(FlexDirection::Column)
                 Space::Gap(Length::Number(4.0))
-                Space::Padding(Edges::all(SPACE_XS))
+                Space::Padding(Edges::new(
+                    SPACE_XS,
+                    DESKTOP_SCROLLBAR_GUTTER_PX,
+                    SPACE_XS,
+                    SPACE_XS,
+                ))
                 Paint::Background(cur_tok.get_palette().get_secondary())
                 Paint::Border(Border::new(
                     cur_tok.get_geometry().get_border_width(),
@@ -8175,7 +8278,7 @@ pub(crate) fn render_settings_modal_body(state: &AgentClientState, tokens: Theme
                 Height::Size(Length::Percent(100.0))
                 Height::Min(Length::Number(0.0))
                 Flex::Direction(FlexDirection::Column)
-                Space::Padding(Edges::new(0.0, 2.0, SPACE_SM, 0.0))
+                Space::Padding(Edges::new(0.0, DESKTOP_SCROLLBAR_GUTTER_PX, SPACE_SM, 0.0))
                 Layout::Overflow(Overflow::Scroll)
                 Interact::StopScroll(Toggle::On)
             };
@@ -8240,13 +8343,18 @@ pub(crate) fn render_settings_modal_body(state: &AgentClientState, tokens: Theme
             Flex::Direction(FlexDirection::Column)
             Flex::Shrink(FlexFactor::None)
         };
+        let mob_scroll_right_gutter: f32 = if st_layout.active_device_platform().is_mobile() {
+            0.0
+        } else {
+            DESKTOP_SCROLLBAR_GUTTER_PX
+        };
         let mobile_content_scroll_style: Style = style! {
             Width::Size(Length::Percent(100.0))
             Flex::Grow(FlexFactor::One)
             Flex::Shrink(FlexFactor::One)
             Height::Min(Length::Number(0.0))
             Flex::Direction(FlexDirection::Column)
-            Space::Padding(Edges::new(0.0, 0.0, SPACE_SM, 0.0))
+            Space::Padding(Edges::new(0.0, mob_scroll_right_gutter, SPACE_SM, 0.0))
             Layout::Overflow(Overflow::Scroll)
             Interact::StopScroll(Toggle::On)
         };

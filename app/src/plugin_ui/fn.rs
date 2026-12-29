@@ -2460,7 +2460,10 @@ fn mount_minimal_computer_use_view(
                 outline()
                 small()
                 on_click: move |_: &Event| {
-                    let _: Result<(), String> = st_perm.open_external_url(PUI_CU_MACOS_A11Y_URL);
+                    let status: ComputerUsePermissionStatus =
+                    ComputerUsePlugin::request_permissions();
+                    let url: &str = ComputerUsePlugin::recommended_settings_url(status);
+                    let _: Result<(), String> = st_perm.open_external_url(url);
                 }
             }
         };

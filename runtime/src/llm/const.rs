@@ -380,6 +380,12 @@ pub const JKEY_MESSAGES: &str = "messages";
 /// JSON key `max_tokens`.
 pub const JKEY_MAX_TOKENS: &str = "max_tokens";
 
+/// JSON key `max_completion_tokens`.
+pub const JKEY_MAX_COMPLETION_TOKENS: &str = "max_completion_tokens";
+
+/// Maximum sequential HTTP 400/422 parameter-compatibility fallback mutations per provider step.
+pub const LLM_COMPAT_MAX_MUTATIONS: usize = 3;
+
 /// JSON key `temperature`.
 pub const JKEY_TEMPERATURE: &str = "temperature";
 
@@ -1973,16 +1979,13 @@ pub(crate) const CACHE_KEY_SEP_THREAD: &[u8] = b"\x1c";
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const CACHE_PREFIX_BREAK_ALIGN_SLACK_TOKENS: u64 = 256;
 
-/// Lowercase HTTP 400 status substring matched when detecting rejected `prompt_cache_key` payloads.
-#[cfg(not(target_arch = "wasm32"))]
+/// Lowercase HTTP 400 status substring matched when detecting rejected parameter payloads.
 pub(crate) const HTTP_STATUS_400_MARKER: &str = "http 400";
 
-/// Lowercase HTTP 422 status substring matched when detecting rejected `prompt_cache_key` payloads.
-#[cfg(not(target_arch = "wasm32"))]
+/// Lowercase HTTP 422 status substring matched when detecting rejected parameter payloads.
 pub(crate) const HTTP_STATUS_422_MARKER: &str = "http 422";
 
 /// Lowercase error fragments indicating an upstream rejected `prompt_cache_key` as an unsupported field.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PROMPT_CACHE_KEY_REJECT_MARKERS: [&str; 10] = [
     "unknown",
     "unrecognized",
@@ -1995,6 +1998,54 @@ pub(crate) const PROMPT_CACHE_KEY_REJECT_MARKERS: [&str; 10] = [
     "additional properties",
     "not allowed",
 ];
+
+/// Lowercase error fragments indicating an upstream rejected a generation parameter or its value.
+pub(crate) const LLM_PARAM_REJECT_MARKERS: [&str; 14] = [
+    "unknown",
+    "unrecognized",
+    "unexpected",
+    "unsupported",
+    "not supported",
+    "does not support",
+    "only the default",
+    "extra_forbidden",
+    "extra inputs",
+    "invalid",
+    "not permitted",
+    "additional properties",
+    "not allowed",
+    "use '",
+];
+
+/// Lowercase exact model identifier for OpenAI `gpt-5`.
+pub(crate) const OPENAI_MODEL_GPT5_EXACT: &str = "gpt-5";
+
+/// Lowercase hyphen-delimited prefix for OpenAI `gpt-5-*` models.
+pub(crate) const OPENAI_MODEL_GPT5_DASH_PREFIX: &str = "gpt-5-";
+
+/// Lowercase dot-delimited prefix for OpenAI `gpt-5.*` models.
+pub(crate) const OPENAI_MODEL_GPT5_DOT_PREFIX: &str = "gpt-5.";
+
+/// Lowercase exact model identifier for OpenAI `o1`.
+pub(crate) const OPENAI_MODEL_O1_EXACT: &str = "o1";
+
+/// Lowercase hyphen-delimited prefix for OpenAI `o1-*` models.
+pub(crate) const OPENAI_MODEL_O1_DASH_PREFIX: &str = "o1-";
+
+/// Lowercase exact model identifier for OpenAI `o3`.
+pub(crate) const OPENAI_MODEL_O3_EXACT: &str = "o3";
+
+/// Lowercase hyphen-delimited prefix for OpenAI `o3-*` models.
+pub(crate) const OPENAI_MODEL_O3_DASH_PREFIX: &str = "o3-";
+
+/// Lowercase exact model identifier for OpenAI `o4`.
+pub(crate) const OPENAI_MODEL_O4_EXACT: &str = "o4";
+
+/// Lowercase hyphen-delimited prefix for OpenAI `o4-*` models.
+pub(crate) const OPENAI_MODEL_O4_DASH_PREFIX: &str = "o4-";
+
+/// Lowercase hyphen-delimited prefix for OpenAI `codex-*` models.
+pub(crate) const OPENAI_MODEL_CODEX_PREFIX: &str = "codex-";
 
 /// Prefix tagging concise grounded-memory context notes emitted strictly for verified `Grounded` verdicts.
 pub(crate) const GROUNDED_MEMORY_NOTE_PREFIX: &str = "[Grounded Memory]";

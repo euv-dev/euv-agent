@@ -260,9 +260,22 @@ impl PeerBridgeServer {
         } else {
             *local_addr
         };
-        let _: Result<TcpStream, io::Error> = TcpStream::connect(wake_addr);
+        let wake_ok: bool = TcpStream::connect_timeout(
+            &wake_addr,
+            Duration::from_millis(BRIDGE_STOP_WAKE_TIMEOUT_MS),
+        )
+        .is_ok();
         if let Some(handle) = thread_handle.take() {
-            let _: Result<(), Box<dyn Any + Send>> = handle.join();
+            if wake_ok {
+                let deadline: Instant =
+                    Instant::now() + Duration::from_millis(BRIDGE_STOP_JOIN_TIMEOUT_MS);
+                while !handle.is_finished() && Instant::now() < deadline {
+                    sleep(Duration::from_millis(BRIDGE_STOP_JOIN_STEP_MS));
+                }
+            }
+            if handle.is_finished() {
+                let _: Result<(), Box<dyn Any + Send>> = handle.join();
+            }
         }
     }
 }
@@ -437,37 +450,38 @@ impl PeerBridgeClient {
     /// - `Result<AgentRpcResponse, String>` - Decoded peer response or network/decode error.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn call(&self, request: &AgentRpcRequest) -> Result<AgentRpcResponse, String> {
-        let authority: String = parse_peer_authority(self.get_endpoint_url())?;
         let body: Vec<u8> = to_vec(request).map_err(|err: Error| format!("encode error: {err}"))?;
-        let connect_timeout: Duration = Duration::from_secs(BRIDGE_CONNECT_TIMEOUT_SECS);
-        let addrs: Vec<SocketAddr> = authority
-            .to_socket_addrs()
-            .map_err(|err: io::Error| format!("resolve `{authority}` failed: {err}"))?
-            .collect();
-        let mut stream_opt: Option<TcpStream> = None;
-        let mut last_err: Option<io::Error> = None;
-        for addr in addrs.iter() {
-            match TcpStream::connect_timeout(addr, connect_timeout) {
-                Ok(connected) => {
-                    stream_opt = Some(connected);
-                    break;
-                }
-                Err(err) => {
-                    last_err = Some(err);
-                }
+        let timeout_secs: u64 = rpc_io_timeout_secs(request);
+        if self
+            .get_endpoint_url()
+            .trim()
+            .to_ascii_lowercase()
+            .starts_with(HTTPS_SCHEME_PREFIX)
+        {
+            let url: String = self.build_target_url(RPC_HTTP_PATH);
+            let client: HttpClient = build_bridge_http_client(timeout_secs);
+            let mut req: RequestBuilder = client.post(&url);
+            self.apply_auth_headers(&mut req);
+            let _: &mut RequestBuilder = req.body(body);
+            let resp: HttpResponse = req
+                .send()
+                .map_err(|err: RequestError| format!("peer RPC `{url}` failed: {err:?}"))?;
+            let status_code: u16 = u16::try_from(resp.get_status_code()).unwrap_or(0);
+            if status_code == 401 {
+                return Err(ERR_INVALID_PAIRING_TOKEN.to_string());
             }
+            if !(200..300).contains(&status_code) {
+                let detail: String = String::from_utf8_lossy(resp.bytes()).into_owned();
+                return Err(format!("peer RPC failed with HTTP {status_code}: {detail}"));
+            }
+            return from_slice(resp.bytes())
+                .map_err(|err: Error| format!("decode response error: {err}"));
         }
-        let mut stream: TcpStream = match stream_opt {
-            Some(connected) => connected,
-            None => {
-                let detail: String = last_err
-                    .map(|err: io::Error| err.to_string())
-                    .unwrap_or_else(|| "no resolved socket address".to_string());
-                return Err(format!("connect `{authority}` failed: {detail}"));
-            }
-        };
+        let authority: String = parse_peer_authority(self.get_endpoint_url())?;
+        let connect_timeout: Duration = Duration::from_secs(BRIDGE_CONNECT_TIMEOUT_SECS);
+        let mut stream: TcpStream = connect_peer_tcp(&authority, connect_timeout)?;
         let _: Result<(), io::Error> = stream.set_nodelay(true);
-        let timeout: Duration = Duration::from_secs(BRIDGE_IO_TIMEOUT_SECS);
+        let timeout: Duration = Duration::from_secs(timeout_secs);
         let _: Result<(), io::Error> = stream.set_read_timeout(Some(timeout));
         let _: Result<(), io::Error> = stream.set_write_timeout(Some(timeout));
         let token: &str = self.get_auth_token();
@@ -492,9 +506,18 @@ impl PeerBridgeClient {
         else {
             return Err(ERR_MALFORMED_HTTP_RESPONSE.to_string());
         };
+        let status_code: u16 = parse_http_status_code(&response_bytes[..sep_idx])
+            .ok_or_else(|| ERR_MALFORMED_HTTP_RESPONSE.to_string())?;
         let resp_body: &[u8] = response_bytes
             .get(sep_idx + HTTP_HEADER_SEP.len()..)
             .unwrap_or(&[]);
+        if status_code == 401 {
+            return Err(ERR_INVALID_PAIRING_TOKEN.to_string());
+        }
+        if !(200..300).contains(&status_code) {
+            let detail: String = String::from_utf8_lossy(resp_body).into_owned();
+            return Err(format!("peer RPC failed with HTTP {status_code}: {detail}"));
+        }
         from_slice(resp_body).map_err(|err: Error| format!("decode response error: {err}"))
     }
 
@@ -784,8 +807,8 @@ impl PeerBridgeClient {
         let authority: String = parse_peer_authority(self.get_endpoint_url())?;
         let body: Vec<u8> = to_vec(req)
             .map_err(|err: Error| format!("encode remote chat request failed: {err}"))?;
-        let mut stream: TcpStream = TcpStream::connect(&authority)
-            .map_err(|err: io::Error| format!("connect `{authority}` failed: {err}"))?;
+        let connect_timeout: Duration = Duration::from_secs(BRIDGE_CONNECT_TIMEOUT_SECS);
+        let mut stream: TcpStream = connect_peer_tcp(&authority, connect_timeout)?;
         let _: Result<(), io::Error> = stream.set_nodelay(true);
         let _: Result<(), io::Error> =
             stream.set_write_timeout(Some(Duration::from_secs(BRIDGE_IO_TIMEOUT_SECS)));

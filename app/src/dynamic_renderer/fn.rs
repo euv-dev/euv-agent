@@ -1166,6 +1166,7 @@ pub(crate) fn render_pending_approval_dock(
         if has_initial { Layout::Display(Display::Flex) } else { Layout::Display(Display::None) }
         Flex::Direction(FlexDirection::Column)
         Space::Gap(Length::Number(SPACE_XS))
+        Space::Padding(Edges::new(0.0, DESKTOP_SCROLLBAR_GUTTER_PX, 0.0, 0.0))
         Layout::Overflow(Overflow::Scroll)
         Flex::Shrink(FlexFactor::None)
     };
@@ -2903,6 +2904,7 @@ fn mount_euv_dynamic_node(
                 Height::Max(Length::Number(max_h))
                 Flex::Direction(FlexDirection::Column)
                 Space::Gap(Length::Number(SPACE_XS))
+                Space::Padding(Edges::new(0.0, DESKTOP_SCROLLBAR_GUTTER_PX, 0.0, 0.0))
                 Layout::Overflow(Overflow::Scroll)
                 Flex::Shrink(FlexFactor::None)
             };

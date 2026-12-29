@@ -163,3 +163,17 @@ where
     /// Maximum continuous idle duration tolerated without receiving any response bytes.
     pub(crate) idle_timeout: Duration,
 }
+
+/// Cached per-`(base_url, wire_api, model_id)` parameter-compatibility overrides learned from upstream HTTP 400/422 responses.
+#[derive(Clone, Copy, Data, Debug, Default, Eq, PartialEq)]
+pub(crate) struct ProviderParamCompatFlags {
+    /// Whether upstream requires `max_completion_tokens` instead of `max_tokens`.
+    #[get(type(copy))]
+    pub(crate) force_max_completion_tokens: bool,
+    /// Whether upstream rejects `max_completion_tokens` and requires legacy `max_tokens`.
+    #[get(type(copy))]
+    pub(crate) force_max_tokens: bool,
+    /// Whether upstream rejects custom `temperature` values and requires omitting `temperature`.
+    #[get(type(copy))]
+    pub(crate) omit_temperature: bool,
+}

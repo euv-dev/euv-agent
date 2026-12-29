@@ -57,11 +57,8 @@ fn bidirectional_pc_and_mobile_interop_runs_commands_edits_and_clones_both_ways(
     .unwrap();
     let bad_client: PeerBridgeClient =
         PeerBridgeClient::new(pc_server.endpoint_url(), "wrong-secret".to_string());
-    let unauth_resp: AgentRpcResponse = bad_client.call(&AgentRpcRequest::Ping).unwrap();
-    match unauth_resp {
-        AgentRpcResponse::Error { code, .. } => assert_eq!(code, RPC_ERR_UNAUTHORIZED),
-        other => panic!("expected unauthorized error, got {other:?}"),
-    }
+    let unauth_err: String = bad_client.call(&AgentRpcRequest::Ping).unwrap_err();
+    assert_eq!(unauth_err, ERR_INVALID_PAIRING_TOKEN);
     let mobile_to_pc: PeerBridgeClient =
         PeerBridgeClient::new(pc_server.endpoint_url(), "pair-secret".to_string());
     let pc_tree: AgentRpcResponse = mobile_to_pc

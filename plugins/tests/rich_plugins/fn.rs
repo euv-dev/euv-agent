@@ -1027,7 +1027,7 @@ fn computer_use_snapshot_cache_diff_compact_tree_zoom_safety_and_batch_work() {
     assert!(diff_1.get_entries().is_empty());
     assert_eq!(
         cache.resolve_ref_selector(42, "editor", "e1"),
-        Some("button[name='Save\\'s Draft']".to_string())
+        Some("button[name=\"Save's Draft\"]".to_string())
     );
     assert_eq!(
         cache.resolve_ref_selector(42, "editor", "E3"),
@@ -1856,6 +1856,355 @@ fn replay_schedules_deepsearch_and_permissions_usage_and_error_paths() {
     assert_eq!(
         mode_unknown.i18n_key_ref(),
         Some(I18N_PLUGIN_REPLY_PERM_UNKNOWN)
+    );
+    let _: Result<(), io::Error> = fs::remove_dir_all(&tmp);
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+#[test]
+fn computer_use_preserves_macos27_device_control_and_screen_recording_instructions() {
+    let macos27_err: xa11y::Error = xa11y::Error::PermissionDenied {
+        instructions: "Enable Accessibility in System Settings → Privacy & Security → Device Control and Data Access".to_string(),
+    };
+    let macos27_msg: String = ComputerUsePlugin::format_xa11y_error("ctx", &macos27_err);
+    assert!(
+        macos27_msg.contains("Device Control and Data Access"),
+        "expected macOS 27 pane instructions to be preserved, got: {macos27_msg}"
+    );
+    let screen_rec_err: xa11y::Error = xa11y::Error::PermissionDenied {
+        instructions: "Enable Screen Recording in System Settings → Privacy & Security → Screen & System Audio Recording, then restart this process.".to_string(),
+    };
+    let screen_rec_msg: String = ComputerUsePlugin::format_xa11y_error("ctx", &screen_rec_err);
+    assert!(
+        screen_rec_msg.contains("Screen & System Audio Recording"),
+        "expected Screen & System Audio Recording instructions to be preserved, got: {screen_rec_msg}"
+    );
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+#[test]
+fn computer_use_compact_nodes_emit_snake_case_quote_safe_xa11y_selectors() {
+    let mut cache: ComputerUseSnapshotCache = ComputerUseSnapshotCache::default();
+    let raw_nodes: Vec<ComputerUseNodeInfo> = vec![
+        ComputerUseNodeInfo::new(
+            0,
+            "TextField".to_string(),
+            "Don't Save".to_string(),
+            String::new(),
+            vec!["focus".to_string()],
+            Vec::new(),
+        ),
+        ComputerUseNodeInfo::new(
+            1,
+            "CheckBox".to_string(),
+            "Enable \"Pro\"".to_string(),
+            String::new(),
+            vec!["toggle".to_string()],
+            Vec::new(),
+        ),
+        ComputerUseNodeInfo::new(
+            1,
+            "MenuItem".to_string(),
+            "Mix 'single' and \"double\"".to_string(),
+            String::new(),
+            vec!["press".to_string()],
+            Vec::new(),
+        ),
+        ComputerUseNodeInfo::new(
+            1,
+            "StaticText".to_string(),
+            "Ready".to_string(),
+            String::new(),
+            Vec::new(),
+            Vec::new(),
+        ),
+    ];
+    let (compact, _): (Vec<ComputerUseCompactNode>, ComputerUseSemanticDiff) =
+        cache.update_and_diff(42, "Finder", &raw_nodes, 32);
+    assert_eq!(compact[0].get_role(), "text_field");
+    assert_eq!(compact[1].get_role(), "check_box");
+    assert_eq!(compact[2].get_role(), "menu_item");
+    assert_eq!(compact[3].get_role(), "static_text");
+    assert_eq!(compact[0].to_selector(), "text_field[name=\"Don't Save\"]");
+    for node in compact.iter() {
+        let sel: String = node.to_selector();
+        assert!(
+            Selector::parse(&sel).is_ok(),
+            "generated selector `{sel}` must parse under xa11y"
+        );
+    }
+}
+
+#[test]
+fn computer_use_snapshot_cache_resolves_ref_when_app_name_or_pid_omitted() {
+    let mut cache: ComputerUseSnapshotCache = ComputerUseSnapshotCache::default();
+    let nodes: Vec<ComputerUseNodeInfo> = vec![ComputerUseNodeInfo::new(
+        0,
+        "Button".to_string(),
+        "Continue".to_string(),
+        String::new(),
+        vec!["press".to_string()],
+        Vec::new(),
+    )];
+    let (compact, _): (Vec<ComputerUseCompactNode>, ComputerUseSemanticDiff) =
+        cache.update_and_diff(42, "Finder", &nodes, 32);
+    let ref_id: &str = compact[0].get_ref_id().as_str();
+    assert!(cache.resolve_ref_node(0, "", ref_id).is_some());
+    assert!(cache.resolve_ref_node(0, "Finder", ref_id).is_some());
+    assert!(cache.resolve_ref_node(42, "", ref_id).is_some());
+    assert!(cache.resolve_ref_node(999, "Finder", ref_id).is_none());
+    let (compact_zero, _): (Vec<ComputerUseCompactNode>, ComputerUseSemanticDiff) =
+        cache.update_and_diff(0, "Notes", &nodes, 32);
+    assert!(
+        cache
+            .resolve_ref_node(777, "Notes", compact_zero[0].get_ref_id())
+            .is_some()
+    );
+}
+
+#[test]
+fn computer_use_permission_helpers_app_matching_and_lock_free_dispatch_work() {
+    assert_eq!(parse_macos_major_version("27.3.1"), 27);
+    assert_eq!(parse_macos_major_version("15.4"), 15);
+    assert_eq!(parse_macos_major_version("invalid"), 0);
+    let missing_ax: ComputerUsePermissionStatus =
+        ComputerUsePermissionStatus::new(false, false, true, 27);
+    assert_eq!(
+        ComputerUsePlugin::recommended_settings_url(missing_ax),
+        CU_MACOS_URL_ACCESSIBILITY
+    );
+    let ax_report: ComputerUseReport = format_permission_status_report(missing_ax);
+    assert!(!ax_report.get_ok());
+    assert!(
+        ax_report
+            .get_summary()
+            .contains("Device Control and Data Access")
+    );
+    assert!(
+        ax_report
+            .get_summary()
+            .contains("Screen & System Audio Recording")
+    );
+    let missing_sr: ComputerUsePermissionStatus =
+        ComputerUsePermissionStatus::new(true, false, true, 27);
+    assert_eq!(
+        ComputerUsePlugin::recommended_settings_url(missing_sr),
+        CU_MACOS_URL_SCREEN_CAPTURE
+    );
+    let legacy_missing_ax: ComputerUsePermissionStatus =
+        ComputerUsePermissionStatus::new(false, true, false, 15);
+    let legacy_report: ComputerUseReport = format_permission_status_report(legacy_missing_ax);
+    assert!(!legacy_report.get_ok());
+    assert!(
+        legacy_report
+            .get_summary()
+            .contains("Privacy & Security -> Accessibility")
+    );
+    let ready: ComputerUsePermissionStatus = ComputerUsePermissionStatus::new(true, true, true, 27);
+    assert_eq!(
+        ComputerUsePlugin::recommended_settings_url(ready),
+        CU_MACOS_URL_ACCESSIBILITY
+    );
+    assert!(format_permission_status_report(ready).get_ok());
+    let apps: Vec<String> = vec![
+        "Finder".to_string(),
+        "Google Chrome".to_string(),
+        "Visual Studio Code".to_string(),
+    ];
+    assert_eq!(select_app_name_match(&apps, "finder"), Some(0));
+    assert_eq!(select_app_name_match(&apps, "chrome"), Some(1));
+    assert_eq!(select_app_name_match(&apps, "Studio"), Some(2));
+    assert_eq!(select_app_name_match(&apps, "  "), None);
+    assert_eq!(select_app_name_match(&apps, "Nonexistent"), None);
+    assert_eq!(normalize_cu_role_name("AXButton"), "AXButton");
+    assert_eq!(normalize_cu_role_name("scroll_bar"), "scroll_bar");
+    assert_eq!(normalize_cu_role_name(""), "");
+    assert_eq!(build_cu_selector("Button", ""), "button");
+    assert!(ComputerUsePlugin::is_computer_use_tool(
+        TOOL_COMPUTER_USE_LIST_APPS
+    ));
+    assert!(ComputerUsePlugin::is_computer_use_tool(
+        TOOL_COMPUTER_BATCH_ALIAS
+    ));
+    assert!(!ComputerUsePlugin::is_computer_use_tool("shell_exec"));
+    let perm_cmd: PluginCommandRequest = PluginCommandRequest::new(
+        CMD_COMPUTER_USE.to_string(),
+        "permissions".to_string(),
+        "/computer permissions".to_string(),
+    );
+    let perm_res: PluginCommandResult =
+        ComputerUsePlugin::execute_command(&perm_cmd, PermissionMode::AutoSafe).unwrap();
+    assert_eq!(perm_res.focus_view_id_ref(), Some(VIEW_ID_COMPUTER_USE));
+    let zoom_req: PluginToolCallRequest = PluginToolCallRequest::new(
+        TOOL_COMPUTER_USE_ZOOM.to_string(),
+        r#"{"x":10,"y":20,"width":100,"height":80,"frame_width":1000,"frame_height":800,"scale":2}"#
+            .to_string(),
+    );
+    let zoom_res: PluginToolCallResult =
+        ComputerUsePlugin::execute_tool_lock_free(&zoom_req, PermissionMode::AutoSafe).unwrap();
+    assert!(zoom_res.get_ok());
+    let tmp: PathBuf = make_rich_tmp_dir("euv-plugins-cu-lockfree");
+    let mut reg: PluginRegistry = create_rich_registry(&tmp, &tmp);
+    assert_eq!(
+        reg.prepare_lock_free_plugin_tool(&zoom_req, PLUGIN_ID_BUILTIN_COMPUTER_USE)
+            .unwrap(),
+        Some(PermissionMode::AskAlways)
+    );
+    reg.disable_plugin(PLUGIN_ID_BUILTIN_COMPUTER_USE).unwrap();
+    assert_eq!(
+        reg.prepare_lock_free_plugin_tool(&zoom_req, PLUGIN_ID_BUILTIN_COMPUTER_USE)
+            .unwrap(),
+        None
+    );
+    let perm_status: ComputerUsePermissionStatus = ComputerUsePlugin::permission_status();
+    let _: &'static str = recommended_macos_settings_url(perm_status);
+    let mut ready_status: ComputerUsePermissionStatus =
+        ComputerUsePermissionStatus::new(true, true, true, 27);
+    let ready_rep: ComputerUseReport = format_permission_status_report(ready_status);
+    assert!(ready_rep.get_ok());
+    let _: &mut ComputerUsePermissionStatus = ready_status.set_accessibility_trusted(false);
+    assert!(!format_permission_status_report(ready_status).get_ok());
+    let legacy_missing: ComputerUsePermissionStatus =
+        ComputerUsePermissionStatus::new(false, true, false, 15);
+    assert!(!format_permission_status_report(legacy_missing).get_ok());
+    let sr_only_missing: ComputerUsePermissionStatus =
+        ComputerUsePermissionStatus::new(true, false, true, 27);
+    assert_eq!(
+        recommended_macos_settings_url(sr_only_missing),
+        CU_MACOS_URL_SCREEN_CAPTURE
+    );
+    assert_eq!(
+        build_cu_selector("Button", "Save \"Now\" and 'Later'"),
+        "button[name*='Later']"
+    );
+    assert_eq!(build_cu_selector("Button", "\"'\""), "button");
+    assert_eq!(
+        build_cu_selector("TextField", "Search"),
+        "text_field[name='Search']"
+    );
+    let help_cmd: PluginCommandRequest = PluginCommandRequest::new(
+        CMD_COMPUTER_USE.to_string(),
+        "unknown-subcommand".to_string(),
+        "/computer unknown-subcommand".to_string(),
+    );
+    let help_res: PluginCommandResult =
+        ComputerUsePlugin::execute_command(&help_cmd, PermissionMode::AutoSafe).unwrap();
+    assert_eq!(help_res.focus_view_id_ref(), Some(VIEW_ID_COMPUTER_USE));
+    let find_missing: PluginToolCallResult = ComputerUsePlugin::execute_tool_lock_free(
+        &PluginToolCallRequest::new(
+            TOOL_COMPUTER_USE_FIND_ELEMENTS.to_string(),
+            "{}".to_string(),
+        ),
+        PermissionMode::AutoSafe,
+    )
+    .unwrap();
+    assert!(!find_missing.get_ok());
+    let act_missing_sel: PluginToolCallResult = ComputerUsePlugin::execute_tool_lock_free(
+        &PluginToolCallRequest::new(TOOL_COMPUTER_USE_ACT.to_string(), "{}".to_string()),
+        PermissionMode::AutoSafe,
+    )
+    .unwrap();
+    assert!(!act_missing_sel.get_ok());
+    let act_missing_action: PluginToolCallResult = ComputerUsePlugin::execute_tool_lock_free(
+        &PluginToolCallRequest::new(
+            TOOL_COMPUTER_USE_ACT.to_string(),
+            r#"{"selector":"button"}"#.to_string(),
+        ),
+        PermissionMode::AutoSafe,
+    )
+    .unwrap();
+    assert!(!act_missing_action.get_ok());
+    let act_bad_action: PluginToolCallResult = ComputerUsePlugin::execute_tool_lock_free(
+        &PluginToolCallRequest::new(
+            TOOL_COMPUTER_USE_ACT.to_string(),
+            r#"{"selector":"button","action":"teleport"}"#.to_string(),
+        ),
+        PermissionMode::AutoSafe,
+    )
+    .unwrap();
+    assert!(!act_bad_action.get_ok());
+    let batch_bad_json: PluginToolCallResult = ComputerUsePlugin::execute_tool_lock_free(
+        &PluginToolCallRequest::new(TOOL_COMPUTER_USE_BATCH.to_string(), "{bad".to_string()),
+        PermissionMode::AutoSafe,
+    )
+    .unwrap();
+    assert!(!batch_bad_json.get_ok());
+    let batch_empty: PluginToolCallResult = ComputerUsePlugin::execute_tool_lock_free(
+        &PluginToolCallRequest::new(
+            TOOL_COMPUTER_USE_BATCH.to_string(),
+            r#"{"steps":[]}"#.to_string(),
+        ),
+        PermissionMode::AutoSafe,
+    )
+    .unwrap();
+    assert!(!batch_empty.get_ok());
+    {
+        let mut shared_guard: MutexGuard<'_, ComputerUseSnapshotCache> =
+            lock_shared_computer_use_cache();
+        let _: (Vec<ComputerUseCompactNode>, ComputerUseSemanticDiff) = shared_guard
+            .update_and_diff(
+                4242,
+                "SecretBank",
+                &[ComputerUseNodeInfo::new(
+                    0,
+                    "button".to_string(),
+                    "Delete Everything".to_string(),
+                    String::new(),
+                    Vec::new(),
+                    Vec::new(),
+                )],
+                DEFAULT_CU_DIFF_MAX_LINES,
+            );
+    }
+    let act_ref_omitted_app: PluginToolCallResult = ComputerUsePlugin::execute_tool_lock_free(
+        &PluginToolCallRequest::new(
+            TOOL_COMPUTER_USE_ACT.to_string(),
+            r#"{"ref":"e1","action":"press"}"#.to_string(),
+        ),
+        PermissionMode::AutoSafe,
+    )
+    .unwrap();
+    assert!(!act_ref_omitted_app.get_ok());
+    let batch_ref_omitted_app: PluginToolCallResult = ComputerUsePlugin::execute_tool_lock_free(
+        &PluginToolCallRequest::new(
+            TOOL_COMPUTER_USE_BATCH.to_string(),
+            r#"{"steps":[{"ref":"e1","action":"press"}]}"#.to_string(),
+        ),
+        PermissionMode::PlanReadOnly,
+    )
+    .unwrap();
+    assert!(!batch_ref_omitted_app.get_ok());
+    let mut snap_cache: ComputerUseSnapshotCache = ComputerUseSnapshotCache::default();
+    let mut snap_rep: ComputerUseReport = ComputerUseReport::new(
+        true,
+        "test-backend".to_string(),
+        "DemoApp".to_string(),
+        "ok".to_string(),
+        Vec::new(),
+        vec![ComputerUseNodeInfo::new(
+            0,
+            "button".to_string(),
+            "Run".to_string(),
+            String::new(),
+            Vec::new(),
+            Vec::new(),
+        )],
+        false,
+    );
+    ComputerUsePlugin::apply_snapshot_diff_to_report(
+        &mut snap_rep,
+        &mut snap_cache,
+        Some(99),
+        16,
+        true,
+    );
+    assert!(!snap_rep.get_compact_tree().is_empty());
+    ComputerUsePlugin::apply_snapshot_diff_to_report(
+        &mut snap_rep,
+        &mut snap_cache,
+        Some(99),
+        16,
+        false,
     );
     let _: Result<(), io::Error> = fs::remove_dir_all(&tmp);
 }

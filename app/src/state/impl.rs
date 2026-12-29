@@ -535,23 +535,7 @@ impl AgentClientState {
         let parallel_reg: SharedPluginRegistry = Arc::clone(&plugin_registry);
         let parallel_dispatcher: SharedPluginDispatcher = Arc::new(
             move |req: &PluginToolCallRequest| -> Option<PluginToolCallResult> {
-                let prepared_opt: Option<PreparedExternalToolCall> = {
-                    let mut guard: RwLockWriteGuard<'_, PluginRegistry> =
-                        parallel_reg.blocking_write();
-                    match guard.prepare_parallel_external_tool(req) {
-                        Ok(Some(prepared)) => Some(prepared),
-                        Ok(None) => return guard.dispatch_tool_call(req),
-                        Err(denied) => return Some(denied),
-                    }
-                };
-                let prepared: PreparedExternalToolCall = prepared_opt?;
-                let outcome: PluginToolCallResult = prepared.execute(req.get_arguments_json());
-                {
-                    let mut guard: RwLockWriteGuard<'_, PluginRegistry> =
-                        parallel_reg.blocking_write();
-                    guard.finish_parallel_external_tool(prepared.get_plugin_id(), req, &outcome);
-                }
-                Some(outcome)
+                dispatch_registry_tool_call(&parallel_reg, req)
             },
         );
         engine.set_parallel_plugin_dispatcher(Some(parallel_dispatcher));
@@ -918,8 +902,10 @@ impl AgentClientState {
             .to_string();
         let initial_updater_dir: PathBuf =
             resolve_agent_updates_dir(Path::new(&initial_data_dir_display));
+        let mut guest_cfg: GuestRuntimeConfig = GuestRuntimeConfig::default();
+        let _: &mut GuestRuntimeConfig = guest_cfg.set_auto_rollback(false);
         let guest_hot_swap: GuestHotSwapManagerSlot = Rc::new(RefCell::new(
-            GuestHotSwapManager::new(GuestRuntimeConfig::default())
+            GuestHotSwapManager::new(guest_cfg)
                 .with_persistence(GuestPersistenceStore::new(initial_updater_dir)),
         ));
         let mut release_ctrl: ReleaseUpdateController =
@@ -940,24 +926,60 @@ impl AgentClientState {
                 )
             },
         )));
-        let initial_signal_saved_networks: Vec<SavedSignalNetworkProfile> = {
+        let (initial_signal_saved_networks, initial_signal_device_id): (
+            Vec<SavedSignalNetworkProfile>,
+            String,
+        ) = {
             #[cfg(not(target_arch = "wasm32"))]
             {
                 let sig_path: PathBuf = {
                     let paths_ref: Ref<'_, PersistentStoragePaths> = persistent_paths.borrow();
                     resolve_signal_store_path(&paths_ref.client_config_path)
                 };
-                SignalMeshClient::load_signal_networks(&sig_path)
-                    .get_networks()
-                    .clone()
+                let loaded_sig: SignalNetworkStore =
+                    SignalMeshClient::load_signal_networks(&sig_path);
+                let stored_dev_id: String = if !loaded_sig.get_device_id().trim().is_empty() {
+                    loaded_sig.get_device_id().trim().to_string()
+                } else {
+                    loaded_sig
+                        .get_networks()
+                        .iter()
+                        .find_map(|prof: &SavedSignalNetworkProfile| {
+                            let id: &str = prof.get_device_id().trim();
+                            if id.is_empty() {
+                                None
+                            } else {
+                                Some(id.to_string())
+                            }
+                        })
+                        .unwrap_or_default()
+                };
+                (loaded_sig.get_networks().clone(), stored_dev_id)
             }
             #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
             {
-                web_load_signal_network_store().get_networks().clone()
+                let loaded_sig: SignalNetworkStore = web_load_signal_network_store();
+                let stored_dev_id: String = if !loaded_sig.get_device_id().trim().is_empty() {
+                    loaded_sig.get_device_id().trim().to_string()
+                } else {
+                    loaded_sig
+                        .get_networks()
+                        .iter()
+                        .find_map(|prof: &SavedSignalNetworkProfile| {
+                            let id: &str = prof.get_device_id().trim();
+                            if id.is_empty() {
+                                None
+                            } else {
+                                Some(id.to_string())
+                            }
+                        })
+                        .unwrap_or_default()
+                };
+                (loaded_sig.get_networks().clone(), stored_dev_id)
             }
             #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
             {
-                Vec::new()
+                (Vec::new(), String::new())
             }
         };
         let initial_signal_server_url: String = initial_prefs.get_signaling_server_url().clone();
@@ -1025,18 +1047,26 @@ impl AgentClientState {
             execution_target: Signal::new(ExecutionTarget::Local),
             host_bind_input: Signal::new(initial_peer_bind),
             host_bridge_url: Signal::new(STATUS_BRIDGE_STOPPED.to_string()),
-            peer_token_input: Signal::new(initial_peer_token),
+            peer_token_input: Signal::new(initial_peer_token.clone()),
+            remote_peer_token_input: Signal::new(initial_peer_token),
             peer_endpoint_input: Signal::new(initial_peer_endpoint),
             peer_connection: Signal::new(initial_peer),
+            remote_peer_connecting: Signal::new(false),
+            remote_peer_connect_error: Signal::new(String::new()),
             last_peer_event_seq: Signal::new(0),
             paired_pcs: Signal::new(initial_paired_pcs),
             remote_peer_health: Signal::new(BTreeMap::new()),
+            reconnecting_remote_pcs: Signal::new(BTreeSet::new()),
             #[cfg(not(target_arch = "wasm32"))]
             remote_mirror_tx,
             #[cfg(not(target_arch = "wasm32"))]
             remote_mirror_rx: Rc::new(RefCell::new(remote_mirror_rx_raw)),
             #[cfg(not(target_arch = "wasm32"))]
             remote_events_poll_rx: Rc::new(RefCell::new(None)),
+            #[cfg(not(target_arch = "wasm32"))]
+            remote_health_probe_rxs: Rc::new(RefCell::new(Vec::new())),
+            #[cfg(not(target_arch = "wasm32"))]
+            remote_async_rpc_rxs: Rc::new(RefCell::new(Vec::new())),
             #[cfg(not(target_arch = "wasm32"))]
             pending_computer_use_rx: Rc::new(RefCell::new(None)),
             active_thread_target: Signal::new(initial_active_thread_target),
@@ -1305,6 +1335,9 @@ impl AgentClientState {
             signal_self_role: Signal::new(SignalNodeRole::Agent),
             signal_topology: Signal::new(None),
             signal_saved_networks: Signal::new(initial_signal_saved_networks),
+            signal_device_id: Rc::new(RefCell::new(initial_signal_device_id)),
+            pending_signal_reconnect_net_id: Rc::new(RefCell::new(None)),
+            pending_signal_reconnect_fallback_used: Rc::new(Cell::new(false)),
             signal_relay_log: Signal::new(Vec::new()),
             signal_invite_qr_uri: Signal::new(String::new()),
             signal_invite_qr_matrix: Signal::new(None),
@@ -1415,7 +1448,7 @@ impl AgentClientState {
                 } = self;
                 *deferred_startup_rx.borrow_mut() = Some(rx);
             }
-            ResourceIsolationPool::global().submit(ResourcePriority::Background, move || {
+            ResourceIsolationPool::global().submit(ResourcePriority::Interactive, move || {
                 let reg_guard: RwLockReadGuard<'_, PluginRegistry> =
                     AgentSafeSync::rwlock_read(&registry_bg);
                 let _: usize = engine_bg.sync_registry_skill_packs(&reg_guard);
@@ -1484,6 +1517,11 @@ impl AgentClientState {
         let _: bool = self.poll_live_vision_capture();
         let _: bool = self.poll_async_workspace_tree_refresh();
         let _: bool = self.poll_remote_mirrored_turns();
+        let _: bool = self.poll_remote_health_probes();
+        let _: bool = self.poll_remote_async_rpcs();
+        if self.get_peer_connection().get_untracked().get_connected() {
+            let _: usize = self.poll_remote_events();
+        }
         let _: bool = self.poll_signal_mesh_events();
         let _: bool = self.poll_release_updater();
     }
@@ -1525,7 +1563,9 @@ impl AgentClientState {
             let Some(Ok(payload)) = outcome else {
                 return false;
             };
-            if self.get_engine().workspace_root() == payload.workspace_root {
+            if !self.is_active_target_remote()
+                && self.get_engine().workspace_root() == payload.workspace_root
+            {
                 let _: bool = self.get_workspace_tree().set(payload.tree);
                 let _: bool = self.get_git_statuses().set(payload.git_statuses);
                 let _: bool = self.get_progressive_state().set(payload.progressive);
@@ -4375,11 +4415,15 @@ impl AgentClientState {
                 let Self {
                     workspace_tree_refresh_rx,
                     remote_events_poll_rx,
+                    remote_health_probe_rxs,
+                    remote_async_rpc_rxs,
                     pending_computer_use_rx,
                     ..
                 } = self;
                 workspace_tree_refresh_rx.borrow().is_some()
                     || remote_events_poll_rx.borrow().is_some()
+                    || !remote_health_probe_rxs.borrow().is_empty()
+                    || !remote_async_rpc_rxs.borrow().is_empty()
                     || pending_computer_use_rx.borrow().is_some()
             }
             #[cfg(target_arch = "wasm32")]
@@ -4414,6 +4458,11 @@ impl AgentClientState {
             || self.schedule_engine().running_count() > 0
             || self.subagent_scheduler().active_task_count() > 0
             || self.get_peer_connection().get_untracked().get_connected()
+            || self.get_remote_peer_connecting().get_untracked()
+            || !self
+                .get_reconnecting_remote_pcs()
+                .get_untracked()
+                .is_empty()
             || self.has_active_signal_or_hot_update_work()
             || self.get_release_update_snapshot().get_untracked().is_busy()
     }
@@ -4520,6 +4569,21 @@ impl AgentClientState {
             changed = true;
         }
         if self.poll_live_vision_capture() {
+            changed = true;
+        }
+        if self.poll_async_workspace_tree_refresh() {
+            changed = true;
+        }
+        if self.poll_remote_mirrored_turns() {
+            changed = true;
+        }
+        if self.poll_remote_health_probes() {
+            changed = true;
+        }
+        if self.poll_remote_async_rpcs() {
+            changed = true;
+        }
+        if self.poll_signal_mesh_events() {
             changed = true;
         }
         if self.get_peer_connection().get_untracked().get_connected()
@@ -8252,12 +8316,14 @@ impl AgentClientState {
                 .try_with_ref_untracked(|atts: &Vec<LlmMediaAttachment>| {
                     atts.iter()
                         .map(|att: &LlmMediaAttachment| {
-                            let approx_bytes: usize = if att.is_image() {
+                            let approx_bytes: usize = if !att.get_base64_data().is_empty() {
                                 (att.get_base64_data().len() * 3) / 4
                             } else {
                                 att.get_text_extract().len()
                             };
-                            let size_label: String = if approx_bytes >= 1024 {
+                            let size_label: String = if approx_bytes >= 1024 * 1024 {
+                                format!("{:.1} MB", approx_bytes as f64 / (1024.0 * 1024.0))
+                            } else if approx_bytes >= 1024 {
                                 format!("{} KB", approx_bytes.div_ceil(1024))
                             } else {
                                 format!("{approx_bytes} B")
@@ -9047,13 +9113,62 @@ impl AgentClientState {
 
     /// Switches permission mode (including YOLO) on the active Local or Remote Peer target.
     ///
+    /// Returns `true` when the active conversation or legacy execution target points to a remote peer bridge.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` for a `RemotePc` thread or a connected legacy `ExecutionTarget::RemotePeer`.
+    #[must_use]
+    pub(crate) fn is_active_target_remote(&self) -> bool {
+        self.get_active_thread_target().get_untracked().is_remote()
+            || (self.get_execution_target().get_untracked() == ExecutionTarget::RemotePeer
+                && self.get_peer_connection().get_untracked().get_connected())
+    }
+
+    /// Resolves the active remote peer [`PeerBridgeClient`] and optional paired `pc_id` when the active target is remote.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<(Option<String>, PeerBridgeClient)>` - Remote peer client pair, or `None` when targeting local execution.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn active_remote_rpc_client(&self) -> Option<(Option<String>, PeerBridgeClient)> {
+        if let ThreadExecutionTarget::RemotePc { pc_id, .. } =
+            self.get_active_thread_target().get_untracked()
+        {
+            let peer: PairedPcProfile = self.find_paired_pc(&pc_id)?;
+            return Some((
+                Some(pc_id),
+                PeerBridgeClient::new(peer.get_endpoint_url().clone(), peer.get_token().clone()),
+            ));
+        }
+        if self.get_execution_target().get_untracked() == ExecutionTarget::RemotePeer {
+            let conn: PeerConnectionConfig = self.get_peer_connection().get_untracked();
+            if conn.get_connected() {
+                return Some((
+                    None,
+                    PeerBridgeClient::new(
+                        conn.get_endpoint_url().clone(),
+                        conn.get_auth_token().clone(),
+                    ),
+                ));
+            }
+        }
+        None
+    }
+
+    /// Applies a completed `SetPermissionMode` RPC response to local policy signals, status banner, and logs.
+    ///
     /// # Arguments
     ///
-    /// - `PermissionMode` - Next permission posture.
-    pub fn set_permission_mode(&self, mode: PermissionMode) {
-        let is_remote_thread: bool = self.get_active_thread_target().get_untracked().is_remote();
-        let resp: AgentRpcResponse =
-            self.dispatch_target_rpc(AgentRpcRequest::SetPermissionMode { mode });
+    /// - `PermissionMode` - Requested target permission mode.
+    /// - `bool` - Whether the originating thread targets a paired remote PC.
+    /// - `AgentRpcResponse` - Local or remote RPC response.
+    fn apply_set_permission_mode_response(
+        &self,
+        mode: PermissionMode,
+        is_remote_thread: bool,
+        resp: AgentRpcResponse,
+    ) {
         match resp {
             AgentRpcResponse::PermissionState(policy) => {
                 if !is_remote_thread {
@@ -9081,6 +9196,47 @@ impl AgentClientState {
             }
             _ => {}
         }
+    }
+
+    /// Updates execution permission mode on the active local or remote target, offloading remote RPCs off the UI thread.
+    ///
+    /// # Arguments
+    ///
+    /// - `PermissionMode` - Next permission posture.
+    pub fn set_permission_mode(&self, mode: PermissionMode) {
+        let is_remote_thread: bool = self.get_active_thread_target().get_untracked().is_remote();
+        #[cfg(not(target_arch = "wasm32"))]
+        if !self.is_headless_isolated()
+            && let Some((pc_id, client)) = self.active_remote_rpc_client()
+        {
+            let (tx, rx): (
+                Sender<RemoteAsyncRpcOutcome>,
+                Receiver<RemoteAsyncRpcOutcome>,
+            ) = channel();
+            {
+                let Self {
+                    remote_async_rpc_rxs,
+                    ..
+                } = self;
+                remote_async_rpc_rxs.borrow_mut().push(rx);
+            }
+            Context::notify_frame_needed();
+            let _: JoinHandle<()> = spawn(move || {
+                let outcome: Result<AgentRpcResponse, String> =
+                    client.call(&AgentRpcRequest::SetPermissionMode { mode });
+                let _: Result<(), SendError<RemoteAsyncRpcOutcome>> =
+                    tx.send(RemoteAsyncRpcOutcome::SetPermissionMode {
+                        mode,
+                        is_remote_thread,
+                        pc_id,
+                        outcome,
+                    });
+            });
+            return;
+        }
+        let resp: AgentRpcResponse =
+            self.dispatch_target_rpc(AgentRpcRequest::SetPermissionMode { mode });
+        self.apply_set_permission_mode_response(mode, is_remote_thread, resp);
     }
 
     /// Toggles YOLO mode on or off cleanly on the active target.
@@ -9995,7 +10151,7 @@ impl AgentClientState {
             }
             _ => {}
         }
-        if self.get_active_thread_target().get_untracked().is_remote() {
+        if self.is_active_target_remote() {
             let _: bool = self.get_git_statuses().set(BTreeMap::new());
         } else {
             let ws_root: PathBuf = self.get_engine().workspace_root();
@@ -10014,6 +10170,11 @@ impl AgentClientState {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let target: ThreadExecutionTarget = self.get_active_thread_target().get_untracked();
+            let exec_target: ExecutionTarget = self.get_execution_target().get_untracked();
+            let peer_conn: PeerConnectionConfig = self.get_peer_connection().get_untracked();
+            let legacy_remote_peer: bool = !target.is_remote()
+                && exec_target == ExecutionTarget::RemotePeer
+                && peer_conn.get_connected();
             let ws_root: PathBuf = self.get_engine().workspace_root();
             let engine_bg: AgentRuntimeEngine = self.get_engine().clone();
             let paired_pcs: Vec<PairedPcProfile> = self.get_paired_pcs().get_untracked();
@@ -10028,12 +10189,25 @@ impl AgentClientState {
                 } = self;
                 *workspace_tree_refresh_rx.borrow_mut() = Some(rx);
             }
+            Context::notify_frame_needed();
             let _: JoinHandle<()> = spawn(move || {
                 let req: AgentRpcRequest = AgentRpcRequest::ListDirectory {
                     path: String::new(),
                     max_depth: DEFAULT_TREE_MAX_DEPTH,
                 };
                 let (tree, error_message): (Option<FileTreeNode>, Option<String>) = match &target {
+                    ThreadExecutionTarget::Local if legacy_remote_peer => {
+                        let client: PeerBridgeClient = PeerBridgeClient::new(
+                            peer_conn.get_endpoint_url().clone(),
+                            peer_conn.get_auth_token().clone(),
+                        );
+                        match client.call(&req) {
+                            Ok(AgentRpcResponse::DirectoryTree(t)) => (Some(t), None),
+                            Ok(AgentRpcResponse::Error { message, .. }) => (None, Some(message)),
+                            Ok(_) => (None, None),
+                            Err(err) => (None, Some(err)),
+                        }
+                    }
                     ThreadExecutionTarget::Local => match engine_bg.dispatch_rpc(req) {
                         AgentRpcResponse::DirectoryTree(t) => (Some(t), None),
                         AgentRpcResponse::Error { message, .. } => (None, Some(message)),
@@ -10058,19 +10232,21 @@ impl AgentClientState {
                                     Err(err) => (None, Some(err)),
                                 }
                             }
-                            None => (None, Some("Paired remote PC not found".to_string())),
+                            None => (None, Some(ERR_PAIRED_PC_NOT_FOUND_EN.to_string())),
                         }
                     }
                 };
-                let git_statuses: BTreeMap<String, VscodeGitStatus> = if target.is_remote() {
-                    BTreeMap::new()
-                } else {
-                    Self::read_workspace_git_statuses(&ws_root)
-                };
+                let git_statuses: BTreeMap<String, VscodeGitStatus> =
+                    if target.is_remote() || legacy_remote_peer {
+                        BTreeMap::new()
+                    } else {
+                        Self::read_workspace_git_statuses(&ws_root)
+                    };
                 let _: Result<(), SendError<AsyncWorkspaceTreeRefresh>> =
                     tx.send(AsyncWorkspaceTreeRefresh {
                         workspace_root: ws_root,
                         execution_target: target,
+                        legacy_remote_peer,
                         tree,
                         git_statuses,
                         error_message,
@@ -10117,8 +10293,13 @@ impl AgentClientState {
                 return false;
             };
             let cur_target: ThreadExecutionTarget = self.get_active_thread_target().get_untracked();
+            let cur_legacy_remote: bool = !cur_target.is_remote()
+                && self.get_execution_target().get_untracked() == ExecutionTarget::RemotePeer
+                && self.get_peer_connection().get_untracked().get_connected();
             if cur_target != payload.execution_target
+                || cur_legacy_remote != payload.legacy_remote_peer
                 || (!cur_target.is_remote()
+                    && !cur_legacy_remote
                     && self.get_engine().workspace_root() != payload.workspace_root)
             {
                 return false;
@@ -10352,17 +10533,13 @@ impl AgentClientState {
     /// Loads and previews a source file from the active Local or Remote Peer target.
     ///
     /// # Arguments
+    /// Applies a completed `ReadFile` preview RPC response to the Code Viewer signals and overlay stack.
     ///
-    /// - `&str` - Workspace-relative file path.
-    pub fn open_file_preview(&self, rel_path: &str) {
-        let trimmed: &str = rel_path.trim();
-        if trimmed.is_empty() {
-            return;
-        }
-        let resp: AgentRpcResponse = self.dispatch_target_rpc(AgentRpcRequest::ReadFile {
-            path: trimmed.to_string(),
-            max_bytes: DEFAULT_MAX_PREVIEW_BYTES,
-        });
+    /// # Arguments
+    ///
+    /// - `&str` - Workspace-relative file path requested.
+    /// - `AgentRpcResponse` - Local or remote RPC response.
+    fn apply_open_file_preview_response(&self, trimmed: &str, resp: AgentRpcResponse) {
         match resp {
             AgentRpcResponse::FilePreview(preview) => {
                 let _: bool = self
@@ -10406,6 +10583,55 @@ impl AgentClientState {
             }
             _ => {}
         }
+    }
+
+    /// Opens a workspace file in the read-only Code Viewer, offloading remote peer RPC reads off the UI thread.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Workspace-relative file path.
+    pub fn open_file_preview(&self, rel_path: &str) {
+        let trimmed: &str = rel_path.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if !self.is_headless_isolated()
+            && let Some((pc_id, client)) = self.active_remote_rpc_client()
+        {
+            let path_owned: String = trimmed.to_string();
+            let (tx, rx): (
+                Sender<RemoteAsyncRpcOutcome>,
+                Receiver<RemoteAsyncRpcOutcome>,
+            ) = channel();
+            {
+                let Self {
+                    remote_async_rpc_rxs,
+                    ..
+                } = self;
+                remote_async_rpc_rxs.borrow_mut().push(rx);
+            }
+            Context::notify_frame_needed();
+            let _: JoinHandle<()> = spawn(move || {
+                let outcome: Result<AgentRpcResponse, String> =
+                    client.call(&AgentRpcRequest::ReadFile {
+                        path: path_owned.clone(),
+                        max_bytes: DEFAULT_MAX_PREVIEW_BYTES,
+                    });
+                let _: Result<(), SendError<RemoteAsyncRpcOutcome>> =
+                    tx.send(RemoteAsyncRpcOutcome::OpenFilePreview {
+                        rel_path: path_owned,
+                        pc_id,
+                        outcome,
+                    });
+            });
+            return;
+        }
+        let resp: AgentRpcResponse = self.dispatch_target_rpc(AgentRpcRequest::ReadFile {
+            path: trimmed.to_string(),
+            max_bytes: DEFAULT_MAX_PREVIEW_BYTES,
+        });
+        self.apply_open_file_preview_response(trimmed, resp);
     }
 
     /// Loads and previews a read-only local document (such as a discovered `SKILL.md` or MCP config file) directly in the Code Viewer with bounded streaming reads and binary/error safeguards.
@@ -10562,19 +10788,13 @@ impl AgentClientState {
         let _: bool = self.get_latest_diff().set(Some(diff));
     }
 
-    /// Writes `content` to `rel_path` on the active target, updating preview, diff, and approval gates.
+    /// Applies a completed `WriteFile` RPC response to diffs, logs, preview, and workspace tree signals.
     ///
     /// # Arguments
     ///
-    /// - `&str` - Workspace-relative file path.
-    /// - `String` - Replacement file text.
-    pub fn write_file_content(&self, rel_path: &str, content: String) {
-        let origin: String = self.get_engine().device_info().get_device_id().clone();
-        let resp: AgentRpcResponse = self.dispatch_target_rpc(AgentRpcRequest::WriteFile {
-            path: rel_path.to_string(),
-            content,
-            origin_device: origin,
-        });
+    /// - `&str` - Workspace-relative file path written.
+    /// - `AgentRpcResponse` - Local or remote RPC response.
+    fn apply_write_file_response(&self, rel_path: &str, resp: AgentRpcResponse) {
         match resp {
             AgentRpcResponse::FileWriteResult(outcome) => {
                 let _: bool = self.get_latest_diff().set(Some(outcome.get_diff().clone()));
@@ -10591,7 +10811,11 @@ impl AgentClientState {
                         ),
                     );
                     self.open_file_preview(rel_path);
-                    self.refresh_workspace_tree();
+                    if self.is_active_target_remote() && !self.is_headless_isolated() {
+                        self.refresh_workspace_tree_async();
+                    } else {
+                        self.refresh_workspace_tree();
+                    }
                 } else if let Some(apr_id) = outcome.pending_approval_id() {
                     self.emit_approval_gate_block(apr_id, rel_path, REASON_APPROVAL_REQUIRED);
                 } else {
@@ -10609,25 +10833,71 @@ impl AgentClientState {
         }
     }
 
-    /// Clones a Git repository onto the active Local or Remote Peer target.
+    /// Writes `content` to `rel_path` on the active target, updating preview, diff, and approval gates without blocking the UI thread on remote peers.
     ///
     /// # Arguments
     ///
-    /// - `&str` - Repository URL or local bare path.
-    /// - `Option<String>` - Optional destination directory name.
-    pub fn clone_repository(&self, url: &str, target_dir: Option<String>) {
+    /// - `&str` - Workspace-relative file path.
+    /// - `String` - Replacement file text.
+    pub fn write_file_content(&self, rel_path: &str, content: String) {
         let origin: String = self.get_engine().device_info().get_device_id().clone();
-        let resp: AgentRpcResponse = self.dispatch_target_rpc(AgentRpcRequest::GitClone {
-            url: url.to_string(),
-            target_dir,
+        #[cfg(not(target_arch = "wasm32"))]
+        if !self.is_headless_isolated()
+            && let Some((pc_id, client)) = self.active_remote_rpc_client()
+        {
+            let path_owned: String = rel_path.to_string();
+            let (tx, rx): (
+                Sender<RemoteAsyncRpcOutcome>,
+                Receiver<RemoteAsyncRpcOutcome>,
+            ) = channel();
+            {
+                let Self {
+                    remote_async_rpc_rxs,
+                    ..
+                } = self;
+                remote_async_rpc_rxs.borrow_mut().push(rx);
+            }
+            Context::notify_frame_needed();
+            let _: JoinHandle<()> = spawn(move || {
+                let outcome: Result<AgentRpcResponse, String> =
+                    client.call(&AgentRpcRequest::WriteFile {
+                        path: path_owned.clone(),
+                        content,
+                        origin_device: origin,
+                    });
+                let _: Result<(), SendError<RemoteAsyncRpcOutcome>> =
+                    tx.send(RemoteAsyncRpcOutcome::WriteFile {
+                        rel_path: path_owned,
+                        pc_id,
+                        outcome,
+                    });
+            });
+            return;
+        }
+        let resp: AgentRpcResponse = self.dispatch_target_rpc(AgentRpcRequest::WriteFile {
+            path: rel_path.to_string(),
+            content,
             origin_device: origin,
         });
+        self.apply_write_file_response(rel_path, resp);
+    }
+
+    /// Applies a completed `GitClone` RPC response to logs, workspace tree, and progressive rules.
+    ///
+    /// # Arguments
+    ///
+    /// - `AgentRpcResponse` - Local or remote RPC response.
+    fn apply_clone_repository_response(&self, resp: AgentRpcResponse) {
         match resp {
             AgentRpcResponse::CommandResult(outcome) => {
                 self.record_command_outcome(&outcome);
                 if outcome.get_verdict() == PermissionVerdict::Allow && outcome.get_exit_code() == 0
                 {
-                    self.refresh_workspace_tree();
+                    if self.is_active_target_remote() && !self.is_headless_isolated() {
+                        self.refresh_workspace_tree_async();
+                    } else {
+                        self.refresh_workspace_tree();
+                    }
                     self.rescan_progressive_rules();
                 }
             }
@@ -10638,26 +10908,69 @@ impl AgentClientState {
         }
     }
 
-    /// Executes a shell or mainstream agent harness command on the active Local or Remote Peer target.
+    /// Clones a Git repository onto the active Local or Remote Peer target, offloading remote clones off the UI thread.
     ///
     /// # Arguments
     ///
-    /// - `&str` - Command text to execute.
-    pub fn run_command(&self, command: &str) {
-        let trimmed: &str = command.trim();
-        if trimmed.is_empty() {
+    /// - `&str` - Repository URL or local bare path.
+    /// - `Option<String>` - Optional destination directory name.
+    pub fn clone_repository(&self, url: &str, target_dir: Option<String>) {
+        let origin: String = self.get_engine().device_info().get_device_id().clone();
+        #[cfg(not(target_arch = "wasm32"))]
+        if !self.is_headless_isolated()
+            && let Some((pc_id, client)) = self.active_remote_rpc_client()
+        {
+            if let Some(ref rel) = target_dir
+                && !is_safe_remote_cwd(rel)
+            {
+                self.push_log(
+                    LogLevel::Error,
+                    LOG_SRC_GIT,
+                    self.t_state(I18N_KEY_STATE_ERR_REMOTE_CWD_UNSAFE),
+                );
+                return;
+            }
+            let url_owned: String = url.to_string();
+            let (tx, rx): (
+                Sender<RemoteAsyncRpcOutcome>,
+                Receiver<RemoteAsyncRpcOutcome>,
+            ) = channel();
+            {
+                let Self {
+                    remote_async_rpc_rxs,
+                    ..
+                } = self;
+                remote_async_rpc_rxs.borrow_mut().push(rx);
+            }
+            Context::notify_frame_needed();
+            let _: JoinHandle<()> = spawn(move || {
+                let outcome: Result<AgentRpcResponse, String> =
+                    client.call(&AgentRpcRequest::GitClone {
+                        url: url_owned,
+                        target_dir,
+                        origin_device: origin,
+                    });
+                let _: Result<(), SendError<RemoteAsyncRpcOutcome>> =
+                    tx.send(RemoteAsyncRpcOutcome::CloneRepository { pc_id, outcome });
+            });
             return;
         }
-        let cwd_now: String = self.get_workspace_path().get_untracked();
-        self.checkpoint_terminal_command_start(trimmed, &cwd_now);
-        let harness: AgentHarnessKind = self.get_active_harness().get_untracked();
-        let origin: String = self.get_engine().device_info().get_device_id().clone();
-        let resp: AgentRpcResponse = self.dispatch_target_rpc(AgentRpcRequest::ExecuteCommand {
-            command: trimmed.to_string(),
-            cwd: None,
-            harness,
+        let resp: AgentRpcResponse = self.dispatch_target_rpc(AgentRpcRequest::GitClone {
+            url: url.to_string(),
+            target_dir,
             origin_device: origin,
         });
+        self.apply_clone_repository_response(resp);
+    }
+
+    /// Applies a completed `ExecuteCommand` RPC response to terminal checkpoints and logs.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Executed command line string.
+    /// - `&str` - Working directory captured prior to execution.
+    /// - `AgentRpcResponse` - Local or remote RPC response.
+    fn apply_run_command_response(&self, trimmed: &str, cwd_now: &str, resp: AgentRpcResponse) {
         match resp {
             AgentRpcResponse::CommandResult(outcome) => {
                 let mut out_lines: Vec<String> = Vec::new();
@@ -10678,24 +10991,82 @@ impl AgentClientState {
             AgentRpcResponse::Error { message, .. } => {
                 self.checkpoint_terminal_command_finish(
                     trimmed,
-                    &cwd_now,
+                    cwd_now,
                     vec![message.clone()],
                     Some(1),
                 );
                 self.push_log(LogLevel::Error, LOG_SRC_EXEC, message);
             }
             _ => {
-                self.checkpoint_terminal_command_finish(trimmed, &cwd_now, Vec::new(), None);
+                self.checkpoint_terminal_command_finish(trimmed, cwd_now, Vec::new(), None);
             }
         }
     }
 
-    /// Rescans external workspace and user directories in Tier 0 metadata-only progressive mode.
-    pub fn rescan_progressive_rules(&self) {
-        let resp: AgentRpcResponse =
-            self.dispatch_target_rpc(AgentRpcRequest::ScanProgressiveRules {
-                workspace_root: None,
+    /// Executes a shell or mainstream agent harness command on the active Local or Remote Peer target, offloading remote execution off the UI thread.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Command text to execute.
+    pub fn run_command(&self, command: &str) {
+        let trimmed: &str = command.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        let cwd_now: String = self.get_workspace_path().get_untracked();
+        self.checkpoint_terminal_command_start(trimmed, &cwd_now);
+        let harness: AgentHarnessKind = self.get_active_harness().get_untracked();
+        let origin: String = self.get_engine().device_info().get_device_id().clone();
+        #[cfg(not(target_arch = "wasm32"))]
+        if !self.is_headless_isolated()
+            && let Some((pc_id, client)) = self.active_remote_rpc_client()
+        {
+            let cmd_owned: String = trimmed.to_string();
+            let (tx, rx): (
+                Sender<RemoteAsyncRpcOutcome>,
+                Receiver<RemoteAsyncRpcOutcome>,
+            ) = channel();
+            {
+                let Self {
+                    remote_async_rpc_rxs,
+                    ..
+                } = self;
+                remote_async_rpc_rxs.borrow_mut().push(rx);
+            }
+            Context::notify_frame_needed();
+            let _: JoinHandle<()> = spawn(move || {
+                let outcome: Result<AgentRpcResponse, String> =
+                    client.call(&AgentRpcRequest::ExecuteCommand {
+                        command: cmd_owned.clone(),
+                        cwd: None,
+                        harness,
+                        origin_device: origin,
+                    });
+                let _: Result<(), SendError<RemoteAsyncRpcOutcome>> =
+                    tx.send(RemoteAsyncRpcOutcome::RunCommand {
+                        command: cmd_owned,
+                        cwd_before: cwd_now,
+                        pc_id,
+                        outcome,
+                    });
             });
+            return;
+        }
+        let resp: AgentRpcResponse = self.dispatch_target_rpc(AgentRpcRequest::ExecuteCommand {
+            command: trimmed.to_string(),
+            cwd: None,
+            harness,
+            origin_device: origin,
+        });
+        self.apply_run_command_response(trimmed, &cwd_now, resp);
+    }
+
+    /// Applies a completed `ScanProgressiveRules` RPC response to progressive signals and logs.
+    ///
+    /// # Arguments
+    ///
+    /// - `AgentRpcResponse` - Local or remote RPC response.
+    fn apply_rescan_progressive_response(&self, resp: AgentRpcResponse) {
         match resp {
             AgentRpcResponse::ProgressiveState(state) => {
                 let count: usize = state.get_discovered().len();
@@ -10713,6 +11084,41 @@ impl AgentClientState {
             }
             _ => {}
         }
+    }
+
+    /// Rescans external workspace and user directories in Tier 0 metadata-only progressive mode, offloading remote scans off the UI thread.
+    pub fn rescan_progressive_rules(&self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if !self.is_headless_isolated()
+            && let Some((pc_id, client)) = self.active_remote_rpc_client()
+        {
+            let (tx, rx): (
+                Sender<RemoteAsyncRpcOutcome>,
+                Receiver<RemoteAsyncRpcOutcome>,
+            ) = channel();
+            {
+                let Self {
+                    remote_async_rpc_rxs,
+                    ..
+                } = self;
+                remote_async_rpc_rxs.borrow_mut().push(rx);
+            }
+            Context::notify_frame_needed();
+            let _: JoinHandle<()> = spawn(move || {
+                let outcome: Result<AgentRpcResponse, String> =
+                    client.call(&AgentRpcRequest::ScanProgressiveRules {
+                        workspace_root: None,
+                    });
+                let _: Result<(), SendError<RemoteAsyncRpcOutcome>> =
+                    tx.send(RemoteAsyncRpcOutcome::ScanProgressiveRules { pc_id, outcome });
+            });
+            return;
+        }
+        let resp: AgentRpcResponse =
+            self.dispatch_target_rpc(AgentRpcRequest::ScanProgressiveRules {
+                workspace_root: None,
+            });
+        self.apply_rescan_progressive_response(resp);
     }
 
     /// Loads a discovered Tier 0 skill into Tier 1 working context on demand.
@@ -10839,30 +11245,92 @@ impl AgentClientState {
     ///
     /// - `Result<String, String>` - Advertised endpoint URL on success or bind error.
     pub fn start_local_peer_host(&self, bind_addr: &str, token: String) -> Result<String, String> {
+        self.stop_local_peer_host();
+        self.sync_pc_bridge_active_model();
         let resolved_token: String = self.resolve_runtime_secret(&token);
-        let Self { bridge_host, .. } = self;
         #[cfg(not(target_arch = "wasm32"))]
-        let server: PeerBridgeServer = {
+        let (server, pair_uri, qr_matrix): (
+            PeerBridgeServer,
+            String,
+            Option<QrCodeMatrix>,
+        ) = {
             let active_model_label: String = self.get_active_model().get_untracked();
             let executor: RemoteChatExecutor = self.build_pc_remote_chat_executor();
-            PeerBridgeServer::start_with_chat_executor(
+            let srv: PeerBridgeServer = PeerBridgeServer::start_with_chat_executor(
                 bind_addr,
-                resolved_token,
+                resolved_token.clone(),
                 self.get_engine().clone(),
                 active_model_label,
                 executor,
-            )?
+            )?;
+            self.sync_shared_config_export();
+            let export_slot: SharedConfigExportSlot = {
+                let Self {
+                    shared_config_export,
+                    ..
+                } = self;
+                Arc::clone(shared_config_export)
+            };
+            srv.set_config_exporter(Arc::new(move || {
+                let snap: FullConfigTransferEnvelope = export_slot.blocking_read().clone();
+                Ok(snap)
+            }));
+            let bound_port: u16 = srv.bound_port();
+            let (device_id, device_name): (String, String) = match self
+                .get_engine()
+                .dispatch_rpc(AgentRpcRequest::GetDeviceInfo)
+            {
+                AgentRpcResponse::DeviceInfo(info) => (
+                    if info.get_device_id().trim().is_empty() {
+                        DEFAULT_LOCAL_PC_DEVICE_ID.to_string()
+                    } else {
+                        info.get_device_id().clone()
+                    },
+                    if info.get_display_name().trim().is_empty() {
+                        QrCodeMatrix::detect_local_device_name()
+                    } else {
+                        info.get_display_name().clone()
+                    },
+                ),
+                _ => (
+                    DEFAULT_LOCAL_PC_DEVICE_ID.to_string(),
+                    QrCodeMatrix::detect_local_device_name(),
+                ),
+            };
+            let workspace_name: String = self.workspace_folder_name();
+            let payload: PeerPairingPayload = QrCodeMatrix::build_local_pairing_payload(
+                &device_id,
+                &device_name,
+                bound_port,
+                &resolved_token,
+                &workspace_name,
+            );
+            let uri: String = payload.to_pairing_uri();
+            let matrix: Option<QrCodeMatrix> = QrCodeMatrix::encode(&uri).ok();
+            (srv, uri, matrix)
         };
         #[cfg(target_arch = "wasm32")]
-        let server: PeerBridgeServer =
-            PeerBridgeServer::start(bind_addr, resolved_token, self.get_engine().clone())?;
+        let (server, pair_uri, qr_matrix): (
+            PeerBridgeServer,
+            String,
+            Option<QrCodeMatrix>,
+        ) = (
+            PeerBridgeServer::start(bind_addr, resolved_token, self.get_engine().clone())?,
+            String::new(),
+            None,
+        );
         let endpoint: String = server.endpoint_url();
-        *bridge_host.borrow_mut() = Some(server);
+        {
+            let Self { bridge_host, .. } = self;
+            *bridge_host.borrow_mut() = Some(server);
+        }
         let _: bool = self
             .get_host_bind_input()
             .set_if_changed(bind_addr.trim().to_string());
         let _: bool = self.get_peer_token_input().set_if_changed(token);
         let _: bool = self.get_host_bridge_url().set_if_changed(endpoint.clone());
+        let _: bool = self.get_local_pair_qr_uri().set_if_changed(pair_uri);
+        let _: bool = self.get_local_pair_qr_matrix().set(qr_matrix);
         self.persist_unified_client_config();
         self.push_log(
             LogLevel::Info,
@@ -11067,9 +11535,7 @@ impl AgentClientState {
                                 on_event(ev);
                             },
                             move |tool_req: &PluginToolCallRequest| -> Option<PluginToolCallResult> {
-                                let mut guard: RwLockWriteGuard<'_, PluginRegistry> =
-                                    tool_registry.blocking_write();
-                                guard.dispatch_tool_call(tool_req)
+                                dispatch_registry_tool_call(&tool_registry, tool_req)
                             },
                         ),
                     );
@@ -11089,7 +11555,7 @@ impl AgentClientState {
         )
     }
 
-    /// Updates live reachability state (`online` / `offline`) for a paired remote PC so the Chat remote banner reacts immediately to disconnects and reconnects.
+    /// Updates live reachability state (`online` / `offline`) for a paired remote PC across both `remote_peer_health` and `paired_pcs[i].online` so Chat, Settings, and Shell Target Picker react immediately.
     ///
     /// # Arguments
     ///
@@ -11101,9 +11567,20 @@ impl AgentClientState {
             let _: Option<bool> = map.insert(pc_id.to_string(), online);
             let _: bool = self.get_remote_peer_health().set(map);
         }
+        let mut pcs: Vec<PairedPcProfile> = self.get_paired_pcs().get_untracked();
+        let mut pc_changed: bool = false;
+        for pc in pcs.iter_mut() {
+            if pc.get_id().as_str() == pc_id && pc.get_online() != online {
+                let _: &mut PairedPcProfile = pc.set_online(online);
+                pc_changed = true;
+            }
+        }
+        if pc_changed {
+            let _: bool = self.get_paired_pcs().set(pcs);
+        }
     }
 
-    /// Probes a paired remote PC via `PeerBridgeClient::call(GetDeviceInfo)` and refreshes its live online/offline indicator without stalling on success.
+    /// Launches a non-blocking background `GetDeviceInfo` health probe for a paired remote PC, deduplicating repeated reconnect clicks and waking the UI on completion.
     ///
     /// # Arguments
     ///
@@ -11113,20 +11590,282 @@ impl AgentClientState {
             self.set_remote_peer_online(pc_id, false);
             return;
         };
+        let mut in_flight: BTreeSet<String> = self.get_reconnecting_remote_pcs().get_untracked();
+        if !in_flight.insert(pc_id.to_string()) {
+            return;
+        }
+        let _: bool = self.get_reconnecting_remote_pcs().set(in_flight);
+        Context::notify_frame_needed();
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let client: PeerBridgeClient =
-                PeerBridgeClient::new(peer.get_endpoint_url().clone(), peer.get_token().clone());
-            let ok: bool = client.call(&AgentRpcRequest::GetDeviceInfo).is_ok();
-            self.set_remote_peer_online(pc_id, ok);
-            if ok {
-                self.refresh_workspace_tree_async();
+            let pc_id_owned: String = pc_id.to_string();
+            let endpoint_url: String = peer.get_endpoint_url().clone();
+            let token: String = peer.get_token().clone();
+            let (tx, rx): (
+                Sender<RemoteHealthProbeOutcome>,
+                Receiver<RemoteHealthProbeOutcome>,
+            ) = channel();
+            {
+                let Self {
+                    remote_health_probe_rxs,
+                    ..
+                } = self;
+                remote_health_probe_rxs
+                    .borrow_mut()
+                    .push((pc_id_owned.clone(), rx));
             }
+            let _: JoinHandle<()> = spawn(move || {
+                let client: PeerBridgeClient = PeerBridgeClient::new(endpoint_url, token);
+                let ok: bool = matches!(
+                    client.call(&AgentRpcRequest::GetDeviceInfo),
+                    Ok(AgentRpcResponse::DeviceInfo(_))
+                );
+                let _: Result<(), SendError<RemoteHealthProbeOutcome>> = tx.send((pc_id_owned, ok));
+            });
         }
         #[cfg(target_arch = "wasm32")]
         {
             let _: PairedPcProfile = peer;
+            let mut next_flight: BTreeSet<String> =
+                self.get_reconnecting_remote_pcs().get_untracked();
+            let _: bool = next_flight.remove(pc_id);
+            let _: bool = self.get_reconnecting_remote_pcs().set(next_flight);
             self.set_remote_peer_online(pc_id, true);
+        }
+    }
+
+    /// Non-blockingly drains completed background remote peer health probes and updates live reachability, paired PC state, and Explorer tree.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when at least one probe completed and updated reactive state.
+    pub fn poll_remote_health_probes(&self) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        {
+            false
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let mut completed: Vec<RemoteHealthProbeOutcome> = Vec::new();
+            let mut abandoned_ids: Vec<String> = Vec::new();
+            {
+                let Self {
+                    remote_health_probe_rxs,
+                    ..
+                } = self;
+                let mut list: RefMut<'_, Vec<(String, Receiver<RemoteHealthProbeOutcome>)>> =
+                    remote_health_probe_rxs.borrow_mut();
+                let mut keep: Vec<(String, Receiver<RemoteHealthProbeOutcome>)> =
+                    Vec::with_capacity(list.len());
+                for (pc_id, rx) in list.drain(..) {
+                    match rx.try_recv() {
+                        Ok(outcome) => completed.push(outcome),
+                        Err(TryRecvError::Empty) => keep.push((pc_id, rx)),
+                        Err(TryRecvError::Disconnected) => abandoned_ids.push(pc_id),
+                    }
+                }
+                *list = keep;
+            }
+            if completed.is_empty() && abandoned_ids.is_empty() {
+                return false;
+            }
+            let mut in_flight: BTreeSet<String> =
+                self.get_reconnecting_remote_pcs().get_untracked();
+            let mut in_flight_changed: bool = false;
+            for abandoned in abandoned_ids.into_iter() {
+                if in_flight.remove(abandoned.as_str()) {
+                    in_flight_changed = true;
+                }
+            }
+            for (pc_id, ok) in completed.into_iter() {
+                if in_flight.remove(pc_id.as_str()) {
+                    in_flight_changed = true;
+                }
+                self.set_remote_peer_online(&pc_id, ok);
+                if ok {
+                    self.refresh_workspace_tree_async();
+                }
+            }
+            if in_flight_changed {
+                let _: bool = self.get_reconnecting_remote_pcs().set(in_flight);
+            }
+            Context::notify_frame_needed();
+            true
+        }
+    }
+
+    /// Non-blockingly drains completed off-thread remote peer RPCs and connection handshakes onto UI signals.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when at least one remote RPC or handshake result was applied.
+    pub fn poll_remote_async_rpcs(&self) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        {
+            false
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let mut drained: Vec<RemoteAsyncRpcOutcome> = Vec::new();
+            {
+                let Self {
+                    remote_async_rpc_rxs,
+                    ..
+                } = self;
+                let mut list: RefMut<'_, Vec<Receiver<RemoteAsyncRpcOutcome>>> =
+                    remote_async_rpc_rxs.borrow_mut();
+                let mut keep: Vec<Receiver<RemoteAsyncRpcOutcome>> = Vec::with_capacity(list.len());
+                for rx in list.drain(..) {
+                    match rx.try_recv() {
+                        Ok(outcome) => drained.push(outcome),
+                        Err(TryRecvError::Empty) => keep.push(rx),
+                        Err(TryRecvError::Disconnected) => {}
+                    }
+                }
+                *list = keep;
+            }
+            if drained.is_empty() {
+                return false;
+            }
+            for item in drained.into_iter() {
+                match item {
+                    RemoteAsyncRpcOutcome::OpenFilePreview {
+                        rel_path,
+                        pc_id,
+                        outcome,
+                    } => {
+                        let resp: AgentRpcResponse =
+                            self.resolve_async_remote_rpc_outcome(pc_id.as_deref(), outcome);
+                        self.apply_open_file_preview_response(&rel_path, resp);
+                    }
+                    RemoteAsyncRpcOutcome::WriteFile {
+                        rel_path,
+                        pc_id,
+                        outcome,
+                    } => {
+                        let resp: AgentRpcResponse =
+                            self.resolve_async_remote_rpc_outcome(pc_id.as_deref(), outcome);
+                        self.apply_write_file_response(&rel_path, resp);
+                    }
+                    RemoteAsyncRpcOutcome::CloneRepository { pc_id, outcome } => {
+                        let resp: AgentRpcResponse =
+                            self.resolve_async_remote_rpc_outcome(pc_id.as_deref(), outcome);
+                        self.apply_clone_repository_response(resp);
+                    }
+                    RemoteAsyncRpcOutcome::RunCommand {
+                        command,
+                        cwd_before,
+                        pc_id,
+                        outcome,
+                    } => {
+                        let resp: AgentRpcResponse =
+                            self.resolve_async_remote_rpc_outcome(pc_id.as_deref(), outcome);
+                        self.apply_run_command_response(&command, &cwd_before, resp);
+                    }
+                    RemoteAsyncRpcOutcome::ScanProgressiveRules { pc_id, outcome } => {
+                        let resp: AgentRpcResponse =
+                            self.resolve_async_remote_rpc_outcome(pc_id.as_deref(), outcome);
+                        self.apply_rescan_progressive_response(resp);
+                    }
+                    RemoteAsyncRpcOutcome::SetPermissionMode {
+                        mode,
+                        is_remote_thread,
+                        pc_id,
+                        outcome,
+                    } => {
+                        let resp: AgentRpcResponse =
+                            self.resolve_async_remote_rpc_outcome(pc_id.as_deref(), outcome);
+                        self.apply_set_permission_mode_response(mode, is_remote_thread, resp);
+                    }
+                    RemoteAsyncRpcOutcome::ConnectPeer {
+                        endpoint_url,
+                        auth_token,
+                        resolved_token,
+                        emit_chat_reply,
+                        outcome,
+                    } => {
+                        let _: bool = self.get_remote_peer_connecting().set_if_changed(false);
+                        match outcome {
+                            Ok(info) => {
+                                self.apply_connected_remote_peer(
+                                    &endpoint_url,
+                                    &auth_token,
+                                    resolved_token,
+                                    &info,
+                                    true,
+                                );
+                                if emit_chat_reply {
+                                    let reply: String = self.t_state_replace(
+                                        I18N_KEY_STATE_MSG_PEER_CONNECTED_AT,
+                                        &[
+                                            (I18N_PH_NAME, info.get_display_name().as_str()),
+                                            (I18N_PH_DETAIL, info.get_platform().display_label()),
+                                            (I18N_PH_PATH, endpoint_url.as_str()),
+                                        ],
+                                    );
+                                    self.push_chat_turn(
+                                        ChatRole::Assistant,
+                                        CHAT_AUTHOR_CLIENT,
+                                        reply,
+                                        Vec::new(),
+                                    );
+                                }
+                            }
+                            Err(err_msg) => {
+                                let _: bool = self
+                                    .get_remote_peer_connect_error()
+                                    .set_if_changed(err_msg.clone());
+                                self.push_log(LogLevel::Error, LOG_SRC_PEER, err_msg.clone());
+                                if emit_chat_reply {
+                                    self.push_chat_turn(
+                                        ChatRole::Assistant,
+                                        CHAT_AUTHOR_CLIENT,
+                                        format!("Peer connection failed: {err_msg}"),
+                                        Vec::new(),
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Context::notify_frame_needed();
+            true
+        }
+    }
+
+    /// Converts an off-thread remote RPC `Result` into an [`AgentRpcResponse`] while syncing paired PC reachability.
+    ///
+    /// # Arguments
+    ///
+    /// - `Option<&str>` - Optional paired PC identifier.
+    /// - `Result<AgentRpcResponse, String>` - Off-thread transport outcome.
+    ///
+    /// # Returns
+    ///
+    /// - `AgentRpcResponse` - Decoded response or structured execution error.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn resolve_async_remote_rpc_outcome(
+        &self,
+        pc_id: Option<&str>,
+        outcome: Result<AgentRpcResponse, String>,
+    ) -> AgentRpcResponse {
+        match outcome {
+            Ok(resp) => {
+                if let Some(id) = pc_id {
+                    self.set_remote_peer_online(id, true);
+                }
+                resp
+            }
+            Err(message) => {
+                if let Some(id) = pc_id {
+                    self.set_remote_peer_online(id, false);
+                }
+                AgentRpcResponse::Error {
+                    code: RPC_ERR_EXECUTION_FAILED.to_string(),
+                    message,
+                }
+            }
         }
     }
 
@@ -11358,6 +12097,7 @@ impl AgentClientState {
         );
         store.upsert_peer(profile.clone());
         let _: bool = self.get_paired_pcs().set(store.get_peers().clone());
+        self.set_remote_peer_online(profile.get_id().as_str(), profile.get_online());
         self.persist_paired_pcs_store();
         let msg: String = format!(
             "Paired PC `{}` ({})",
@@ -11456,6 +12196,16 @@ impl AgentClientState {
             let remaining: Vec<PairedPcProfile> = store.get_peers().clone();
             let empty_now: bool = remaining.is_empty();
             let _: bool = self.get_paired_pcs().set(remaining);
+            let mut health_map: BTreeMap<String, bool> =
+                self.get_remote_peer_health().get_untracked();
+            if health_map.remove(pc_id).is_some() {
+                let _: bool = self.get_remote_peer_health().set(health_map);
+            }
+            let mut reconn_set: BTreeSet<String> =
+                self.get_reconnecting_remote_pcs().get_untracked();
+            if reconn_set.remove(pc_id) {
+                let _: bool = self.get_reconnecting_remote_pcs().set(reconn_set);
+            }
             if empty_now {
                 let _: bool = self.get_new_chat_target_picker_open().set_if_changed(false);
             }
@@ -11586,7 +12336,63 @@ impl AgentClientState {
         }
     }
 
-    /// Connects to a remote PC or Mobile peer bridge endpoint, verifying token handshake and pulling remote device info.
+    /// Applies verified remote peer connection state to reactive signals and refreshes Explorer and progressive rules.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Trimmed remote peer HTTP/HTTPS base URL.
+    /// - `&str` - Raw remote peer pairing token input.
+    /// - `String` - Resolved runtime secret token.
+    /// - `&PeerDeviceInfo` - Verified remote device metadata returned by `GetDeviceInfo`.
+    /// - `bool` - When `true`, refresh Explorer asynchronously instead of synchronously.
+    fn apply_connected_remote_peer(
+        &self,
+        endpoint_url: &str,
+        auth_token: &str,
+        resolved_token: String,
+        info: &PeerDeviceInfo,
+        async_refresh: bool,
+    ) {
+        let conn: PeerConnectionConfig = PeerConnectionConfig::new(
+            endpoint_url.trim().to_string(),
+            resolved_token,
+            true,
+            Some(info.clone()),
+        );
+        let _: bool = self
+            .get_peer_endpoint_input()
+            .set_if_changed(endpoint_url.trim().to_string());
+        let _: bool = self
+            .get_remote_peer_token_input()
+            .set_if_changed(auth_token.trim().to_string());
+        let _: bool = self
+            .get_remote_peer_connect_error()
+            .set_if_changed(String::new());
+        let _: bool = self.get_peer_connection().set(conn);
+        let _: bool = self
+            .get_execution_target()
+            .set_if_changed(ExecutionTarget::RemotePeer);
+        self.persist_unified_client_config();
+        self.push_log(
+            LogLevel::Info,
+            LOG_SRC_PEER,
+            self.t_state_replace(
+                I18N_KEY_STATE_MSG_PEER_CONNECTED,
+                &[
+                    (I18N_PH_NAME, info.get_display_name().as_str()),
+                    (I18N_PH_DETAIL, info.get_platform().display_label()),
+                ],
+            ),
+        );
+        if async_refresh {
+            self.refresh_workspace_tree_async();
+        } else {
+            self.refresh_workspace_tree();
+        }
+        self.rescan_progressive_rules();
+    }
+
+    /// Connects to a remote PC or Mobile peer bridge endpoint synchronously (for CLI boot flags and headless tests), verifying token handshake and pulling remote device info.
     ///
     /// # Arguments
     ///
@@ -11604,43 +12410,124 @@ impl AgentClientState {
         let resolved_token: String = self.resolve_runtime_secret(auth_token);
         let client: PeerBridgeClient =
             PeerBridgeClient::new(endpoint_url.trim().to_string(), resolved_token.clone());
-        let resp: AgentRpcResponse = client.call(&AgentRpcRequest::GetDeviceInfo)?;
+        let resp: AgentRpcResponse = match client.call(&AgentRpcRequest::GetDeviceInfo) {
+            Ok(val) => val,
+            Err(err_msg) => {
+                let _: bool = self
+                    .get_remote_peer_connect_error()
+                    .set_if_changed(err_msg.clone());
+                return Err(err_msg);
+            }
+        };
         match resp {
             AgentRpcResponse::DeviceInfo(info) => {
-                let conn: PeerConnectionConfig = PeerConnectionConfig::new(
-                    endpoint_url.trim().to_string(),
+                self.apply_connected_remote_peer(
+                    endpoint_url,
+                    auth_token,
                     resolved_token,
-                    true,
-                    Some(info.clone()),
+                    &info,
+                    !self.is_headless_isolated(),
                 );
+                Ok(info)
+            }
+            AgentRpcResponse::Error { message, .. } => {
                 let _: bool = self
-                    .get_peer_endpoint_input()
-                    .set_if_changed(endpoint_url.trim().to_string());
+                    .get_remote_peer_connect_error()
+                    .set_if_changed(message.clone());
+                Err(message)
+            }
+            _ => {
+                let err_msg: String = self.t_state(I18N_KEY_STATE_MSG_PEER_NOT_CONNECTED);
                 let _: bool = self
-                    .get_peer_token_input()
-                    .set_if_changed(auth_token.trim().to_string());
-                let _: bool = self.get_peer_connection().set(conn);
-                let _: bool = self
-                    .get_execution_target()
-                    .set_if_changed(ExecutionTarget::RemotePeer);
-                self.persist_unified_client_config();
-                self.push_log(
-                    LogLevel::Info,
-                    LOG_SRC_PEER,
-                    self.t_state_replace(
-                        I18N_KEY_STATE_MSG_PEER_CONNECTED,
+                    .get_remote_peer_connect_error()
+                    .set_if_changed(err_msg.clone());
+                Err(err_msg)
+            }
+        }
+    }
+
+    /// Launches a non-blocking background handshake to connect to a remote peer bridge endpoint so Settings Connect and `/connect` never freeze the UI thread.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Remote peer HTTP/HTTPS base URL.
+    /// - `&str` - Remote peer pairing token or secret reference.
+    /// - `bool` - When `true`, appends the connection outcome as an assistant chat turn.
+    pub fn connect_remote_peer_async(
+        &self,
+        endpoint_url: &str,
+        auth_token: &str,
+        emit_chat_reply: bool,
+    ) {
+        let clean_endpoint: String = endpoint_url.trim().to_string();
+        let clean_token: String = auth_token.trim().to_string();
+        let _: bool = self
+            .get_peer_endpoint_input()
+            .set_if_changed(clean_endpoint.clone());
+        let _: bool = self
+            .get_remote_peer_token_input()
+            .set_if_changed(clean_token.clone());
+        let _: bool = self
+            .get_remote_peer_connect_error()
+            .set_if_changed(String::new());
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if self.get_remote_peer_connecting().get_untracked() {
+                return;
+            }
+            let resolved_token: String = self.resolve_runtime_secret(&clean_token);
+            let _: bool = self.get_remote_peer_connecting().set_if_changed(true);
+            let fallback_err: String = self.t_state(I18N_KEY_STATE_MSG_PEER_NOT_CONNECTED);
+            let (tx, rx): (
+                Sender<RemoteAsyncRpcOutcome>,
+                Receiver<RemoteAsyncRpcOutcome>,
+            ) = channel();
+            {
+                let Self {
+                    remote_async_rpc_rxs,
+                    ..
+                } = self;
+                remote_async_rpc_rxs.borrow_mut().push(rx);
+            }
+            Context::notify_frame_needed();
+            let _: JoinHandle<()> = spawn(move || {
+                let client: PeerBridgeClient =
+                    PeerBridgeClient::new(clean_endpoint.clone(), resolved_token.clone());
+                let outcome: Result<PeerDeviceInfo, String> =
+                    match client.call(&AgentRpcRequest::GetDeviceInfo) {
+                        Ok(AgentRpcResponse::DeviceInfo(info)) => Ok(info),
+                        Ok(AgentRpcResponse::Error { message, .. }) => Err(message),
+                        Ok(_) => Err(fallback_err),
+                        Err(err_msg) => Err(err_msg),
+                    };
+                let _: Result<(), SendError<RemoteAsyncRpcOutcome>> =
+                    tx.send(RemoteAsyncRpcOutcome::ConnectPeer {
+                        endpoint_url: clean_endpoint,
+                        auth_token: clean_token,
+                        resolved_token,
+                        emit_chat_reply,
+                        outcome,
+                    });
+            });
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let res: Result<PeerDeviceInfo, String> =
+                self.connect_remote_peer(&clean_endpoint, &clean_token);
+            if emit_chat_reply {
+                let reply: String = match res {
+                    Ok(info) => self.t_state_replace(
+                        I18N_KEY_STATE_MSG_PEER_CONNECTED_AT,
                         &[
                             (I18N_PH_NAME, info.get_display_name().as_str()),
                             (I18N_PH_DETAIL, info.get_platform().display_label()),
+                            (I18N_PH_PATH, clean_endpoint.as_str()),
                         ],
                     ),
-                );
-                self.refresh_workspace_tree();
-                self.rescan_progressive_rules();
-                Ok(info)
+                    Err(err_msg) => format!("Peer connection failed: {err_msg}"),
+                };
+                self.push_chat_turn(ChatRole::Assistant, CHAT_AUTHOR_CLIENT, reply, Vec::new());
             }
-            AgentRpcResponse::Error { message, .. } => Err(message),
-            _ => Err(self.t_state(I18N_KEY_STATE_MSG_PEER_NOT_CONNECTED)),
         }
     }
 
@@ -11650,6 +12537,10 @@ impl AgentClientState {
         conn.set_connected(false);
         conn.set_remote_device(None);
         let _: bool = self.get_peer_connection().set(conn);
+        let _: bool = self.get_remote_peer_connecting().set_if_changed(false);
+        let _: bool = self
+            .get_remote_peer_connect_error()
+            .set_if_changed(String::new());
         let _: bool = self
             .get_execution_target()
             .set_if_changed(ExecutionTarget::Local);
@@ -11662,7 +12553,11 @@ impl AgentClientState {
             )
             .to_string(),
         );
-        self.refresh_workspace_tree();
+        if self.is_headless_isolated() {
+            self.refresh_workspace_tree();
+        } else {
+            self.refresh_workspace_tree_async();
+        }
     }
 
     /// Non-blockingly polls incremental peer synchronization events via a background worker so TCP I/O never stalls the UI thread.
@@ -12741,20 +13636,31 @@ impl AgentClientState {
                 );
             }
             AgentCommand::ConnectPeer { endpoint, token } => {
-                let effective_token: String =
-                    token.unwrap_or_else(|| self.get_peer_token_input().get_untracked());
-                let reply: String = match self.connect_remote_peer(&endpoint, &effective_token) {
-                    Ok(info) => self.t_state_replace(
-                        I18N_KEY_STATE_MSG_PEER_CONNECTED_AT,
-                        &[
-                            (I18N_PH_NAME, info.get_display_name().as_str()),
-                            (I18N_PH_DETAIL, info.get_platform().display_label()),
-                            (I18N_PH_PATH, endpoint.as_str()),
-                        ],
-                    ),
-                    Err(err_msg) => format!("Peer connection failed: {err_msg}"),
-                };
-                self.push_chat_turn(ChatRole::Assistant, CHAT_AUTHOR_CLIENT, reply, Vec::new());
+                let effective_token: String = token.unwrap_or_else(|| {
+                    let remote_tok: String = self.get_remote_peer_token_input().get_untracked();
+                    if remote_tok.trim().is_empty() {
+                        self.get_peer_token_input().get_untracked()
+                    } else {
+                        remote_tok
+                    }
+                });
+                if !self.is_headless_isolated() {
+                    self.connect_remote_peer_async(&endpoint, &effective_token, true);
+                } else {
+                    let reply: String = match self.connect_remote_peer(&endpoint, &effective_token)
+                    {
+                        Ok(info) => self.t_state_replace(
+                            I18N_KEY_STATE_MSG_PEER_CONNECTED_AT,
+                            &[
+                                (I18N_PH_NAME, info.get_display_name().as_str()),
+                                (I18N_PH_DETAIL, info.get_platform().display_label()),
+                                (I18N_PH_PATH, endpoint.as_str()),
+                            ],
+                        ),
+                        Err(err_msg) => format!("Peer connection failed: {err_msg}"),
+                    };
+                    self.push_chat_turn(ChatRole::Assistant, CHAT_AUTHOR_CLIENT, reply, Vec::new());
+                }
             }
             AgentCommand::DisconnectPeer => {
                 self.disconnect_remote_peer();
@@ -13356,9 +14262,7 @@ impl AgentClientState {
                                 Context::notify_frame_needed();
                             },
                             move |req: &PluginToolCallRequest| -> Option<PluginToolCallResult> {
-                                let mut guard: RwLockWriteGuard<'_, PluginRegistry> =
-                                    bg_registry.blocking_write();
-                                guard.dispatch_tool_call(req)
+                                dispatch_registry_tool_call(&bg_registry, req)
                             },
                         ),
                     )
@@ -16169,6 +17073,7 @@ impl AgentClientState {
                             ComputerUsePlugin::execute_command(&req, perm_mode);
                         let _: Result<(), SendError<PendingComputerUseOutcome>> =
                             tx.send((emit_to_chat, outcome));
+                        Context::notify_frame_needed();
                     });
                     return true;
                 }
@@ -19188,9 +20093,51 @@ impl AgentClientState {
                 cache.clear();
             }
         }
-        self.set_release_update_download_dir(resolve_agent_updates_dir(&target_data_dir));
-        let _: bool = self.restore_persisted_release_wasm();
-        let _: bool = self.restore_persisted_app_wasm();
+        {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let sig_path: PathBuf = resolve_signal_store_path(&new_client_config_path);
+                let reloaded_sig_store: SignalNetworkStore =
+                    SignalMeshClient::load_signal_networks(&sig_path);
+                let _: bool = self
+                    .get_signal_saved_networks()
+                    .set(reloaded_sig_store.get_networks().clone());
+                let next_sig_dev_id: String =
+                    if !reloaded_sig_store.get_device_id().trim().is_empty() {
+                        reloaded_sig_store.get_device_id().trim().to_string()
+                    } else {
+                        reloaded_sig_store
+                            .get_networks()
+                            .iter()
+                            .find_map(|prof: &SavedSignalNetworkProfile| {
+                                let id: &str = prof.get_device_id().trim();
+                                if id.is_empty() {
+                                    None
+                                } else {
+                                    Some(id.to_string())
+                                }
+                            })
+                            .unwrap_or_default()
+                    };
+                if !next_sig_dev_id.is_empty() {
+                    let Self {
+                        signal_device_id, ..
+                    } = self;
+                    *signal_device_id.borrow_mut() = next_sig_dev_id;
+                }
+            }
+        }
+        if old_data_dir != target_data_dir {
+            self.set_release_update_download_dir(resolve_agent_updates_dir(&target_data_dir));
+            let _: bool = self.restore_persisted_release_wasm();
+            let guest_active_or_staging: bool = self.is_guest_hot_swap_active()
+                || self.get_guest_hot_swap().try_borrow().is_ok_and(
+                    |mgr: Ref<'_, GuestHotSwapManager>| mgr.is_staging() || mgr.has_staged_ready(),
+                );
+            if !guest_active_or_staging {
+                let _: bool = self.restore_persisted_app_wasm();
+            }
+        }
         self.refresh_active_thread_snapshots();
         self.sync_shared_config_export();
         self.refresh_live_config_fingerprints();
@@ -20571,9 +21518,7 @@ impl AgentClientState {
                         &cancel_tok,
                         |_: LlmStreamEvent| {},
                         move |req: &PluginToolCallRequest| -> Option<PluginToolCallResult> {
-                            let mut guard: RwLockWriteGuard<'_, PluginRegistry> =
-                                run_registry.blocking_write();
-                            guard.dispatch_tool_call(req)
+                            dispatch_registry_tool_call(&run_registry, req)
                         },
                     )?;
                 let md: String = turn.get_assistant_markdown().clone();
@@ -23768,6 +24713,11 @@ impl AgentClientState {
         let subagent_changed: bool = self.poll_async_subagents();
         let vision_changed: bool = self.poll_live_vision_capture();
         let tree_changed: bool = self.poll_async_workspace_tree_refresh();
+        let mirror_changed: bool = self.poll_remote_mirrored_turns();
+        let probe_changed: bool = self.poll_remote_health_probes();
+        let rpc_changed: bool = self.poll_remote_async_rpcs();
+        let remote_ev_changed: bool = self.get_peer_connection().get_untracked().get_connected()
+            && self.poll_remote_events() > 0;
         let updater_changed: bool = self.poll_release_updater();
         let signal_changed: bool = self.poll_signal_mesh_events();
         deferred_changed
@@ -23781,6 +24731,10 @@ impl AgentClientState {
             || subagent_changed
             || vision_changed
             || tree_changed
+            || mirror_changed
+            || probe_changed
+            || rpc_changed
+            || remote_ev_changed
             || updater_changed
             || signal_changed
     }
@@ -23808,6 +24762,33 @@ impl AgentClientState {
             || self.get_screen_share_active().get_untracked();
         let download_pump_due: bool = self.is_download_frame_pump_due();
         let signal_or_hot_active: bool = self.has_active_signal_or_hot_update_work();
+        let remote_io_active: bool = {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let Self {
+                    workspace_tree_refresh_rx,
+                    remote_health_probe_rxs,
+                    remote_async_rpc_rxs,
+                    ..
+                } = self;
+                workspace_tree_refresh_rx.borrow().is_some()
+                    || !remote_health_probe_rxs.borrow().is_empty()
+                    || !remote_async_rpc_rxs.borrow().is_empty()
+                    || self.get_remote_peer_connecting().get_untracked()
+                    || !self
+                        .get_reconnecting_remote_pcs()
+                        .get_untracked()
+                        .is_empty()
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                self.get_remote_peer_connecting().get_untracked()
+                    || !self
+                        .get_reconnecting_remote_pcs()
+                        .get_untracked()
+                        .is_empty()
+            }
+        };
         llm_busy
             || voice_call_active
             || voice_active
@@ -23816,6 +24797,7 @@ impl AgentClientState {
             || subagent_active
             || vision_active
             || signal_or_hot_active
+            || remote_io_active
             || download_pump_due
     }
 
@@ -23899,6 +24881,11 @@ impl AgentClientState {
             || self.schedule_engine().running_count() > 0
             || self.subagent_scheduler().active_task_count() > 0
             || self.get_peer_connection().get_untracked().get_connected()
+            || self.get_remote_peer_connecting().get_untracked()
+            || !self
+                .get_reconnecting_remote_pcs()
+                .get_untracked()
+                .is_empty()
             || self.has_active_signal_or_hot_update_work();
         if realtime_work {
             return true;
@@ -24122,7 +25109,6 @@ impl AgentClientState {
             let _: bool =
                 GuestSdkHost::host_send_updater_command(&GuestUpdaterCommand::CheckRelease);
             Context::notify_frame_needed();
-            return;
         }
         #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
         {
@@ -24157,7 +25143,6 @@ impl AgentClientState {
                     kind,
                 });
             Context::notify_frame_needed();
-            return;
         }
         #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
         {
@@ -24187,7 +25172,6 @@ impl AgentClientState {
                 &GuestUpdaterCommand::CancelReleaseDownload,
             );
             Context::notify_frame_needed();
-            return;
         }
         #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
         {
@@ -24215,7 +25199,6 @@ impl AgentClientState {
             let _: bool =
                 GuestSdkHost::host_send_updater_command(&GuestUpdaterCommand::InstallReadyRelease);
             Context::notify_frame_needed();
-            return;
         }
         #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
         {
@@ -24335,7 +25318,6 @@ impl AgentClientState {
             let _: bool =
                 GuestSdkHost::host_send_updater_command(&GuestUpdaterCommand::RollbackWasm);
             Context::notify_frame_needed();
-            return;
         }
         #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
         {
@@ -24363,7 +25345,6 @@ impl AgentClientState {
             let _: bool =
                 GuestSdkHost::host_send_updater_command(&GuestUpdaterCommand::RestoreBuiltin);
             Context::notify_frame_needed();
-            return;
         }
         #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
         {
@@ -27504,6 +28485,265 @@ impl AgentClientState {
         current.push(attachment.clone());
         let _: bool = self.get_pending_attachments().set(current);
         Ok(attachment)
+    }
+
+    /// Stages an in-memory image, video, audio, PDF, text, or binary payload onto `pending_attachments`, caching raw bytes on native targets so workspace tools can inspect the pasted file.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Suggested display filename including extension.
+    /// - `&str` - Raw MIME type string (empty triggers filename extension detection).
+    /// - `&[u8]` - Raw attachment bytes.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<LlmMediaAttachment, String>` - Staged multimodal attachment or size/validation diagnostic error.
+    pub fn attach_file_from_bytes(
+        &self,
+        filename: &str,
+        mime_type: &str,
+        bytes: &[u8],
+    ) -> Result<LlmMediaAttachment, String> {
+        #[cfg(not(target_arch = "wasm32"))]
+        let cached_path: Option<PathBuf> = {
+            let safe_leaf: String = filename
+                .trim()
+                .chars()
+                .map(|ch: char| {
+                    if ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | '_') {
+                        ch
+                    } else {
+                        '_'
+                    }
+                })
+                .collect();
+            let leaf: String = if safe_leaf.is_empty() {
+                DEFAULT_ATTACHMENT_FILENAME.to_string()
+            } else {
+                safe_leaf
+            };
+            let stamp_ms: u128 = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d: Duration| d.as_millis())
+                .unwrap_or(0);
+            let cache_dir: PathBuf = self
+                .active_persistent_data_dir()
+                .join(PASTED_MEDIA_CACHE_SUBDIR);
+            if fs::create_dir_all(&cache_dir).is_ok() {
+                let target: PathBuf = cache_dir.join(format!("{stamp_ms}-{leaf}"));
+                if fs::write(&target, bytes).is_ok() {
+                    Some(target)
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        };
+        #[cfg(target_arch = "wasm32")]
+        let cached_path: Option<PathBuf> = None;
+        let attachment: LlmMediaAttachment =
+            build_attachment_from_bytes(filename, mime_type, bytes, cached_path.as_deref())?;
+        let mut current: Vec<LlmMediaAttachment> = self.get_pending_attachments().get_untracked();
+        current.push(attachment.clone());
+        let _: bool = self.get_pending_attachments().set(current);
+        self.close_overlay(OverlayLayer::AttachModal);
+        let loc: AppLocale = self.active_locale_untracked();
+        let notice: String = t_replace(
+            loc,
+            I18N_KEY_WEB_MSG_ATTACHED_FILE,
+            &[(I18N_PH_LABEL, attachment.get_filename().as_str())],
+        );
+        let _: bool = self.get_status_banner().set_if_changed(notice);
+        Ok(attachment)
+    }
+
+    /// Applies a pre-extracted [`NativeClipboardMedia`] payload onto `pending_attachments`.
+    ///
+    /// # Arguments
+    ///
+    /// - `NativeClipboardMedia` - Extracted native OS clipboard file list or binary image payload.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when clipboard media/files were consumed as attachments; `false` when plain-text paste should proceed.
+    #[cfg(any(test, target_os = "macos", target_os = "windows", target_os = "linux"))]
+    #[must_use]
+    pub(crate) fn try_paste_clipboard_media_payload(&self, media: NativeClipboardMedia) -> bool {
+        match media {
+            NativeClipboardMedia::None => false,
+            NativeClipboardMedia::Files(paths) => {
+                let mut staged_count: usize = 0;
+                let mut last_name: String = String::new();
+                let mut last_err: Option<String> = None;
+                for path in paths.iter() {
+                    let path_str: String = path.to_string_lossy().into_owned();
+                    match self.attach_file_from_path(&path_str) {
+                        Ok(att) => {
+                            staged_count = staged_count.saturating_add(1);
+                            last_name = att.get_filename().clone();
+                        }
+                        Err(err) => {
+                            last_err = Some(err);
+                        }
+                    }
+                }
+                if staged_count > 0 {
+                    self.close_overlay(OverlayLayer::AttachModal);
+                    let loc: AppLocale = self.active_locale_untracked();
+                    let label: String = if staged_count == 1 {
+                        last_name
+                    } else {
+                        format!("{last_name} (+{})", staged_count.saturating_sub(1))
+                    };
+                    let notice: String = t_replace(
+                        loc,
+                        I18N_KEY_WEB_MSG_ATTACHED_FILE,
+                        &[(I18N_PH_LABEL, label.as_str())],
+                    );
+                    let _: bool = self.get_status_banner().set_if_changed(notice);
+                    self.request_composer_focus();
+                    return true;
+                }
+                if let Some(err_msg) = last_err {
+                    let _: bool = self.get_status_banner().set_if_changed(err_msg.clone());
+                    self.push_log(LogLevel::Warn, LOG_SRC_ATTACH, err_msg);
+                    return true;
+                }
+                false
+            }
+            NativeClipboardMedia::Binary {
+                filename,
+                mime_type,
+                bytes,
+            } => match self.attach_file_from_bytes(&filename, &mime_type, &bytes) {
+                Ok(_) => {
+                    self.request_composer_focus();
+                    true
+                }
+                Err(err_msg) => {
+                    let _: bool = self.get_status_banner().set_if_changed(err_msg.clone());
+                    self.push_log(LogLevel::Warn, LOG_SRC_ATTACH, err_msg);
+                    true
+                }
+            },
+        }
+    }
+
+    /// Inspects the native desktop OS clipboard for copied files, images, videos, or media items and stages them onto `pending_attachments`.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when clipboard media/files were consumed as attachments; `false` when normal plain-text paste should proceed.
+    #[must_use]
+    pub fn try_paste_clipboard_media(&self) -> bool {
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+        {
+            self.try_paste_clipboard_media_payload(read_native_clipboard_media())
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+        {
+            false
+        }
+    }
+
+    /// Returns `true` when the active UI is currently presenting a conversation chat screen rather than a plugin view, mobile non-chat tab, or blocking settings/voice modal.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when external dropped files should attach to the active conversation thread.
+    #[must_use]
+    pub fn is_currently_in_chat_session(&self) -> bool {
+        let on_chat_view: bool =
+            self.get_active_plugin_view_id().get_untracked().as_str() == VIEW_ID_CORE_CHAT;
+        let on_mobile_chat: bool =
+            self.get_mobile_pane().get_untracked() == MobileWorkspacePane::Chat;
+        let blocking_overlay: bool = self.is_layer_visible(OverlayLayer::SettingsModal)
+            || self.is_layer_visible(OverlayLayer::VoiceCallOverlay);
+        on_chat_view && on_mobile_chat && !blocking_overlay
+    }
+
+    /// Routes externally dropped [`LlmMediaAttachment`] items into chat: reuses the current thread when already on the chat screen, or creates a new conversation and switches to Chat when outside a conversation, staging attachments without auto-sending.
+    ///
+    /// # Arguments
+    ///
+    /// - `Vec<LlmMediaAttachment>` - Pre-validated dropped file or media attachments.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Number of attachments staged onto `pending_attachments`.
+    #[must_use]
+    pub fn handle_external_dropped_attachments(
+        &self,
+        attachments: Vec<LlmMediaAttachment>,
+    ) -> usize {
+        if attachments.is_empty() {
+            return 0;
+        }
+        if !self.is_currently_in_chat_session() {
+            self.close_overlay(OverlayLayer::SettingsModal);
+            self.close_overlay(OverlayLayer::VoiceCallOverlay);
+            self.close_overlay(OverlayLayer::CommandPalette);
+            self.close_overlay(OverlayLayer::ExportModal);
+            self.close_overlay(OverlayLayer::TabletHistoryDrawer);
+            self.close_overlay(OverlayLayer::MobileFilesDrawer);
+            let _: String = self.create_new_thread();
+        }
+        self.close_overlay(OverlayLayer::AttachModal);
+        let added_count: usize = attachments.len();
+        let last_name: String = attachments
+            .last()
+            .map(|att: &LlmMediaAttachment| att.get_filename().clone())
+            .unwrap_or_default();
+        let mut current: Vec<LlmMediaAttachment> = self.get_pending_attachments().get_untracked();
+        current.extend(attachments);
+        let _: bool = self.get_pending_attachments().set(current);
+        let loc: AppLocale = self.active_locale_untracked();
+        let label: String = if added_count == 1 {
+            last_name
+        } else {
+            format!("{last_name} (+{})", added_count.saturating_sub(1))
+        };
+        let notice: String = t_replace(
+            loc,
+            I18N_KEY_WEB_MSG_ATTACHED_FILE,
+            &[(I18N_PH_LABEL, label.as_str())],
+        );
+        let _: bool = self.get_status_banner().set_if_changed(notice);
+        self.request_composer_focus();
+        added_count
+    }
+
+    /// Reads externally dragged local files or directories and routes them into chat via [`Self::handle_external_dropped_attachments`].
+    ///
+    /// # Arguments
+    ///
+    /// - `&[PathBuf]` - Local filesystem paths dropped onto the application window.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Number of dropped files successfully staged onto `pending_attachments`.
+    #[must_use]
+    pub fn handle_external_file_drop(&self, paths: &[PathBuf]) -> usize {
+        if paths.is_empty() {
+            return 0;
+        }
+        let mut loaded: Vec<LlmMediaAttachment> = Vec::with_capacity(paths.len());
+        let mut last_err: Option<String> = None;
+        for path in paths.iter() {
+            match read_attachment_from_path(path) {
+                Ok(att) => loaded.push(att),
+                Err(err) => last_err = Some(err),
+            }
+        }
+        if loaded.is_empty() {
+            if let Some(err_msg) = last_err {
+                let _: bool = self.get_status_banner().set_if_changed(err_msg.clone());
+                self.push_log(LogLevel::Warn, LOG_SRC_ATTACH, err_msg);
+            }
+            return 0;
+        }
+        self.handle_external_dropped_attachments(loaded)
     }
 
     /// Removes a staged attachment at zero-based `index` from `pending_attachments`.
@@ -32359,6 +33599,51 @@ impl AgentClientState {
         Ok(normalized)
     }
 
+    /// Returns or mints this device's stable persisted signaling `device_id`, caching it in memory and persisting it into `signal_networks.json`.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Stable non-empty local device identifier.
+    fn ensure_stable_signal_device_id(&self) -> String {
+        let Self {
+            signal_device_id, ..
+        } = self;
+        let existing: String = signal_device_id.borrow().trim().to_string();
+        if !existing.is_empty() {
+            return existing;
+        }
+        let from_saved: Option<String> = self
+            .get_signal_saved_networks()
+            .get_untracked()
+            .into_iter()
+            .find_map(|prof: SavedSignalNetworkProfile| {
+                let id: &str = prof.get_device_id().trim();
+                if id.is_empty() {
+                    None
+                } else {
+                    Some(id.to_string())
+                }
+            });
+        let resolved: String = from_saved.unwrap_or_else(|| {
+            let platform: DevicePlatform = self.active_device_platform();
+            let mut hasher: DefaultHasher = DefaultHasher::new();
+            let ws_path: String = self.get_workspace_path().get_untracked();
+            ws_path.hash(&mut hasher);
+            signal_platform_tag(platform).hash(&mut hasher);
+            current_epoch_ms().hash(&mut hasher);
+            let digest: u64 = hasher.finish();
+            format!(
+                "euv-node-{}-{:012x}",
+                signal_platform_tag(platform),
+                digest & 0xffff_ffff_ffff
+            )
+        });
+        *signal_device_id.borrow_mut() = resolved.clone();
+        #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+        self.persist_signal_saved_networks();
+        resolved
+    }
+
     /// Resolves this device's stable identifier, display name, workspace label, and direct LAN bridge endpoints for signaling handshakes.
     ///
     /// # Returns
@@ -32366,11 +33651,7 @@ impl AgentClientState {
     /// - `(String, String, Option<String>, Vec<String>)` - `(device_id, device_name, workspace_name, direct_endpoints)`.
     fn build_local_signal_identity(&self) -> (String, String, Option<String>, Vec<String>) {
         let platform: DevicePlatform = self.active_device_platform();
-        let device_id: String = format!(
-            "euv-node-{}-{:08x}",
-            signal_platform_tag(platform),
-            current_epoch_ms() & 0xffff_ffff
-        );
+        let device_id: String = self.ensure_stable_signal_device_id();
         let ws_path: String = self.get_workspace_path().get_untracked();
         let ws_name: Option<String> = Path::new(&ws_path)
             .file_name()
@@ -32662,6 +33943,15 @@ impl AgentClientState {
                 .ok_or_else(|| CC_SIG_ERR_NO_SAVED_NETWORK.to_string())?
         };
         let clean_server: String = self.set_signaling_server_url(profile.get_server_url())?;
+        {
+            let Self {
+                pending_signal_reconnect_net_id,
+                pending_signal_reconnect_fallback_used,
+                ..
+            } = self;
+            *pending_signal_reconnect_net_id.borrow_mut() = Some(profile.get_network_id().clone());
+            pending_signal_reconnect_fallback_used.set(false);
+        }
         let capabilities: Vec<String> = SIGNAL_DEFAULT_CAPABILITIES
             .iter()
             .map(|cap: &&str| (*cap).to_string())
@@ -32680,6 +33970,34 @@ impl AgentClientState {
             handshake,
             Some(profile.get_node_secret().clone()),
         )
+    }
+
+    /// Removes a saved distributed signaling network profile by `network_id` and persists `signal_networks.json`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Saved signaling `network_id` to delete.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when a matching saved network was removed.
+    pub fn remove_saved_signal_network(&self, network_id: &str) -> bool {
+        let target: &str = network_id.trim();
+        if target.is_empty() {
+            return false;
+        }
+        let mut profiles: Vec<SavedSignalNetworkProfile> =
+            self.get_signal_saved_networks().get_untracked();
+        let before_len: usize = profiles.len();
+        profiles
+            .retain(|item: &SavedSignalNetworkProfile| item.get_network_id().as_str() != target);
+        if profiles.len() == before_len {
+            return false;
+        }
+        let _: bool = self.get_signal_saved_networks().set(profiles);
+        #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+        self.persist_signal_saved_networks();
+        true
     }
 
     /// Requests the active signaling hub to mint a fresh `XXXX-XXXX` invite code and QR payload.
@@ -32820,28 +34138,30 @@ impl AgentClientState {
         })
     }
 
-    /// Cleanly leaves the active distributed signaling network and closes the live WebSocket transport.
+    /// Cleanly leaves the active distributed signaling network, removes its tombstoned saved profile, and closes the live WebSocket transport.
     pub fn leave_signal_network(&self) {
         let network_id: String = self.get_signal_network_id().get_untracked();
         if !network_id.is_empty() {
             let _: Result<(), String> =
                 self.send_signal_client_message(SignalClientMessage::Leave {
-                    network_id,
+                    network_id: network_id.clone(),
                     reason: None,
                 });
+            let _: bool = self.remove_saved_signal_network(&network_id);
         }
         self.stop_signal_transport(SIGNAL_STATUS_DISCONNECTED.to_string());
     }
 
-    /// Permanently closes the active distributed signaling network for all members (hub role only).
+    /// Permanently closes the active distributed signaling network for all members (hub role only) and removes its tombstoned saved profile.
     pub fn close_signal_network(&self) {
         let network_id: String = self.get_signal_network_id().get_untracked();
         if !network_id.is_empty() {
             let _: Result<(), String> =
                 self.send_signal_client_message(SignalClientMessage::CloseNetwork {
-                    network_id,
+                    network_id: network_id.clone(),
                     reason: None,
                 });
+            let _: bool = self.remove_saved_signal_network(&network_id);
         }
         self.stop_signal_transport(SIGNAL_STATUS_DISCONNECTED.to_string());
     }
@@ -32894,8 +34214,34 @@ impl AgentClientState {
             if events.is_empty() {
                 return false;
             }
+            let mut saw_error_in_batch: bool = false;
+            let mut fallback_rejoin_started: bool = false;
             for ev in events.into_iter() {
-                self.apply_signal_client_event(ev);
+                match ev {
+                    SignalClientEvent::Error { code, message } => {
+                        saw_error_in_batch = true;
+                        if code.eq_ignore_ascii_case(SIGNAL_ERR_CODE_NODE_NOT_FOUND)
+                            && self.try_fallback_rejoin_saved_signal_network()
+                        {
+                            fallback_rejoin_started = true;
+                        } else {
+                            let notice: String =
+                                format!("{SIGNAL_STATUS_ERROR_PREFIX}{code}: {message}");
+                            let _: bool = self
+                                .get_signal_status_notice()
+                                .set_if_changed(notice.clone());
+                            self.push_log(LogLevel::Warn, LOG_SRC_SIGNAL, notice);
+                        }
+                    }
+                    SignalClientEvent::Disconnected(reason) => {
+                        if !fallback_rejoin_started {
+                            self.on_signal_disconnected_inner(reason, saw_error_in_batch);
+                        }
+                    }
+                    other => {
+                        self.apply_signal_client_event(other);
+                    }
+                }
             }
             Context::notify_frame_needed();
             true
@@ -32981,6 +34327,41 @@ impl AgentClientState {
                     reason,
                 });
             }
+            SignalServerMessage::NodeOnline {
+                epoch,
+                node_id,
+                role,
+                ..
+            }
+            | SignalServerMessage::NodeReconnected {
+                epoch,
+                node_id,
+                role,
+                ..
+            } => {
+                self.apply_signal_client_event(SignalClientEvent::NodePresenceChanged {
+                    epoch,
+                    node_id,
+                    role,
+                    online: true,
+                });
+            }
+            SignalServerMessage::NodeOffline {
+                epoch,
+                node_id,
+                role,
+                ..
+            } => {
+                self.apply_signal_client_event(SignalClientEvent::NodePresenceChanged {
+                    epoch,
+                    node_id,
+                    role,
+                    online: false,
+                });
+            }
+            SignalServerMessage::NodeUpdated { epoch, node, .. } => {
+                self.apply_signal_client_event(SignalClientEvent::NodeUpdated { epoch, node });
+            }
             SignalServerMessage::InviteCreated { invite, .. } => {
                 self.apply_signal_client_event(SignalClientEvent::InviteCreated(invite));
             }
@@ -33050,6 +34431,15 @@ impl AgentClientState {
                     .unwrap_or_else(|| network_id.clone());
                 let mode: SignalTopologyMode = topology.get_topology_mode();
                 let _: bool = self.get_signal_connected().set_if_changed(true);
+                {
+                    let Self {
+                        pending_signal_reconnect_net_id,
+                        pending_signal_reconnect_fallback_used,
+                        ..
+                    } = self;
+                    *pending_signal_reconnect_net_id.borrow_mut() = None;
+                    pending_signal_reconnect_fallback_used.set(false);
+                }
                 let _: bool = self
                     .get_signal_network_id()
                     .set_if_changed(network_id.clone());
@@ -33172,11 +34562,17 @@ impl AgentClientState {
                 self.show_clickable_notice(notify_body.clone(), AGENT_DEEP_LINK_PEER);
                 self.push_log(LogLevel::Info, LOG_SRC_SIGNAL, notify_body);
             }
-            SignalClientEvent::NetworkClosed { reason, .. } => {
+            SignalClientEvent::NetworkClosed { network_id, reason } => {
+                let _: bool = self.remove_saved_signal_network(&network_id);
                 let notice: String = format!("{SIGNAL_STATUS_CLOSED_PREFIX}{reason}");
-                self.on_signal_disconnected(notice);
+                self.on_signal_disconnected_inner(notice, false);
             }
             SignalClientEvent::Error { code, message } => {
+                if code.eq_ignore_ascii_case(SIGNAL_ERR_CODE_NODE_NOT_FOUND)
+                    && self.try_fallback_rejoin_saved_signal_network()
+                {
+                    return;
+                }
                 let notice: String = format!("{SIGNAL_STATUS_ERROR_PREFIX}{code}: {message}");
                 let _: bool = self
                     .get_signal_status_notice()
@@ -33184,9 +34580,132 @@ impl AgentClientState {
                 self.push_log(LogLevel::Warn, LOG_SRC_SIGNAL, notice);
             }
             SignalClientEvent::Disconnected(reason) => {
-                self.on_signal_disconnected(reason);
+                self.on_signal_disconnected_inner(reason, false);
+            }
+            SignalClientEvent::NodePresenceChanged {
+                epoch,
+                node_id,
+                role,
+                online,
+            } => {
+                let mut found: bool = false;
+                if let Some(mut topo) = self.get_signal_topology().get_untracked() {
+                    let next_epoch: u64 = topo.get_epoch().max(epoch);
+                    let _: &mut SignalTopologySnapshot = topo.set_epoch(next_epoch);
+                    if let Some(existing) =
+                        topo.get_mut_nodes()
+                            .iter_mut()
+                            .find(|n: &&mut SignalNodeInfo| {
+                                n.get_node_id().as_str() == node_id.as_str()
+                            })
+                    {
+                        let _: &mut SignalNodeInfo = existing.set_online(online).set_role(role);
+                        found = true;
+                    }
+                    let _: bool = self.get_signal_topology().set(Some(topo));
+                }
+                let prefix: &str = if online {
+                    SIGNAL_STATUS_NODE_ONLINE_PREFIX
+                } else {
+                    SIGNAL_STATUS_NODE_OFFLINE_PREFIX
+                };
+                let notice: String = format!("{prefix}{node_id} ({})", role.as_str());
+                let _: bool = self
+                    .get_signal_status_notice()
+                    .set_if_changed(notice.clone());
+                self.push_log(LogLevel::Info, LOG_SRC_SIGNAL, notice);
+                if !found {
+                    let _: Result<(), String> = self.query_signal_topology();
+                }
+            }
+            SignalClientEvent::NodeUpdated { epoch, node } => {
+                let node_label: String = if node.get_metadata().get_device_name().trim().is_empty()
+                {
+                    node.get_node_id().clone()
+                } else {
+                    node.get_metadata().get_device_name().clone()
+                };
+                if let Some(mut topo) = self.get_signal_topology().get_untracked() {
+                    let next_epoch: u64 = topo.get_epoch().max(epoch);
+                    let _: &mut SignalTopologySnapshot = topo.set_epoch(next_epoch);
+                    if let Some(existing) =
+                        topo.get_mut_nodes()
+                            .iter_mut()
+                            .find(|n: &&mut SignalNodeInfo| {
+                                n.get_node_id().as_str() == node.get_node_id().as_str()
+                            })
+                    {
+                        *existing = node;
+                    } else {
+                        topo.get_mut_nodes().push(node);
+                    }
+                    let _: bool = self.get_signal_topology().set(Some(topo));
+                }
+                let notice: String = format!("{SIGNAL_STATUS_NODE_UPDATED_PREFIX}{node_label}");
+                self.push_log(LogLevel::Info, LOG_SRC_SIGNAL, notice);
             }
         }
+    }
+
+    /// Attempts a one-shot invite rejoin fallback when an `Auth` reconnect fails with `NODE_NOT_FOUND` and a saved invite code or secret exists.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when fallback rejoin started cleanly.
+    #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+    fn try_fallback_rejoin_saved_signal_network(&self) -> bool {
+        let pending_net_id: Option<String> = {
+            let Self {
+                pending_signal_reconnect_net_id,
+                pending_signal_reconnect_fallback_used,
+                ..
+            } = self;
+            if pending_signal_reconnect_fallback_used.get() {
+                return false;
+            }
+            let id_opt: Option<String> = pending_signal_reconnect_net_id.borrow().clone();
+            if id_opt.is_some() {
+                pending_signal_reconnect_fallback_used.set(true);
+            }
+            id_opt
+        };
+        let Some(net_id) = pending_net_id else {
+            return false;
+        };
+        let saved: Vec<SavedSignalNetworkProfile> =
+            self.get_signal_saved_networks().get_untracked();
+        let Some(profile) = saved
+            .into_iter()
+            .find(|item: &SavedSignalNetworkProfile| item.get_network_id().as_str() == net_id)
+        else {
+            return false;
+        };
+        let has_code: bool = !profile.get_last_join_code().trim().is_empty();
+        let has_secret: bool = !profile.get_last_join_secret().trim().is_empty();
+        if !has_code && !has_secret {
+            return false;
+        }
+        let mut qr_payload: SignalInviteQrPayload = SignalInviteQrPayload::default();
+        let _: &mut SignalInviteQrPayload = qr_payload
+            .set_version(SIGNAL_QR_PAYLOAD_VERSION)
+            .set_server_url(profile.get_server_url().clone())
+            .set_join_code(profile.get_last_join_code().clone())
+            .set_network_id(profile.get_network_id().clone())
+            .set_join_secret(profile.get_last_join_secret().clone())
+            .set_topology_mode(profile.get_topology_mode())
+            .set_network_name(profile.get_network_name().clone())
+            .set_suggested_role(Some(profile.get_role()));
+        let rejoin_uri: String = qr_payload.to_signal_uri();
+        let _: bool = self
+            .get_signal_status_notice()
+            .set_if_changed(SIGNAL_STATUS_RECONNECT_FALLBACK.to_string());
+        self.push_log(
+            LogLevel::Info,
+            LOG_SRC_SIGNAL,
+            SIGNAL_STATUS_RECONNECT_FALLBACK.to_string(),
+        );
+        self.join_signal_network(&rejoin_uri, profile.get_role())
+            .is_ok()
     }
 
     /// Updates reactive invite code, shareable `euv-agent://signal?...` QR URI, and rendered QR matrix.
@@ -33244,6 +34763,16 @@ impl AgentClientState {
         let server_url: String = self.get_signal_server_url_input().get_untracked();
         let mut profiles: Vec<SavedSignalNetworkProfile> =
             self.get_signal_saved_networks().get_untracked();
+        let prev_invite: (String, String) = profiles
+            .iter()
+            .find(|item: &&SavedSignalNetworkProfile| item.get_network_id().as_str() == network_id)
+            .map(|item: &SavedSignalNetworkProfile| {
+                (
+                    item.get_last_join_code().clone(),
+                    item.get_last_join_secret().clone(),
+                )
+            })
+            .unwrap_or_default();
         profiles.retain(|item: &SavedSignalNetworkProfile| {
             item.get_network_id().as_str() != network_id
         });
@@ -33262,23 +34791,33 @@ impl AgentClientState {
             let _: &mut SavedSignalNetworkProfile = entry
                 .set_last_join_code(inv.get_join_code().clone())
                 .set_last_join_secret(inv.get_join_secret().clone());
+        } else {
+            let _: &mut SavedSignalNetworkProfile = entry
+                .set_last_join_code(prev_invite.0)
+                .set_last_join_secret(prev_invite.1);
         }
         profiles.insert(0, entry);
         let _: bool = self.get_signal_saved_networks().set(profiles);
         self.persist_signal_saved_networks();
     }
 
-    /// Persists the current `signal_saved_networks` list to `signal_networks.json` or browser `localStorage`.
+    /// Persists the current `signal_saved_networks` list and stable `device_id` to `signal_networks.json` or browser `localStorage`.
     #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
     fn persist_signal_saved_networks(&self) {
         if self.is_headless_isolated() {
             return;
         }
-        #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
-        let store: SignalNetworkStore = SignalNetworkStore::new(
+        let persisted_dev_id: String = {
+            let Self {
+                signal_device_id, ..
+            } = self;
+            signal_device_id.borrow().clone()
+        };
+        let mut store: SignalNetworkStore = SignalNetworkStore::new(
             SIGNAL_NETWORK_STORE_VERSION,
             self.get_signal_saved_networks().get_untracked(),
         );
+        let _: &mut SignalNetworkStore = store.set_device_id(persisted_dev_id);
         #[cfg(not(target_arch = "wasm32"))]
         {
             let path: PathBuf = {
@@ -33324,15 +34863,42 @@ impl AgentClientState {
         self.push_log(LogLevel::Warn, LOG_SRC_SIGNAL, notice);
     }
 
-    /// Marks the active distributed signaling session disconnected and clears ephemeral live topology state.
+    /// Marks the active distributed signaling session disconnected, clears dead native sessions, and resets ephemeral live topology and QR signals.
     ///
     /// # Arguments
     ///
     /// - `String` - Human-readable disconnect notice.
     pub(crate) fn on_signal_disconnected(&self, reason: String) {
+        self.on_signal_disconnected_inner(reason, false);
+    }
+
+    /// Internal disconnect cleanup clearing dead sessions and ephemeral live signals while optionally preserving an error notice emitted earlier in the same poll batch.
+    ///
+    /// # Arguments
+    ///
+    /// - `String` - Human-readable disconnect notice.
+    /// - `bool` - When `true`, keeps the existing `signal_status_notice` untouched.
+    fn on_signal_disconnected_inner(&self, reason: String, preserve_error_notice: bool) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let Self { signal_session, .. } = self;
+            if let Ok(mut guard) = signal_session.try_borrow_mut() {
+                let _: Option<SignalMeshSession> = guard.take();
+            }
+        }
         let _: bool = self.get_signal_connected().set_if_changed(false);
-        let _: bool = self.get_signal_status_notice().set_if_changed(reason);
+        if !preserve_error_notice {
+            let _: bool = self.get_signal_status_notice().set_if_changed(reason);
+        }
         let _: bool = self.get_signal_topology().set(None);
+        let _: bool = self.get_signal_network_id().set_if_changed(String::new());
+        let _: bool = self.get_signal_network_name().set_if_changed(String::new());
+        let _: bool = self.get_signal_self_node_id().set_if_changed(String::new());
+        let _: bool = self.get_signal_join_code().set_if_changed(String::new());
+        let _: bool = self
+            .get_signal_invite_qr_uri()
+            .set_if_changed(String::new());
+        let _: bool = self.get_signal_invite_qr_matrix().set(None);
     }
 
     /// Builds a structured JSON snapshot of the distributed signaling mesh state for LLM client-control tools.

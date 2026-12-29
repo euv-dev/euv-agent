@@ -149,3 +149,31 @@ pub(crate) const BRIDGE_DEBUG_FIELD_HAS_EXECUTOR: &str = "has_chat_executor";
 /// Substring marker matching HTTP 401 unauthorized status codes in unified HTTP retry errors.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const BRIDGE_HTTP_401_MARKER: &str = "HTTP 401";
+
+/// Timeout in milliseconds used when dialing the loopback/bound socket to wake a stopping bridge listener.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const BRIDGE_STOP_WAKE_TIMEOUT_MS: u64 = 200;
+
+/// Maximum bounded time in milliseconds `PeerBridgeServer::stop` polls for accept-loop exit after waking the socket.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const BRIDGE_STOP_JOIN_TIMEOUT_MS: u64 = 50;
+
+/// Polling step in milliseconds used by `PeerBridgeServer::stop` during bounded accept-loop shutdown.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const BRIDGE_STOP_JOIN_STEP_MS: u64 = 2;
+
+/// Default TCP port assumed for portless `http://` peer endpoint URLs.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const BRIDGE_DEFAULT_HTTP_PORT: u16 = 80;
+
+/// Default TCP port assumed for portless `https://` peer endpoint URLs.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const BRIDGE_DEFAULT_HTTPS_PORT: u16 = 443;
+
+/// Socket read/write timeout in seconds for standard workspace peer RPC calls (`ReadFile`, `WriteFile`, `ListDirectory`, `ScanProgressiveRules`).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const BRIDGE_STANDARD_RPC_TIMEOUT_SECS: u64 = 15;
+
+/// Socket read/write timeout in seconds for long-running remote peer RPC calls (`ExecuteCommand`, `GitClone`).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const BRIDGE_LONG_RPC_TIMEOUT_SECS: u64 = 120;

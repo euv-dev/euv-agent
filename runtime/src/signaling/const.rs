@@ -103,10 +103,30 @@ pub(crate) const SIGNAL_STORE_TMP_SUFFIX: &str = ".tmp";
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const SIGNAL_REASON_CLIENT_DISCONNECT: &str = "client_disconnect";
 
-/// Maximum bounded time in milliseconds `SignalMeshSession::stop` waits for a connected worker to flush `Leave`/`CloseNetwork` and close cleanly without blocking the UI thread on stalled dials.
+/// Maximum seconds allowed to finish reading a partially received WebSocket frame before treating the peer as half-open.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) const SIGNAL_STOP_JOIN_TIMEOUT_MS: u64 = 120;
+pub(crate) const SIGNAL_FRAME_READ_TIMEOUT_SECS: u64 = 15;
 
-/// Polling increment in milliseconds used by `SignalMeshSession::stop` while awaiting bounded cooperative worker exit.
+/// Maximum seconds to await a pong or inbound frame after sending a heartbeat ping before closing a dead connection.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) const SIGNAL_STOP_JOIN_STEP_MS: u64 = 5;
+pub(crate) const SIGNAL_CLIENT_PONG_TIMEOUT_SECS: u64 = 45;
+
+/// Overall HTTP timeout in milliseconds for signaling REST requests such as `/api/signal/v1/health`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const SIGNAL_HTTP_TIMEOUT_MS: u64 = 15_000;
+
+/// TCP connect timeout in milliseconds for signaling REST requests.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const SIGNAL_HTTP_CONNECT_TIMEOUT_MS: u64 = 10_000;
+
+/// Error returned when a half-open signaling WebSocket connection stalls mid-frame past its deadline.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const ERR_WS_FRAME_TIMEOUT: &str = "signaling WebSocket frame read timed out";
+
+/// Error returned internally when cooperative shutdown interrupts a partial WebSocket frame read.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const ERR_WS_SHUTDOWN: &str = "signaling WebSocket shutdown requested";
+
+/// Error emitted when a live signaling connection receives no pong or inbound traffic within the heartbeat timeout window.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const ERR_WS_HEARTBEAT_TIMEOUT: &str = "signaling heartbeat pong timed out";

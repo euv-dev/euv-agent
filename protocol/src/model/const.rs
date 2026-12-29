@@ -237,3 +237,27 @@ pub const THINKING_BLOCK_KIND_REDACTED: &str = "redacted_thinking";
 
 /// MIME type prefix identifying raster or vector image attachments (`"image/"`).
 pub const MEDIA_MIME_IMAGE_PREFIX: &str = "image/";
+
+/// MIME type prefix identifying video attachments (`"video/"`).
+pub const MEDIA_MIME_VIDEO_PREFIX: &str = "video/";
+
+/// MIME type prefix identifying audio attachments (`"audio/"`).
+pub const MEDIA_MIME_AUDIO_PREFIX: &str = "audio/";
+
+/// MIME type identifying PDF document attachments (`"application/pdf"`).
+pub const MEDIA_MIME_PDF: &str = "application/pdf";
+
+/// Compact uppercase media badge for image attachments.
+pub const MEDIA_BADGE_IMG: &str = "IMG";
+
+/// Compact uppercase media badge for video attachments.
+pub const MEDIA_BADGE_VID: &str = "VID";
+
+/// Compact uppercase media badge for audio attachments.
+pub const MEDIA_BADGE_AUD: &str = "AUD";
+
+/// Compact uppercase media badge for PDF document attachments.
+pub const MEDIA_BADGE_PDF: &str = "PDF";
+
+/// Compact uppercase media badge for generic file attachments.
+pub const MEDIA_BADGE_FILE: &str = "FILE";

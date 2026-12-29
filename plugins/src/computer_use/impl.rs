@@ -103,6 +103,93 @@ impl ComputerUsePlugin {
         computer_use_backend_label()
     }
 
+    /// Queries live host accessibility and screen-recording trust without triggering OS prompts.
+    ///
+    /// # Returns
+    ///
+    /// - `ComputerUsePermissionStatus` - Non-prompting host permission status.
+    #[must_use]
+    pub fn permission_status() -> ComputerUsePermissionStatus {
+        query_computer_use_permissions()
+    }
+
+    /// Triggers native OS accessibility and (on macOS 26+) screen-recording trust prompts when missing.
+    ///
+    /// # Returns
+    ///
+    /// - `ComputerUsePermissionStatus` - Refreshed permission status after triggering missing prompts.
+    #[must_use]
+    pub fn request_permissions() -> ComputerUsePermissionStatus {
+        request_computer_use_permissions()
+    }
+
+    /// Selects the most relevant macOS System Settings privacy deep link for the given permission posture.
+    ///
+    /// # Arguments
+    ///
+    /// - `ComputerUsePermissionStatus` - Live accessibility and screen-recording permission posture.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - macOS `x-apple.systempreferences:` URI targeting the missing permission pane.
+    #[must_use]
+    pub fn recommended_settings_url(status: ComputerUsePermissionStatus) -> &'static str {
+        recommended_macos_settings_url(status)
+    }
+
+    /// Returns `true` when `tool_name` belongs to the built-in Computer Use accessibility plugin.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Tool identifier supplied by an LLM or host dispatcher.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` for any `computer_use_*` or short alias tool handled by [`ComputerUsePlugin`].
+    #[must_use]
+    pub fn is_computer_use_tool(tool_name: &str) -> bool {
+        matches!(
+            tool_name,
+            TOOL_COMPUTER_USE_LIST_APPS
+                | TOOL_COMPUTER_USE_INSPECT_TREE
+                | TOOL_COMPUTER_USE_FIND_ELEMENTS
+                | TOOL_COMPUTER_USE_ACT
+                | TOOL_COMPUTER_USE_BATCH
+                | TOOL_COMPUTER_BATCH_ALIAS
+                | TOOL_COMPUTER_USE_ZOOM
+                | TOOL_COMPUTER_ZOOM_ALIAS
+        )
+    }
+
+    /// Executes a Computer Use LLM tool completely outside the shared `PluginRegistry` lock using the process-shared snapshot cache so native AX IPC never deadlocks the UI thread.
+    ///
+    /// # Arguments
+    ///
+    /// - `&PluginToolCallRequest` - Tool identifier and JSON arguments.
+    /// - `PermissionMode` - Active host permission posture.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<PluginToolCallResult>` - Serialized accessibility report or batch outcome when matched.
+    #[must_use]
+    pub fn execute_tool_lock_free(
+        request: &PluginToolCallRequest,
+        permission_mode: PermissionMode,
+    ) -> Option<PluginToolCallResult> {
+        let snap: ComputerUseSnapshotCache = lock_shared_computer_use_cache().clone();
+        let (_, result, updated_cache): (
+            Option<ComputerUseReport>,
+            Option<PluginToolCallResult>,
+            Option<ComputerUseSnapshotCache>,
+        ) = Self::run_tool_with_cache(request, permission_mode, &snap);
+        if let Some(next_cache) = updated_cache {
+            let mut cache: MutexGuard<'static, ComputerUseSnapshotCache> =
+                lock_shared_computer_use_cache();
+            *cache = next_cache;
+        }
+        result
+    }
+
     /// Executes a computer-use slash command statelessly without acquiring the shared `PluginRegistry` write lock.
     ///
     /// # Arguments
@@ -152,6 +239,10 @@ impl ComputerUsePlugin {
             || sub_lower == CU_SUBCMD_STATUS
         {
             list_accessible_apps()
+        } else if sub_lower == CU_SUBCMD_GRANT {
+            format_permission_status_report(request_computer_use_permissions())
+        } else if sub_lower == CU_SUBCMD_PERMISSIONS {
+            format_permission_status_report(query_computer_use_permissions())
         } else if sub_lower == CU_SUBCMD_TREE {
             let mut parts: Vec<&str> = rest
                 .split(CU_DELIMITER_PIPE)
@@ -167,7 +258,20 @@ impl ComputerUsePlugin {
                 .first()
                 .and_then(|d: &&str| d.parse::<usize>().ok())
                 .unwrap_or(DEFAULT_CU_MAX_DEPTH);
-            inspect_accessibility_tree(app_opt, None, depth, DEFAULT_CU_MAX_NODES)
+            let mut captured: ComputerUseReport =
+                inspect_accessibility_tree(app_opt, None, depth, DEFAULT_CU_MAX_NODES);
+            if captured.get_ok() {
+                let mut cache: MutexGuard<'static, ComputerUseSnapshotCache> =
+                    lock_shared_computer_use_cache();
+                Self::apply_snapshot_diff_to_report(
+                    &mut captured,
+                    &mut cache,
+                    None,
+                    DEFAULT_CU_MAX_NODES,
+                    true,
+                );
+            }
+            captured
         } else if sub_lower == CU_SUBCMD_FIND {
             let segs: Vec<&str> = rest.split(CU_DELIMITER_PIPE).map(str::trim).collect();
             let (app_opt, selector): (Option<&str>, &str) = if segs.len() >= 2 {
@@ -533,6 +637,443 @@ impl ComputerUsePlugin {
             .set_escalation(escalation);
         outcome
     }
+    /// Updates `cache` with `report`'s captured nodes and writes the resulting semantic diff and optional compact tree onto `report`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut ComputerUseReport` - Captured accessibility report to enrich.
+    /// - `&mut ComputerUseSnapshotCache` - Snapshot cache updated with the captured node list.
+    /// - `Option<u32>` - Optional explicit target process identifier overriding `report.get_target_pid()`.
+    /// - `usize` - Maximum compact tree node budget.
+    /// - `bool` - When `true`, also formats and stores the compact tree text.
+    pub(crate) fn apply_snapshot_diff_to_report(
+        report: &mut ComputerUseReport,
+        cache: &mut ComputerUseSnapshotCache,
+        pid_opt: Option<u32>,
+        max_nodes: usize,
+        include_compact_tree: bool,
+    ) {
+        let resolved_pid: u32 = pid_opt.or(report.get_target_pid()).unwrap_or(0);
+        let target_key: String = report.get_target_app().clone();
+        let raw_nodes: Vec<ComputerUseNodeInfo> = report.get_nodes().clone();
+        let (compact, diff): (Vec<ComputerUseCompactNode>, ComputerUseSemanticDiff) = cache
+            .update_and_diff(
+                resolved_pid,
+                &target_key,
+                &raw_nodes,
+                DEFAULT_CU_DIFF_MAX_LINES,
+            );
+        if include_compact_tree {
+            let clamped_nodes: usize = max_nodes.clamp(1, MAX_CU_NODES);
+            let (tree_text, tree_trunc, tree_rem): (String, bool, usize) =
+                ComputerUseSnapshotCache::render_compact_tree(&compact, clamped_nodes);
+            let merged_trunc: bool = report.get_truncated() || tree_trunc;
+            let _: &mut ComputerUseReport = report
+                .set_compact_tree(tree_text)
+                .set_diff_text(diff.get_text().clone())
+                .set_truncated(merged_trunc)
+                .set_remaining_count(tree_rem.max(diff.get_remaining_count()));
+        } else {
+            let merged_trunc: bool = report.get_truncated() || diff.get_truncated();
+            let _: &mut ComputerUseReport = report
+                .set_diff_text(diff.get_text().clone())
+                .set_truncated(merged_trunc)
+                .set_remaining_count(diff.get_remaining_count());
+        }
+    }
+
+    /// Executes a Computer Use LLM tool against a cloned snapshot cache without holding any lock during blocking `xa11y` OS IPC.
+    ///
+    /// # Arguments
+    ///
+    /// - `&PluginToolCallRequest` - Tool identifier and JSON arguments.
+    /// - `PermissionMode` - Active host permission posture.
+    /// - `&ComputerUseSnapshotCache` - Starting snapshot cache used for `ref` resolution and semantic diffing.
+    ///
+    /// # Returns
+    ///
+    /// - `ComputerUseToolExecution` - Optional report, serialized tool result, and updated snapshot cache when mutated.
+    fn run_tool_with_cache(
+        request: &PluginToolCallRequest,
+        permission_mode: PermissionMode,
+        initial_cache: &ComputerUseSnapshotCache,
+    ) -> ComputerUseToolExecution {
+        let tool_name: &str = request.get_tool_name().as_str();
+        let args_json: &str = request.get_arguments_json().as_str();
+        let mut updated_cache: Option<ComputerUseSnapshotCache> = None;
+        let report: ComputerUseReport = match tool_name {
+            TOOL_COMPUTER_USE_LIST_APPS => list_accessible_apps(),
+            TOOL_COMPUTER_USE_INSPECT_TREE => {
+                let app_opt: Option<String> = extract_json_string(args_json, CU_JSON_KEY_APP_NAME);
+                let pid_opt: Option<u32> =
+                    extract_json_usize(args_json, CU_JSON_KEY_PID).map(|v: usize| v as u32);
+                let depth: usize = extract_json_usize(args_json, CU_JSON_KEY_MAX_DEPTH)
+                    .unwrap_or(DEFAULT_CU_MAX_DEPTH);
+                let max_nodes: usize = extract_json_usize(args_json, CU_JSON_KEY_MAX_NODES)
+                    .unwrap_or(DEFAULT_CU_MAX_NODES);
+                let mut report: ComputerUseReport =
+                    inspect_accessibility_tree(app_opt.as_deref(), pid_opt, depth, max_nodes);
+                if report.get_ok() {
+                    let mut next_cache: ComputerUseSnapshotCache = initial_cache.clone();
+                    Self::apply_snapshot_diff_to_report(
+                        &mut report,
+                        &mut next_cache,
+                        pid_opt,
+                        max_nodes,
+                        true,
+                    );
+                    updated_cache = Some(next_cache);
+                }
+                report
+            }
+            TOOL_COMPUTER_USE_FIND_ELEMENTS => {
+                let Some(selector) = extract_json_string(args_json, CU_JSON_KEY_SELECTOR) else {
+                    return (
+                        None,
+                        Some(PluginToolCallResult::new(
+                            false,
+                            format!("Missing `{CU_JSON_KEY_SELECTOR}` argument."),
+                        )),
+                        None,
+                    );
+                };
+                let app_opt: Option<String> = extract_json_string(args_json, CU_JSON_KEY_APP_NAME);
+                let pid_opt: Option<u32> =
+                    extract_json_usize(args_json, CU_JSON_KEY_PID).map(|v: usize| v as u32);
+                let limit: usize = extract_json_usize(args_json, CU_JSON_KEY_LIMIT)
+                    .unwrap_or(DEFAULT_CU_FIND_LIMIT);
+                find_accessibility_elements(app_opt.as_deref(), pid_opt, &selector, limit)
+            }
+            TOOL_COMPUTER_USE_ACT => {
+                let mut app_opt: Option<String> =
+                    extract_json_string(args_json, CU_JSON_KEY_APP_NAME);
+                let mut pid_opt: Option<u32> =
+                    extract_json_usize(args_json, CU_JSON_KEY_PID).map(|v: usize| v as u32);
+                let window_key: String = app_opt.clone().unwrap_or_default();
+                let (selector, resolved_node): (String, Option<ComputerUseNodeInfo>) =
+                    if let Some(sel) = extract_json_string(args_json, CU_JSON_KEY_SELECTOR) {
+                        (sel, None)
+                    } else if let Some(ref_id) = extract_json_string(args_json, CU_JSON_KEY_REF)
+                        .or_else(|| extract_json_string(args_json, CU_JSON_KEY_REF_ID))
+                    {
+                        let looked_up: Option<(u32, String, ComputerUseCompactNode)> =
+                            initial_cache
+                                .resolve_ref_with_target(pid_opt.unwrap_or(0), &window_key, &ref_id)
+                                .map(
+                                    |(c_pid, c_key, compact): (
+                                        u32,
+                                        String,
+                                        &ComputerUseCompactNode,
+                                    )| {
+                                        (c_pid, c_key, compact.clone())
+                                    },
+                                );
+                        match looked_up {
+                            Some((cached_pid, cached_key, compact)) => {
+                                if app_opt.is_none() && !cached_key.is_empty() {
+                                    app_opt = Some(cached_key);
+                                }
+                                if pid_opt.is_none() && cached_pid != 0 {
+                                    pid_opt = Some(cached_pid);
+                                }
+                                let info: ComputerUseNodeInfo = ComputerUseNodeInfo::new(
+                                    compact.get_depth(),
+                                    compact.get_role().clone(),
+                                    compact.get_name().clone(),
+                                    compact.get_value().clone(),
+                                    Vec::new(),
+                                    compact.get_states().clone(),
+                                );
+                                (compact.to_selector(), Some(info))
+                            }
+                            None => {
+                                return (
+                                    None,
+                                    Some(PluginToolCallResult::new(
+                                        false,
+                                        CU_ERR_UNKNOWN_REF.to_string(),
+                                    )),
+                                    None,
+                                );
+                            }
+                        }
+                    } else {
+                        return (
+                            None,
+                            Some(PluginToolCallResult::new(
+                                false,
+                                format!("Missing `{CU_JSON_KEY_SELECTOR}` argument."),
+                            )),
+                            None,
+                        );
+                    };
+                let Some(action_raw) = extract_json_string(args_json, CU_JSON_KEY_ACTION) else {
+                    return (
+                        None,
+                        Some(PluginToolCallResult::new(
+                            false,
+                            format!("Missing `{CU_JSON_KEY_ACTION}` argument."),
+                        )),
+                        None,
+                    );
+                };
+                let Some(action_kind) = parse_computer_use_action(&action_raw) else {
+                    return (
+                        None,
+                        Some(PluginToolCallResult::new(
+                            false,
+                            format!("Unsupported accessibility action `{action_raw}`."),
+                        )),
+                        None,
+                    );
+                };
+                let value_opt: Option<String> = extract_json_string(args_json, CU_JSON_KEY_VALUE);
+                let confirmed: bool = from_str::<Value>(args_json)
+                    .map(|val: Value| json_value_bool(&val, CU_JSON_KEY_CONFIRMED))
+                    .unwrap_or(false);
+                if !confirmed
+                    && let Some(node_ref) = resolved_node.as_ref()
+                    && let Some(esc) =
+                        classify_cu_safety_boundary(&selector, action_kind, Some(node_ref))
+                {
+                    let esc_report: ComputerUseReport = computer_use_escalation_report(
+                        computer_use_backend_label().to_string(),
+                        app_opt.unwrap_or_default(),
+                        esc,
+                    );
+                    let blocks: Vec<DynamicUiBlock> = build_computer_use_blocks(&esc_report);
+                    let payload: String = to_string(&esc_report).unwrap_or_default();
+                    let mut res: PluginToolCallResult = PluginToolCallResult::new(false, payload);
+                    let _: &mut PluginToolCallResult = res.set_blocks(blocks);
+                    return (Some(esc_report), Some(res), None);
+                }
+                let mut report: ComputerUseReport = execute_accessibility_action_checked(
+                    app_opt.as_deref(),
+                    pid_opt,
+                    &selector,
+                    action_kind,
+                    value_opt.as_deref(),
+                    permission_mode,
+                    confirmed,
+                );
+                if report.get_ok() {
+                    let after: ComputerUseReport = inspect_accessibility_tree(
+                        app_opt.as_deref(),
+                        pid_opt,
+                        DEFAULT_CU_MAX_DEPTH,
+                        DEFAULT_CU_MAX_NODES,
+                    );
+                    if after.get_ok() {
+                        let mut next_cache: ComputerUseSnapshotCache = initial_cache.clone();
+                        let mut diff_source: ComputerUseReport = after;
+                        Self::apply_snapshot_diff_to_report(
+                            &mut diff_source,
+                            &mut next_cache,
+                            pid_opt,
+                            DEFAULT_CU_MAX_NODES,
+                            false,
+                        );
+                        updated_cache = Some(next_cache);
+                        let merged_trunc: bool =
+                            report.get_truncated() || diff_source.get_truncated();
+                        let _: &mut ComputerUseReport = report
+                            .set_diff_text(diff_source.get_diff_text().clone())
+                            .set_truncated(merged_trunc)
+                            .set_remaining_count(diff_source.get_remaining_count());
+                    }
+                }
+                report
+            }
+            TOOL_COMPUTER_USE_BATCH | TOOL_COMPUTER_BATCH_ALIAS => {
+                let (steps, app_opt, pid_opt, max_depth, max_nodes): ParsedComputerUseBatchArgs =
+                    match parse_cu_batch_args(args_json) {
+                        Ok(parsed) => parsed,
+                        Err(err) => {
+                            return (None, Some(PluginToolCallResult::new(false, err)), None);
+                        }
+                    };
+                if steps.is_empty() {
+                    return (
+                        None,
+                        Some(PluginToolCallResult::new(
+                            false,
+                            CU_ERR_EMPTY_BATCH.to_string(),
+                        )),
+                        None,
+                    );
+                }
+                let pid: u32 = pid_opt.unwrap_or(0);
+                let window_key: String = app_opt.clone().unwrap_or_default();
+                let mut temp_plugin: ComputerUsePlugin = ComputerUsePlugin::create();
+                let _: &mut ComputerUsePlugin =
+                    temp_plugin.set_snapshot_cache(initial_cache.clone());
+                let resolved_target: (Option<String>, Option<u32>) = if app_opt.is_none() {
+                    let first_ref: Option<&str> = steps
+                        .iter()
+                        .map(|st: &ComputerUseBatchStep| st.get_ref_id().trim())
+                        .find(|r: &&str| !r.is_empty());
+                    if let Some(ref_id) = first_ref
+                        && let Some((c_pid, c_key, _)) = temp_plugin
+                            .get_snapshot_cache()
+                            .resolve_ref_with_target(pid, &window_key, ref_id)
+                    {
+                        let next_app: Option<String> =
+                            if c_key.is_empty() { None } else { Some(c_key) };
+                        let next_pid: Option<u32> = if pid_opt.is_some() {
+                            pid_opt
+                        } else if c_pid != 0 {
+                            Some(c_pid)
+                        } else {
+                            None
+                        };
+                        (next_app, next_pid)
+                    } else {
+                        (app_opt, pid_opt)
+                    }
+                } else {
+                    (app_opt, pid_opt)
+                };
+                let (eff_app_opt, eff_pid_opt): (Option<String>, Option<u32>) = resolved_target;
+                let eff_pid: u32 = eff_pid_opt.unwrap_or(0);
+                let eff_key: String = eff_app_opt.clone().unwrap_or_default();
+                let batch_outcome: ComputerUseBatchOutcome = temp_plugin.execute_batch_with(
+                    (eff_pid, &eff_key),
+                    &steps,
+                    permission_mode,
+                    |sel: &str, act: ComputerUseActionKind, val: Option<&str>| {
+                        let step_rep: ComputerUseReport = execute_accessibility_action_checked(
+                            eff_app_opt.as_deref(),
+                            eff_pid_opt,
+                            sel,
+                            act,
+                            val,
+                            permission_mode,
+                            true,
+                        );
+                        if step_rep.get_ok() {
+                            Ok(())
+                        } else {
+                            Err(step_rep.get_summary().clone())
+                        }
+                    },
+                    || {
+                        let after: ComputerUseReport = inspect_accessibility_tree(
+                            eff_app_opt.as_deref(),
+                            eff_pid_opt,
+                            max_depth,
+                            max_nodes,
+                        );
+                        if after.get_ok() {
+                            Some(after.get_nodes().clone())
+                        } else {
+                            None
+                        }
+                    },
+                );
+                let next_cache: Option<ComputerUseSnapshotCache> =
+                    if batch_outcome.get_executed_count() > 0 {
+                        Some(temp_plugin.get_snapshot_cache().clone())
+                    } else {
+                        None
+                    };
+                let ok: bool = batch_outcome.get_ok();
+                let summary: String = format!(
+                    "Batch executed {}/{} step(s) (ok={ok}, requires_confirmation={}).",
+                    batch_outcome.get_executed_count(),
+                    batch_outcome.get_total_count(),
+                    batch_outcome.get_requires_confirmation()
+                );
+                let mut report: ComputerUseReport = ComputerUseReport::new(
+                    ok,
+                    computer_use_backend_label().to_string(),
+                    eff_key,
+                    summary,
+                    Vec::new(),
+                    Vec::new(),
+                    batch_outcome.get_diff_truncated(),
+                );
+                let _: &mut ComputerUseReport = report
+                    .set_diff_text(batch_outcome.get_diff_text().clone())
+                    .set_remaining_count(batch_outcome.get_diff_remaining_count())
+                    .set_requires_confirmation(batch_outcome.get_requires_confirmation())
+                    .set_escalation(batch_outcome.try_get_escalation().cloned());
+                let blocks: Vec<DynamicUiBlock> = build_computer_use_blocks(&report);
+                let payload: String = to_string(&batch_outcome).unwrap_or_default();
+                let mut res: PluginToolCallResult = PluginToolCallResult::new(ok, payload);
+                let _: &mut PluginToolCallResult = res.set_blocks(blocks);
+                return (Some(report), Some(res), next_cache);
+            }
+            TOOL_COMPUTER_USE_ZOOM | TOOL_COMPUTER_ZOOM_ALIAS => {
+                let root: Value = match from_str::<Value>(args_json) {
+                    Ok(val) => val,
+                    Err(_) => {
+                        return (
+                            None,
+                            Some(PluginToolCallResult::new(
+                                false,
+                                CU_ERR_INVALID_ARGS_JSON.to_string(),
+                            )),
+                            None,
+                        );
+                    }
+                };
+                let rect: (u32, u32, u32, u32) = (
+                    json_value_u32(&root, CU_JSON_KEY_X),
+                    json_value_u32(&root, CU_JSON_KEY_Y),
+                    json_value_u32(&root, CU_JSON_KEY_WIDTH),
+                    json_value_u32(&root, CU_JSON_KEY_HEIGHT),
+                );
+                let frame: (u32, u32) = (
+                    json_value_u32(&root, CU_JSON_KEY_FRAME_WIDTH),
+                    json_value_u32(&root, CU_JSON_KEY_FRAME_HEIGHT),
+                );
+                let scale: u32 = json_value_u32(&root, CU_JSON_KEY_SCALE);
+                let Some(bounds) = ComputerUseZoomBounds::clamp(rect, frame, scale) else {
+                    return (
+                        None,
+                        Some(PluginToolCallResult::new(
+                            false,
+                            CU_ERR_INVALID_ZOOM_FRAME.to_string(),
+                        )),
+                        None,
+                    );
+                };
+                let summary: String = format!(
+                    "Zoomed region ({}, {}, {}x{}) at {}x -> {}x{} within {}x{}.",
+                    bounds.get_x(),
+                    bounds.get_y(),
+                    bounds.get_width(),
+                    bounds.get_height(),
+                    bounds.get_scale(),
+                    bounds.get_output_width(),
+                    bounds.get_output_height(),
+                    bounds.get_frame_width(),
+                    bounds.get_frame_height()
+                );
+                let report: ComputerUseReport = ComputerUseReport::new(
+                    true,
+                    computer_use_backend_label().to_string(),
+                    String::new(),
+                    summary,
+                    Vec::new(),
+                    Vec::new(),
+                    false,
+                );
+                let blocks: Vec<DynamicUiBlock> = build_computer_use_blocks(&report);
+                let payload: String = to_string(&bounds).unwrap_or_default();
+                let mut res: PluginToolCallResult = PluginToolCallResult::new(true, payload);
+                let _: &mut PluginToolCallResult = res.set_blocks(blocks);
+                return (Some(report), Some(res), None);
+            }
+            _ => return (None, None, None),
+        };
+        let ok: bool = report.get_ok();
+        let blocks: Vec<DynamicUiBlock> = build_computer_use_blocks(&report);
+        let payload: String = to_string(&report).unwrap_or_default();
+        let mut res: PluginToolCallResult = PluginToolCallResult::new(ok, payload);
+        let _: &mut PluginToolCallResult = res.set_blocks(blocks);
+        (Some(report), Some(res), updated_cache)
+    }
 }
 
 /// Optional-field accessor helpers for [`ComputerUseReport`].
@@ -580,18 +1121,14 @@ impl ComputerUseCompactNode {
         )
     }
 
-    /// Converts this compact node into a Playwright-style accessibility selector string.
+    /// Converts this compact node into a quote-safe Playwright-style `xa11y` accessibility selector string.
     ///
     /// # Returns
     ///
-    /// - `String` - Role-only or `role[name='...']` accessibility selector.
+    /// - `String` - Role-only or quote-safe `role[name=...]` accessibility selector.
     #[must_use]
     pub fn to_selector(&self) -> String {
-        if self.get_name().is_empty() {
-            return self.get_role().clone();
-        }
-        let escaped: String = self.get_name().replace('\'', "\\'");
-        format!("{}[name='{escaped}']", self.get_role())
+        build_cu_selector(self.get_role(), self.get_name())
     }
 }
 
@@ -660,7 +1197,7 @@ impl ComputerUseSnapshotCache {
         let mut occ_counts: Vec<(String, usize)> = Vec::new();
         let mut compact_nodes: Vec<ComputerUseCompactNode> = Vec::with_capacity(raw_nodes.len());
         for raw in raw_nodes.iter() {
-            let role: String = raw.get_role().trim().to_ascii_lowercase();
+            let role: String = normalize_cu_role_name(raw.get_role());
             let name: String = escape_cu_inline(raw.get_name().trim());
             let base_key: String = format!("{}|{role}|{name}", raw.get_depth());
             let occ_idx: usize = if let Some(pair) = occ_counts
@@ -766,6 +1303,95 @@ impl ComputerUseSnapshotCache {
         )
     }
 
+    /// Resolves a short reference (`e1..`) inside `(pid, window_key)` along with its owning cached target `(pid, window_key)`.
+    ///
+    /// # Arguments
+    ///
+    /// - `u32` - Target process identifier (`0` when unspecified).
+    /// - `&str` - Application or window key (empty falls back to the latest matching snapshot).
+    /// - `&str` - Compact reference identifier (e.g. `"e2"`).
+    ///
+    /// # Returns
+    ///
+    /// - `Option<(u32, String, &ComputerUseCompactNode)>` - Resolved `(pid, window_key, compact_node)` tuple when found.
+    #[must_use]
+    pub fn resolve_ref_with_target(
+        &self,
+        pid: u32,
+        window_key: &str,
+        ref_id: &str,
+    ) -> Option<(u32, String, &ComputerUseCompactNode)> {
+        let norm_key: String = window_key.trim().to_ascii_lowercase();
+        let norm_ref: &str = ref_id.trim();
+        let entries: &[ComputerUseSnapshotEntry] = self.get_entries().as_slice();
+        if !norm_key.is_empty() {
+            if let Some(found) = entries
+                .iter()
+                .rev()
+                .find(|e: &&ComputerUseSnapshotEntry| {
+                    e.get_pid() == pid && e.get_window_key() == &norm_key
+                })
+                .and_then(|e: &ComputerUseSnapshotEntry| {
+                    e.get_nodes()
+                        .iter()
+                        .find(|n: &&ComputerUseCompactNode| {
+                            n.get_ref_id().eq_ignore_ascii_case(norm_ref)
+                        })
+                        .map(|n: &ComputerUseCompactNode| {
+                            (e.get_pid(), e.get_window_key().clone(), n)
+                        })
+                })
+            {
+                return Some(found);
+            }
+            return entries
+                .iter()
+                .rev()
+                .filter(|e: &&ComputerUseSnapshotEntry| {
+                    e.get_window_key() == &norm_key && (pid == 0 || e.get_pid() == 0)
+                })
+                .find_map(|e: &ComputerUseSnapshotEntry| {
+                    e.get_nodes()
+                        .iter()
+                        .find(|n: &&ComputerUseCompactNode| {
+                            n.get_ref_id().eq_ignore_ascii_case(norm_ref)
+                        })
+                        .map(|n: &ComputerUseCompactNode| {
+                            (e.get_pid(), e.get_window_key().clone(), n)
+                        })
+                });
+        }
+        if pid != 0
+            && let Some(found) = entries
+                .iter()
+                .rev()
+                .filter(|e: &&ComputerUseSnapshotEntry| e.get_pid() == pid)
+                .find_map(|e: &ComputerUseSnapshotEntry| {
+                    e.get_nodes()
+                        .iter()
+                        .find(|n: &&ComputerUseCompactNode| {
+                            n.get_ref_id().eq_ignore_ascii_case(norm_ref)
+                        })
+                        .map(|n: &ComputerUseCompactNode| {
+                            (e.get_pid(), e.get_window_key().clone(), n)
+                        })
+                })
+        {
+            return Some(found);
+        }
+        entries
+            .iter()
+            .rev()
+            .find_map(|e: &ComputerUseSnapshotEntry| {
+                e.get_nodes()
+                    .iter()
+                    .find(|n: &&ComputerUseCompactNode| {
+                        n.get_ref_id().eq_ignore_ascii_case(norm_ref)
+                    })
+                    .map(|n: &ComputerUseCompactNode| (e.get_pid(), e.get_window_key().clone(), n))
+            })
+    }
+
     /// Resolves a short reference (`e1..`) inside `(pid, window_key)` to its cached [`ComputerUseCompactNode`].
     ///
     /// # Arguments
@@ -784,18 +1410,8 @@ impl ComputerUseSnapshotCache {
         window_key: &str,
         ref_id: &str,
     ) -> Option<&ComputerUseCompactNode> {
-        let norm_key: String = window_key.trim().to_ascii_lowercase();
-        let norm_ref: &str = ref_id.trim();
-        let entry: &ComputerUseSnapshotEntry =
-            self.get_entries()
-                .iter()
-                .find(|e: &&ComputerUseSnapshotEntry| {
-                    e.get_pid() == pid && e.get_window_key() == &norm_key
-                })?;
-        entry
-            .get_nodes()
-            .iter()
-            .find(|n: &&ComputerUseCompactNode| n.get_ref_id().eq_ignore_ascii_case(norm_ref))
+        self.resolve_ref_with_target(pid, window_key, ref_id)
+            .map(|(_, _, node): (u32, String, &ComputerUseCompactNode)| node)
     }
 
     /// Resolves a short reference (`e1..`) inside `(pid, window_key)` into a Playwright-style accessibility selector.
@@ -1018,304 +1634,21 @@ impl AgentPlugin for ComputerUsePlugin {
         request: &PluginToolCallRequest,
         host: &mut PluginHostContext,
     ) -> Option<PluginToolCallResult> {
-        let tool_name: &str = request.get_tool_name().as_str();
-        let args_json: &str = request.get_arguments_json().as_str();
-        let report: ComputerUseReport = match tool_name {
-            TOOL_COMPUTER_USE_LIST_APPS => list_accessible_apps(),
-            TOOL_COMPUTER_USE_INSPECT_TREE => {
-                let app_opt: Option<String> = extract_json_string(args_json, CU_JSON_KEY_APP_NAME);
-                let pid_opt: Option<u32> =
-                    extract_json_usize(args_json, CU_JSON_KEY_PID).map(|v: usize| v as u32);
-                let depth: usize = extract_json_usize(args_json, CU_JSON_KEY_MAX_DEPTH)
-                    .unwrap_or(DEFAULT_CU_MAX_DEPTH);
-                let max_nodes: usize = extract_json_usize(args_json, CU_JSON_KEY_MAX_NODES)
-                    .unwrap_or(DEFAULT_CU_MAX_NODES);
-                let mut report: ComputerUseReport =
-                    inspect_accessibility_tree(app_opt.as_deref(), pid_opt, depth, max_nodes);
-                if report.get_ok() {
-                    let target_key: String = report.get_target_app().clone();
-                    let raw_nodes: Vec<ComputerUseNodeInfo> = report.get_nodes().clone();
-                    let (compact, diff): (Vec<ComputerUseCompactNode>, ComputerUseSemanticDiff) =
-                        self.get_mut_snapshot_cache().update_and_diff(
-                            pid_opt.unwrap_or(0),
-                            &target_key,
-                            &raw_nodes,
-                            DEFAULT_CU_DIFF_MAX_LINES,
-                        );
-                    let clamped_nodes: usize = max_nodes.clamp(1, MAX_CU_NODES);
-                    let (tree_text, tree_trunc, tree_rem): (String, bool, usize) =
-                        ComputerUseSnapshotCache::render_compact_tree(&compact, clamped_nodes);
-                    let merged_trunc: bool = report.get_truncated() || tree_trunc;
-                    let _: &mut ComputerUseReport = report
-                        .set_compact_tree(tree_text)
-                        .set_diff_text(diff.get_text().clone())
-                        .set_truncated(merged_trunc)
-                        .set_remaining_count(tree_rem.max(diff.get_remaining_count()));
-                }
-                report
-            }
-            TOOL_COMPUTER_USE_FIND_ELEMENTS => {
-                let Some(selector) = extract_json_string(args_json, CU_JSON_KEY_SELECTOR) else {
-                    return Some(PluginToolCallResult::new(
-                        false,
-                        format!("Missing `{CU_JSON_KEY_SELECTOR}` argument."),
-                    ));
-                };
-                let app_opt: Option<String> = extract_json_string(args_json, CU_JSON_KEY_APP_NAME);
-                let pid_opt: Option<u32> =
-                    extract_json_usize(args_json, CU_JSON_KEY_PID).map(|v: usize| v as u32);
-                let limit: usize = extract_json_usize(args_json, CU_JSON_KEY_LIMIT)
-                    .unwrap_or(DEFAULT_CU_FIND_LIMIT);
-                find_accessibility_elements(app_opt.as_deref(), pid_opt, &selector, limit)
-            }
-            TOOL_COMPUTER_USE_ACT => {
-                let app_opt: Option<String> = extract_json_string(args_json, CU_JSON_KEY_APP_NAME);
-                let pid_opt: Option<u32> =
-                    extract_json_usize(args_json, CU_JSON_KEY_PID).map(|v: usize| v as u32);
-                let window_key: &str = app_opt.as_deref().unwrap_or_default();
-                let (selector, resolved_node): (String, Option<ComputerUseNodeInfo>) =
-                    if let Some(sel) = extract_json_string(args_json, CU_JSON_KEY_SELECTOR) {
-                        (sel, None)
-                    } else if let Some(ref_id) = extract_json_string(args_json, CU_JSON_KEY_REF)
-                        .or_else(|| extract_json_string(args_json, CU_JSON_KEY_REF_ID))
-                    {
-                        match self.get_snapshot_cache().resolve_ref_node(
-                            pid_opt.unwrap_or(0),
-                            window_key,
-                            &ref_id,
-                        ) {
-                            Some(compact) => {
-                                let info: ComputerUseNodeInfo = ComputerUseNodeInfo::new(
-                                    compact.get_depth(),
-                                    compact.get_role().clone(),
-                                    compact.get_name().clone(),
-                                    compact.get_value().clone(),
-                                    Vec::new(),
-                                    compact.get_states().clone(),
-                                );
-                                (compact.to_selector(), Some(info))
-                            }
-                            None => {
-                                return Some(PluginToolCallResult::new(
-                                    false,
-                                    CU_ERR_UNKNOWN_REF.to_string(),
-                                ));
-                            }
-                        }
-                    } else {
-                        return Some(PluginToolCallResult::new(
-                            false,
-                            format!("Missing `{CU_JSON_KEY_SELECTOR}` argument."),
-                        ));
-                    };
-                let Some(action_raw) = extract_json_string(args_json, CU_JSON_KEY_ACTION) else {
-                    return Some(PluginToolCallResult::new(
-                        false,
-                        format!("Missing `{CU_JSON_KEY_ACTION}` argument."),
-                    ));
-                };
-                let Some(action_kind) = parse_computer_use_action(&action_raw) else {
-                    return Some(PluginToolCallResult::new(
-                        false,
-                        format!("Unsupported accessibility action `{action_raw}`."),
-                    ));
-                };
-                let value_opt: Option<String> = extract_json_string(args_json, CU_JSON_KEY_VALUE);
-                let confirmed: bool = from_str::<Value>(args_json)
-                    .map(|val: Value| json_value_bool(&val, CU_JSON_KEY_CONFIRMED))
-                    .unwrap_or(false);
-                if !confirmed
-                    && let Some(node_ref) = resolved_node.as_ref()
-                    && let Some(esc) =
-                        classify_cu_safety_boundary(&selector, action_kind, Some(node_ref))
-                {
-                    let esc_report: ComputerUseReport = computer_use_escalation_report(
-                        computer_use_backend_label().to_string(),
-                        app_opt.unwrap_or_default(),
-                        esc,
-                    );
-                    let blocks: Vec<DynamicUiBlock> = build_computer_use_blocks(&esc_report);
-                    let payload: String = to_string(&esc_report).unwrap_or_default();
-                    let _: &mut Self = self.set_last_report(Some(esc_report));
-                    let mut res: PluginToolCallResult = PluginToolCallResult::new(false, payload);
-                    let _: &mut PluginToolCallResult = res.set_blocks(blocks);
-                    return Some(res);
-                }
-                let mut report: ComputerUseReport = execute_accessibility_action_checked(
-                    app_opt.as_deref(),
-                    pid_opt,
-                    &selector,
-                    action_kind,
-                    value_opt.as_deref(),
-                    host.get_permission_mode(),
-                    confirmed,
-                );
-                if report.get_ok() {
-                    let after: ComputerUseReport = inspect_accessibility_tree(
-                        app_opt.as_deref(),
-                        pid_opt,
-                        DEFAULT_CU_MAX_DEPTH,
-                        DEFAULT_CU_MAX_NODES,
-                    );
-                    if after.get_ok() {
-                        let (_, diff): (Vec<ComputerUseCompactNode>, ComputerUseSemanticDiff) =
-                            self.get_mut_snapshot_cache().update_and_diff(
-                                pid_opt.unwrap_or(0),
-                                after.get_target_app(),
-                                after.get_nodes(),
-                                DEFAULT_CU_DIFF_MAX_LINES,
-                            );
-                        let merged_trunc: bool = report.get_truncated() || diff.get_truncated();
-                        let _: &mut ComputerUseReport = report
-                            .set_diff_text(diff.get_text().clone())
-                            .set_truncated(merged_trunc)
-                            .set_remaining_count(diff.get_remaining_count());
-                    }
-                }
-                report
-            }
-            TOOL_COMPUTER_USE_BATCH | TOOL_COMPUTER_BATCH_ALIAS => {
-                let (steps, app_opt, pid_opt, max_depth, max_nodes): ParsedComputerUseBatchArgs =
-                    match parse_cu_batch_args(args_json) {
-                        Ok(parsed) => parsed,
-                        Err(err) => {
-                            return Some(PluginToolCallResult::new(false, err));
-                        }
-                    };
-                if steps.is_empty() {
-                    return Some(PluginToolCallResult::new(
-                        false,
-                        CU_ERR_EMPTY_BATCH.to_string(),
-                    ));
-                }
-                let pid: u32 = pid_opt.unwrap_or(0);
-                let window_key: String = app_opt.clone().unwrap_or_default();
-                let mode: PermissionMode = host.get_permission_mode();
-                let batch_outcome: ComputerUseBatchOutcome = self.execute_batch_with(
-                    (pid, &window_key),
-                    &steps,
-                    mode,
-                    |sel: &str, act: ComputerUseActionKind, val: Option<&str>| {
-                        let step_rep: ComputerUseReport = execute_accessibility_action_checked(
-                            app_opt.as_deref(),
-                            pid_opt,
-                            sel,
-                            act,
-                            val,
-                            mode,
-                            true,
-                        );
-                        if step_rep.get_ok() {
-                            Ok(())
-                        } else {
-                            Err(step_rep.get_summary().clone())
-                        }
-                    },
-                    || {
-                        let after: ComputerUseReport = inspect_accessibility_tree(
-                            app_opt.as_deref(),
-                            pid_opt,
-                            max_depth,
-                            max_nodes,
-                        );
-                        if after.get_ok() {
-                            Some(after.get_nodes().clone())
-                        } else {
-                            None
-                        }
-                    },
-                );
-                let ok: bool = batch_outcome.get_ok();
-                let summary: String = format!(
-                    "Batch executed {}/{} step(s) (ok={ok}, requires_confirmation={}).",
-                    batch_outcome.get_executed_count(),
-                    batch_outcome.get_total_count(),
-                    batch_outcome.get_requires_confirmation()
-                );
-                let mut report: ComputerUseReport = ComputerUseReport::new(
-                    ok,
-                    computer_use_backend_label().to_string(),
-                    window_key,
-                    summary,
-                    Vec::new(),
-                    Vec::new(),
-                    batch_outcome.get_diff_truncated(),
-                );
-                let _: &mut ComputerUseReport = report
-                    .set_diff_text(batch_outcome.get_diff_text().clone())
-                    .set_remaining_count(batch_outcome.get_diff_remaining_count())
-                    .set_requires_confirmation(batch_outcome.get_requires_confirmation())
-                    .set_escalation(batch_outcome.try_get_escalation().cloned());
-                let blocks: Vec<DynamicUiBlock> = build_computer_use_blocks(&report);
-                let payload: String = to_string(&batch_outcome).unwrap_or_default();
-                let _: &mut Self = self.set_last_report(Some(report));
-                let mut res: PluginToolCallResult = PluginToolCallResult::new(ok, payload);
-                let _: &mut PluginToolCallResult = res.set_blocks(blocks);
-                return Some(res);
-            }
-            TOOL_COMPUTER_USE_ZOOM | TOOL_COMPUTER_ZOOM_ALIAS => {
-                let root: Value = match from_str::<Value>(args_json) {
-                    Ok(val) => val,
-                    Err(_) => {
-                        return Some(PluginToolCallResult::new(
-                            false,
-                            CU_ERR_INVALID_ARGS_JSON.to_string(),
-                        ));
-                    }
-                };
-                let rect: (u32, u32, u32, u32) = (
-                    json_value_u32(&root, CU_JSON_KEY_X),
-                    json_value_u32(&root, CU_JSON_KEY_Y),
-                    json_value_u32(&root, CU_JSON_KEY_WIDTH),
-                    json_value_u32(&root, CU_JSON_KEY_HEIGHT),
-                );
-                let frame: (u32, u32) = (
-                    json_value_u32(&root, CU_JSON_KEY_FRAME_WIDTH),
-                    json_value_u32(&root, CU_JSON_KEY_FRAME_HEIGHT),
-                );
-                let scale: u32 = json_value_u32(&root, CU_JSON_KEY_SCALE);
-                let Some(bounds) = ComputerUseZoomBounds::clamp(rect, frame, scale) else {
-                    return Some(PluginToolCallResult::new(
-                        false,
-                        CU_ERR_INVALID_ZOOM_FRAME.to_string(),
-                    ));
-                };
-                let summary: String = format!(
-                    "Zoomed region ({}, {}, {}x{}) at {}x -> {}x{} within {}x{}.",
-                    bounds.get_x(),
-                    bounds.get_y(),
-                    bounds.get_width(),
-                    bounds.get_height(),
-                    bounds.get_scale(),
-                    bounds.get_output_width(),
-                    bounds.get_output_height(),
-                    bounds.get_frame_width(),
-                    bounds.get_frame_height()
-                );
-                let report: ComputerUseReport = ComputerUseReport::new(
-                    true,
-                    computer_use_backend_label().to_string(),
-                    String::new(),
-                    summary,
-                    Vec::new(),
-                    Vec::new(),
-                    false,
-                );
-                let blocks: Vec<DynamicUiBlock> = build_computer_use_blocks(&report);
-                let payload: String = to_string(&bounds).unwrap_or_default();
-                let _: &mut Self = self.set_last_report(Some(report));
-                let mut res: PluginToolCallResult = PluginToolCallResult::new(true, payload);
-                let _: &mut PluginToolCallResult = res.set_blocks(blocks);
-                return Some(res);
-            }
-            _ => return None,
-        };
-        let ok: bool = report.get_ok();
-        let blocks: Vec<DynamicUiBlock> = build_computer_use_blocks(&report);
-        let payload: String = to_string(&report).unwrap_or_default();
-        let _: &mut Self = self.set_last_report(Some(report));
-        let mut res: PluginToolCallResult = PluginToolCallResult::new(ok, payload);
-        let _: &mut PluginToolCallResult = res.set_blocks(blocks);
-        Some(res)
+        let (report_opt, result, updated_cache): (
+            Option<ComputerUseReport>,
+            Option<PluginToolCallResult>,
+            Option<ComputerUseSnapshotCache>,
+        ) = Self::run_tool_with_cache(
+            request,
+            host.get_permission_mode(),
+            self.get_snapshot_cache(),
+        );
+        if let Some(report) = report_opt {
+            let _: &mut Self = self.set_last_report(Some(report));
+        }
+        if let Some(next_cache) = updated_cache {
+            let _: &mut Self = self.set_snapshot_cache(next_cache);
+        }
+        result
     }
 }

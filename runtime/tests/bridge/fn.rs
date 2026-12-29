@@ -354,3 +354,101 @@ fn private_bridge_retries_cover_the_whole_policy_delay_in_one_sleep() {
         }
     }
 }
+
+#[test]
+fn peer_bridge_client_call_rejects_http_401_non_2xx_and_supports_portless_authority() {
+    assert_eq!(
+        parse_peer_authority("http://example.com").unwrap(),
+        "example.com:80"
+    );
+    assert_eq!(
+        parse_peer_authority("https://example.com/api").unwrap(),
+        "example.com:443"
+    );
+    assert_eq!(
+        parse_peer_authority("http://[::1]/rpc").unwrap(),
+        "[::1]:80"
+    );
+    assert_eq!(
+        parse_peer_authority("https://[::1]/rpc").unwrap(),
+        "[::1]:443"
+    );
+    let pc_ws: PathBuf = make_temp_dir("bridge-auth-401");
+    let pc_engine: AgentRuntimeEngine = AgentRuntimeEngine::create(
+        pc_ws.clone(),
+        None,
+        DevicePlatform::MacOs,
+        PermissionMode::AutoSafe,
+    );
+    let mut server: PeerBridgeServer =
+        PeerBridgeServer::start("127.0.0.1:0", "strict-token".to_string(), pc_engine).unwrap();
+    let bad_client: PeerBridgeClient =
+        PeerBridgeClient::new(server.endpoint_url(), "wrong-token".to_string());
+    let err_401: String = bad_client
+        .call(&AgentRpcRequest::GetDeviceInfo)
+        .expect_err("HTTP 401 must return Err instead of Ok(AgentRpcResponse::Error)");
+    assert_eq!(err_401, ERR_INVALID_PAIRING_TOKEN);
+    let ok_client: PeerBridgeClient =
+        PeerBridgeClient::new(server.endpoint_url(), "strict-token".to_string());
+    assert!(matches!(
+        ok_client.call(&AgentRpcRequest::GetDeviceInfo),
+        Ok(AgentRpcResponse::DeviceInfo(_))
+    ));
+    server.stop();
+    let listener: TcpListener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr: SocketAddr = listener.local_addr().unwrap();
+    let mock_500: JoinHandle<()> = spawn(move || {
+        let (mut stream, _): (TcpStream, SocketAddr) = listener.accept().unwrap();
+        let _: ParsedHttpRequest = read_http_request(&mut stream).unwrap();
+        let body: String = serde_json::to_string(&AgentRpcResponse::Pong {
+            timestamp: "2026-01-01T00:00:00Z".to_string(),
+        })
+        .unwrap();
+        let resp: String = format!(
+            "HTTP/1.1 500 Internal Server Error\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        stream.write_all(resp.as_bytes()).unwrap();
+        stream.flush().unwrap();
+    });
+    let err_client: PeerBridgeClient =
+        PeerBridgeClient::new(format!("http://{addr}"), "strict-token".to_string());
+    let err_500: String = err_client
+        .call(&AgentRpcRequest::GetDeviceInfo)
+        .expect_err("HTTP 500 must return Err even when body is valid JSON");
+    assert!(err_500.contains("500"));
+    mock_500.join().unwrap();
+    assert!(parse_peer_authority("   ").is_err());
+    assert!(parse_peer_authority("http:///path-only").is_err());
+    assert_eq!(
+        parse_peer_authority("http://[::1]:8443/api").unwrap(),
+        "[::1]:8443"
+    );
+    assert_eq!(
+        parse_peer_authority("127.0.0.1:9000/rpc").unwrap(),
+        "127.0.0.1:9000"
+    );
+    let malformed_listener: TcpListener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let malformed_addr: SocketAddr = malformed_listener.local_addr().unwrap();
+    let malformed_srv: JoinHandle<()> = spawn(move || {
+        let (mut stream, _): (TcpStream, SocketAddr) = malformed_listener.accept().unwrap();
+        let _: ParsedHttpRequest = read_http_request(&mut stream).unwrap();
+        stream.write_all(b"NOT_HTTP_WITHOUT_HEADER_END").unwrap();
+        stream.flush().unwrap();
+    });
+    let malformed_client: PeerBridgeClient = PeerBridgeClient::new(
+        format!("http://{malformed_addr}"),
+        "strict-token".to_string(),
+    );
+    let err_malformed: String = malformed_client
+        .call(&AgentRpcRequest::GetDeviceInfo)
+        .expect_err("malformed HTTP response must return Err");
+    assert!(!err_malformed.is_empty());
+    malformed_srv.join().unwrap();
+    let https_dead: PeerBridgeClient = PeerBridgeClient::new(
+        "https://127.0.0.1:1".to_string(),
+        "strict-token".to_string(),
+    );
+    assert!(https_dead.call(&AgentRpcRequest::GetDeviceInfo).is_err());
+    let _: Result<(), io::Error> = fs::remove_dir_all(&pc_ws);
+}

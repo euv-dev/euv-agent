@@ -6986,3 +6986,340 @@ fn anthropic_messages_payload_temperature_reasoning_and_prompt_contracts() {
         );
     }
 }
+
+#[test]
+fn openai_gpt5_and_reasoning_models_emit_max_completion_tokens_and_omit_temperature() {
+    let msgs: Vec<LlmChatMessage> = vec![LlmChatMessage::new(
+        LlmMessageRole::User,
+        "hello".to_string(),
+    )];
+    let reasoning_models: [&str; 12] = [
+        "gpt-5",
+        "gpt-5-mini",
+        "gpt-5.4",
+        "o1",
+        "o1-mini",
+        "o3",
+        "o3-mini",
+        "o4",
+        "o4-mini",
+        "codex-mini",
+        "openai/gpt-5",
+        "OpenAI/O3-Mini",
+    ];
+    for model_id in reasoning_models {
+        let mut profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
+            "oai-reasoning".to_string(),
+            "OpenAI".to_string(),
+            ProviderWireApi::OpenAiChat,
+            "https://api.openai.com/v1".to_string(),
+            "sk-test".to_string(),
+            model_id.to_string(),
+        );
+        let _: &mut ModelProviderProfile = profile.set_max_tokens(4096).set_temperature(0.2);
+        let (url, body): (String, Value) =
+            ProviderStepResponse::build_provider_request_payload(&profile, &msgs, &[], false);
+        assert_eq!(url, "https://api.openai.com/v1/chat/completions");
+        assert_eq!(
+            body.get("max_completion_tokens"),
+            Some(&json!(4096)),
+            "expected max_completion_tokens for {model_id}"
+        );
+        assert!(
+            body.get(JKEY_MAX_TOKENS).is_none(),
+            "max_tokens must be omitted for {model_id}"
+        );
+        assert!(
+            body.get(JKEY_TEMPERATURE).is_none(),
+            "temperature must be omitted for {model_id}"
+        );
+    }
+    let legacy_models: [&str; 6] = [
+        "gpt-4o-mini",
+        "gpt-4.1",
+        "deepseek-chat",
+        "qwen2.5-coder",
+        "llama3.3",
+        "openai/gpt-4o",
+    ];
+    for model_id in legacy_models {
+        let mut profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
+            "oai-legacy".to_string(),
+            "Compat".to_string(),
+            ProviderWireApi::OpenAiChat,
+            "https://compat.example.com/v1".to_string(),
+            "sk-test".to_string(),
+            model_id.to_string(),
+        );
+        let _: &mut ModelProviderProfile = profile.set_max_tokens(2048).set_temperature(0.25);
+        let (_url, body): (String, Value) =
+            ProviderStepResponse::build_provider_request_payload(&profile, &msgs, &[], false);
+        assert_eq!(
+            body.get(JKEY_MAX_TOKENS),
+            Some(&json!(2048)),
+            "expected max_tokens for {model_id}"
+        );
+        assert!(
+            body.get("max_completion_tokens").is_none(),
+            "max_completion_tokens must be omitted for {model_id}"
+        );
+        let temp_val: f64 = body
+            .get(JKEY_TEMPERATURE)
+            .and_then(|v: &Value| v.as_f64())
+            .expect("temperature must be preserved for legacy model");
+        assert!((temp_val - 0.25).abs() < 1e-4);
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn openai_chat_reactive_http_400_swaps_max_tokens_and_strips_temperature_with_cache() {
+    let root: PathBuf = make_temp_dir("llm-oai-compat-400");
+    let engine: AgentRuntimeEngine = AgentRuntimeEngine::create(
+        root.clone(),
+        None,
+        DevicePlatform::MacOs,
+        PermissionMode::AutoSafe,
+    );
+    let (mock_url, reqs, srv): (String, Arc<RwLock<Vec<String>>>, JoinHandle<()>) =
+        spawn_status_recording_mock_server(vec![
+            (
+                400,
+                r#"{"error":{"message":"Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead."}}"#.to_string(),
+            ),
+            (
+                400,
+                r#"{"error":{"message":"Unsupported value: 'temperature' does not support 0.2 with this model. Only the default (1) value is supported."}}"#.to_string(),
+            ),
+            (
+                200,
+                json!({"choices":[{"message":{"role":"assistant","content":"compat turn 1 ok"}}],"usage":{"prompt_tokens":40,"completion_tokens":10}}).to_string(),
+            ),
+            (
+                200,
+                json!({"choices":[{"message":{"role":"assistant","content":"compat turn 2 cached ok"}}],"usage":{"prompt_tokens":42,"completion_tokens":12}}).to_string(),
+            ),
+        ]);
+    let mut profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "oai-compat-alias".to_string(),
+        "OpenAI Compat".to_string(),
+        ProviderWireApi::OpenAiChat,
+        format!("{mock_url}/v1"),
+        "sk-compat".to_string(),
+        "custom-reasoning-alias".to_string(),
+    );
+    let _: &mut ModelProviderProfile = profile.set_max_tokens(3072).set_temperature(0.2);
+    let turn1: LlmAgentTurnResult = run_agent_turn(
+        &engine,
+        &profile,
+        &[LlmChatMessage::new(LlmMessageRole::User, "hi".to_string())],
+    )
+    .expect("turn 1 should succeed after max_tokens and temperature fallback");
+    assert_eq!(turn1.get_assistant_markdown(), "compat turn 1 ok");
+    let turn2: LlmAgentTurnResult = run_agent_turn(
+        &engine,
+        &profile,
+        &[LlmChatMessage::new(
+            LlmMessageRole::User,
+            "again".to_string(),
+        )],
+    )
+    .expect("turn 2 should reuse cached compat flags without extra 400s");
+    assert_eq!(turn2.get_assistant_markdown(), "compat turn 2 cached ok");
+    srv.join().unwrap();
+    let recorded: Vec<String> = reqs.blocking_read().clone();
+    assert_eq!(recorded.len(), 4);
+    let r0: Value = from_str::<Value>(&recorded[0]).unwrap();
+    let r1: Value = from_str::<Value>(&recorded[1]).unwrap();
+    let r2: Value = from_str::<Value>(&recorded[2]).unwrap();
+    let r3: Value = from_str::<Value>(&recorded[3]).unwrap();
+    assert_eq!(r0.get(JKEY_MAX_TOKENS), Some(&json!(3072)));
+    assert!(r0.get("max_completion_tokens").is_none());
+    assert!(r0.get(JKEY_TEMPERATURE).is_some());
+    assert!(r1.get(JKEY_MAX_TOKENS).is_none());
+    assert_eq!(r1.get("max_completion_tokens"), Some(&json!(3072)));
+    assert!(r1.get(JKEY_TEMPERATURE).is_some());
+    assert!(r2.get(JKEY_MAX_TOKENS).is_none());
+    assert_eq!(r2.get("max_completion_tokens"), Some(&json!(3072)));
+    assert!(r2.get(JKEY_TEMPERATURE).is_none());
+    assert!(r3.get(JKEY_MAX_TOKENS).is_none());
+    assert_eq!(r3.get("max_completion_tokens"), Some(&json!(3072)));
+    assert!(r3.get(JKEY_TEMPERATURE).is_none());
+    let _: Result<(), io::Error> = fs::remove_dir_all(&root);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn openai_chat_reactive_http_400_swaps_max_completion_tokens_to_max_tokens_and_chains_three_mutations()
+ {
+    let root: PathBuf = make_temp_dir("llm-oai-compat-rev");
+    let engine: AgentRuntimeEngine = AgentRuntimeEngine::create(
+        root.clone(),
+        None,
+        DevicePlatform::MacOs,
+        PermissionMode::AutoSafe,
+    );
+    let (rev_url, rev_reqs, rev_srv): (String, Arc<RwLock<Vec<String>>>, JoinHandle<()>) =
+        spawn_status_recording_mock_server(vec![
+            (
+                400,
+                r#"{"error":{"message":"Unknown parameter: 'max_completion_tokens'. Use 'max_tokens' instead."}}"#.to_string(),
+            ),
+            (
+                200,
+                json!({"choices":[{"message":{"role":"assistant","content":"legacy gateway ok"}}],"usage":{"prompt_tokens":20,"completion_tokens":8}}).to_string(),
+            ),
+            (
+                200,
+                json!({"choices":[{"message":{"role":"assistant","content":"legacy gateway cached ok"}}],"usage":{"prompt_tokens":22,"completion_tokens":9}}).to_string(),
+            ),
+        ]);
+    let mut rev_profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "oai-rev-gw".to_string(),
+        "Legacy Gateway".to_string(),
+        ProviderWireApi::OpenAiChat,
+        format!("{rev_url}/v1"),
+        "sk-rev".to_string(),
+        "gpt-5".to_string(),
+    );
+    let _: &mut ModelProviderProfile = rev_profile.set_max_tokens(1024);
+    let rev_turn1: LlmAgentTurnResult = run_agent_turn(
+        &engine,
+        &rev_profile,
+        &[LlmChatMessage::new(LlmMessageRole::User, "hi".to_string())],
+    )
+    .expect("legacy gateway should succeed after swapping back to max_tokens");
+    assert_eq!(rev_turn1.get_assistant_markdown(), "legacy gateway ok");
+    let rev_turn2: LlmAgentTurnResult = run_agent_turn(
+        &engine,
+        &rev_profile,
+        &[LlmChatMessage::new(LlmMessageRole::User, "hi2".to_string())],
+    )
+    .expect("second turn should reuse cached max_tokens preference");
+    assert_eq!(
+        rev_turn2.get_assistant_markdown(),
+        "legacy gateway cached ok"
+    );
+    rev_srv.join().unwrap();
+    let rev_recorded: Vec<String> = rev_reqs.blocking_read().clone();
+    assert_eq!(rev_recorded.len(), 3);
+    let rr0: Value = from_str::<Value>(&rev_recorded[0]).unwrap();
+    let rr1: Value = from_str::<Value>(&rev_recorded[1]).unwrap();
+    let rr2: Value = from_str::<Value>(&rev_recorded[2]).unwrap();
+    assert_eq!(rr0.get("max_completion_tokens"), Some(&json!(1024)));
+    assert!(rr0.get(JKEY_MAX_TOKENS).is_none());
+    assert_eq!(rr1.get(JKEY_MAX_TOKENS), Some(&json!(1024)));
+    assert!(rr1.get("max_completion_tokens").is_none());
+    assert_eq!(rr2.get(JKEY_MAX_TOKENS), Some(&json!(1024)));
+    assert!(rr2.get("max_completion_tokens").is_none());
+    let (chain_url, chain_reqs, chain_srv): (String, Arc<RwLock<Vec<String>>>, JoinHandle<()>) =
+        spawn_status_recording_mock_server(vec![
+            (
+                400,
+                r#"{"error":{"message":"Unknown parameter: 'prompt_cache_key'"}}"#.to_string(),
+            ),
+            (
+                422,
+                r#"{"detail":"Unsupported parameter: 'max_tokens' is not supported. Use 'max_completion_tokens' instead."}"#.to_string(),
+            ),
+            (
+                400,
+                r#"{"error":{"message":"Unsupported parameter: 'temperature'"}}"#.to_string(),
+            ),
+            (
+                200,
+                json!({"choices":[{"message":{"role":"assistant","content":"triple compat ok"}}],"usage":{"prompt_tokens":30,"completion_tokens":10}}).to_string(),
+            ),
+        ]);
+    let mut chain_profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "oai-triple".to_string(),
+        "Triple Compat".to_string(),
+        ProviderWireApi::OpenAiChat,
+        format!("{chain_url}/v1"),
+        "sk-triple".to_string(),
+        "strict-gateway-model".to_string(),
+    );
+    let _: &mut ModelProviderProfile = chain_profile.set_max_tokens(2048).set_temperature(0.3);
+    let chain_turn: LlmAgentTurnResult = run_agent_turn(
+        &engine,
+        &chain_profile,
+        &[LlmChatMessage::new(
+            LlmMessageRole::User,
+            "triple".to_string(),
+        )],
+    )
+    .expect("three sequential compat mutations must succeed within bound");
+    assert_eq!(chain_turn.get_assistant_markdown(), "triple compat ok");
+    chain_srv.join().unwrap();
+    let chain_recorded: Vec<String> = chain_reqs.blocking_read().clone();
+    assert_eq!(chain_recorded.len(), 4);
+    let cr3: Value = from_str::<Value>(&chain_recorded[3]).unwrap();
+    assert!(cr3.get(JKEY_PROMPT_CACHE_KEY).is_none());
+    assert!(cr3.get(JKEY_MAX_TOKENS).is_none());
+    assert_eq!(cr3.get("max_completion_tokens"), Some(&json!(2048)));
+    assert!(cr3.get(JKEY_TEMPERATURE).is_none());
+    assert!(ProviderStepResponse::is_openai_reasoning_or_gpt5_model(
+        "openai/gpt-5.2"
+    ));
+    assert!(!ProviderStepResponse::is_openai_reasoning_or_gpt5_model(
+        "gpt-4o"
+    ));
+    let mut compat_payload: Value = json!({"max_tokens": 512, "temperature": 0.7});
+    let mut compat_prof: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "oai-pub-wrapper".to_string(),
+        "Pub Wrapper".to_string(),
+        ProviderWireApi::OpenAiChat,
+        "https://api.example.invalid/v1".to_string(),
+        "sk-test".to_string(),
+        "custom-compat-model".to_string(),
+    );
+    let _: &mut ModelProviderProfile = compat_prof.set_max_tokens(512).set_temperature(0.7);
+    assert!(ProviderStepResponse::try_mutate_payload_for_param_error(
+        &compat_prof,
+        &mut compat_payload,
+        "Upstream HTTP 400: Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead."
+    ));
+    assert_eq!(
+        compat_payload.get("max_completion_tokens"),
+        Some(&json!(512))
+    );
+    let mut cached_payload: Value = json!({"max_tokens": 256, "temperature": 0.5});
+    ProviderStepResponse::apply_cached_provider_param_compat(&compat_prof, &mut cached_payload);
+    assert!(cached_payload.get(JKEY_MAX_TOKENS).is_none());
+    assert_eq!(
+        cached_payload.get("max_completion_tokens"),
+        Some(&json!(256))
+    );
+    let mut null_payload: Value = Value::Null;
+    ProviderStepResponse::apply_cached_provider_param_compat(&compat_prof, &mut null_payload);
+    assert!(!ProviderStepResponse::try_mutate_payload_for_param_error(
+        &compat_prof,
+        &mut null_payload,
+        "HTTP 400 max_tokens"
+    ));
+    let mut rev_prof: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "oai-rev-compat".to_string(),
+        "Rev Compat".to_string(),
+        ProviderWireApi::OpenAiChat,
+        "https://api.example.invalid/v1".to_string(),
+        "sk-rev".to_string(),
+        "legacy-only-max-tokens".to_string(),
+    );
+    let _: &mut ModelProviderProfile = rev_prof.set_max_tokens(300);
+    let mut rev_payload: Value = json!({"max_completion_tokens": 300});
+    assert!(ProviderStepResponse::try_mutate_payload_for_param_error(
+        &rev_prof,
+        &mut rev_payload,
+        "HTTP 422: unknown parameter max_completion_tokens"
+    ));
+    let mut rev_cached: Value = json!({"max_completion_tokens": 128});
+    ProviderStepResponse::apply_cached_provider_param_compat(&rev_prof, &mut rev_cached);
+    assert_eq!(rev_cached.get(JKEY_MAX_TOKENS), Some(&json!(128)));
+    assert!(is_max_tokens_rejected_error(
+        "HTTP 422: unsupported parameter max_tokens"
+    ));
+    assert!(is_max_completion_tokens_rejected_error(
+        "HTTP 400: unsupported parameter max_completion_tokens"
+    ));
+    let _: Result<(), io::Error> = fs::remove_dir_all(&root);
+}

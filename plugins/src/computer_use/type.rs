@@ -8,3 +8,10 @@ pub(crate) type ParsedComputerUseBatchArgs = (
     usize,
     usize,
 );
+
+/// Execution result tuple returned by `ComputerUsePlugin::run_tool_with_cache`.
+pub(crate) type ComputerUseToolExecution = (
+    Option<ComputerUseReport>,
+    Option<PluginToolCallResult>,
+    Option<ComputerUseSnapshotCache>,
+);

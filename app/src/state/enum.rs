@@ -243,3 +243,111 @@ pub enum OrbAudioSource {
     /// Live AI TTS voice output energy.
     Tts,
 }
+
+/// Completed off-thread remote peer RPC or connection handshake payload drained non-blockingly on the UI thread.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) enum RemoteAsyncRpcOutcome {
+    /// Completed remote `ReadFile` preview request.
+    OpenFilePreview {
+        /// Workspace-relative file path requested.
+        rel_path: String,
+        /// Optional paired PC identifier whose reachability should be synced.
+        pc_id: Option<String>,
+        /// Decoded RPC response or transport error.
+        outcome: Result<AgentRpcResponse, String>,
+    },
+    /// Completed remote `WriteFile` request.
+    WriteFile {
+        /// Workspace-relative file path written.
+        rel_path: String,
+        /// Optional paired PC identifier whose reachability should be synced.
+        pc_id: Option<String>,
+        /// Decoded RPC response or transport error.
+        outcome: Result<AgentRpcResponse, String>,
+    },
+    /// Completed remote `GitClone` request.
+    CloneRepository {
+        /// Optional paired PC identifier whose reachability should be synced.
+        pc_id: Option<String>,
+        /// Decoded RPC response or transport error.
+        outcome: Result<AgentRpcResponse, String>,
+    },
+    /// Completed remote `ExecuteCommand` request.
+    RunCommand {
+        /// Shell command text executed remotely.
+        command: String,
+        /// Workspace directory snapshot captured before execution.
+        cwd_before: String,
+        /// Optional paired PC identifier whose reachability should be synced.
+        pc_id: Option<String>,
+        /// Decoded RPC response or transport error.
+        outcome: Result<AgentRpcResponse, String>,
+    },
+    /// Completed remote `ScanProgressiveRules` request.
+    ScanProgressiveRules {
+        /// Optional paired PC identifier whose reachability should be synced.
+        pc_id: Option<String>,
+        /// Decoded RPC response or transport error.
+        outcome: Result<AgentRpcResponse, String>,
+    },
+    /// Completed remote `SetPermissionMode` request.
+    SetPermissionMode {
+        /// Target permission mode sent to the remote peer.
+        mode: PermissionMode,
+        /// Whether the initiating thread targets a paired remote PC.
+        is_remote_thread: bool,
+        /// Optional paired PC identifier whose reachability should be synced.
+        pc_id: Option<String>,
+        /// Decoded RPC response or transport error.
+        outcome: Result<AgentRpcResponse, String>,
+    },
+    /// Completed background remote peer `GetDeviceInfo` connection handshake.
+    ConnectPeer {
+        /// Trimmed remote peer HTTP/HTTPS base URL.
+        endpoint_url: String,
+        /// Raw user-entered remote pairing token or secret reference.
+        auth_token: String,
+        /// Resolved runtime secret token used for the handshake.
+        resolved_token: String,
+        /// Whether to append a chat reply turn (used for `/connect`).
+        emit_chat_reply: bool,
+        /// Verified remote device identity or connection/auth error.
+        outcome: Result<PeerDeviceInfo, String>,
+    },
+}
+
+/// High-level media category resolved for a staged chat attachment.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub(crate) enum AttachmentMediaKind {
+    /// Raster or vector image resource (`image/*`).
+    Image,
+    /// Video container or stream (`video/*`).
+    Video,
+    /// Audio file (`audio/*`).
+    Audio,
+    /// PDF document (`application/pdf`).
+    Pdf,
+    /// UTF-8 plain text, source code, or structured text document.
+    Text,
+    /// Generic non-UTF-8 binary file or archive.
+    Binary,
+}
+
+/// Rich non-text resource payload extracted from the native desktop OS clipboard on paste.
+#[cfg(any(test, target_os = "macos", target_os = "windows", target_os = "linux"))]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum NativeClipboardMedia {
+    /// Clipboard currently contains no file or media payload (fall back to plain text paste).
+    None,
+    /// Clipboard carries one or more copied local file, image, video, or directory paths.
+    Files(Vec<PathBuf>),
+    /// Clipboard carries raw binary image or media bytes without a backing path on disk.
+    Binary {
+        /// Suggested display filename including extension.
+        filename: String,
+        /// Canonical MIME content type (for example `"image/png"`).
+        mime_type: String,
+        /// Raw media payload bytes.
+        bytes: Vec<u8>,
+    },
+}

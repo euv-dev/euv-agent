@@ -47,7 +47,13 @@ use std::{
     collections::HashSet,
     path::{Path, PathBuf},
     str::SplitWhitespace,
+    sync::{Mutex, MutexGuard, OnceLock, PoisonError},
     time::Duration,
+};
+#[cfg(target_os = "macos")]
+use std::{
+    ffi::{CStr, c_char, c_int, c_void},
+    ptr::{null, null_mut},
 };
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 use std::{

@@ -59,13 +59,23 @@ pub(crate) fn convert_http_to_ws_url(base_url: &str, ws_path: &str) -> Result<St
     if rest.trim().is_empty() {
         return Err(ERR_SIGNAL_SERVER_URL_INVALID.to_string());
     }
-    let clean_path: &str = ws_path.trim();
+    let clean_rest: &str = rest.trim_end_matches('/');
+    let clean_path: &str = ws_path.trim().trim_end_matches('/');
     if clean_path.is_empty() {
-        Ok(format!("{ws_scheme}{rest}"))
-    } else if clean_path.starts_with('/') {
-        Ok(format!("{ws_scheme}{rest}{clean_path}"))
+        return Ok(format!("{ws_scheme}{clean_rest}"));
+    }
+    let normalized_path: String = if clean_path.starts_with('/') {
+        clean_path.to_string()
     } else {
-        Ok(format!("{ws_scheme}{rest}/{clean_path}"))
+        format!("/{clean_path}")
+    };
+    if clean_rest
+        .to_ascii_lowercase()
+        .ends_with(&normalized_path.to_ascii_lowercase())
+    {
+        Ok(format!("{ws_scheme}{clean_rest}"))
+    } else {
+        Ok(format!("{ws_scheme}{clean_rest}{normalized_path}"))
     }
 }
 

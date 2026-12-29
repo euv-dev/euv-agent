@@ -1021,6 +1021,7 @@ pub(crate) const CHAT_CALL_BURST_ICON_BADGE_PX: f32 = 22.0;
 
 /// Maximum grapheme length for the compact single-line green/red outcome preview shown beneath completed call rows.
 pub(crate) const CHAT_CALL_OUTCOME_PREVIEW_MAX_CHARS: usize = 78;
+pub(crate) const CHAT_CALL_HEADER_DETAIL_MAX_CHARS: usize = 120;
 
 /// Prefix glyph rendered ahead of a succeeded call's compact single-line outcome summary.
 pub(crate) const CHAT_CALL_OUTCOME_OK_PREFIX: &str = "✓ ";

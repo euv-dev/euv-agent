@@ -200,9 +200,6 @@ pub(crate) const EB_NAME_PLUGIN_VIEW: &str = "plugin-view";
 pub(crate) const EB_NAME_DYNAMIC_PLUGIN_VIEW: &str = "dynamic-plugin-view";
 /// Error boundary identifier isolating the Voice Studio workbench subtree.
 pub(crate) const EB_NAME_VOICE_STUDIO: &str = "voice-studio";
-/// macOS System Settings deep link opening Privacy & Accessibility permissions.
-pub(crate) const PUI_CU_MACOS_A11Y_URL: &str =
-    "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
 /// Minimum top clearance in logical pixels reserving macOS window traffic lights on outer workspace error-boundary fallbacks.
 pub(crate) const EB_FALLBACK_WORKSPACE_MIN_TOP_CLEARANCE_PX: f32 = 44.0;
 /// Minimum top clearance in logical pixels reserving the floating workspace header on faulted Chat error-boundary fallbacks.

@@ -18,6 +18,8 @@ use std::{
     thread,
 };
 
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+use xa11y::Selector;
 use {
     euv_agent_kernel::{
         AgentPlugin, CommandLookupOutcome, NoopExternalToolExecutor, PluginHostContext,

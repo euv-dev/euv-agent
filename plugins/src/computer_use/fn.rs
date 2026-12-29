@@ -1,5 +1,413 @@
 use super::*;
 
+#[cfg(target_os = "macos")]
+#[link(name = "ApplicationServices", kind = "framework")]
+unsafe extern "C" {
+    /// Returns whether the current macOS process holds Accessibility trust without prompting.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when Accessibility trust is active.
+    fn AXIsProcessTrusted() -> bool;
+    /// Queries macOS Accessibility trust with an options dictionary (such as `kAXTrustedCheckOptionPrompt`).
+    ///
+    /// # Arguments
+    ///
+    /// - `*const c_void` - CoreFoundation dictionary pointer of prompt options.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when Accessibility trust is active.
+    fn AXIsProcessTrustedWithOptions(options: *const c_void) -> bool;
+}
+
+#[cfg(target_os = "macos")]
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    /// Returns whether the current macOS process holds Screen Recording trust without prompting.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when Screen Recording permission is active.
+    fn CGPreflightScreenCaptureAccess() -> bool;
+    /// Registers the current macOS process and requests Screen Recording permission when missing.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when Screen Recording permission is already granted.
+    fn CGRequestScreenCaptureAccess() -> bool;
+}
+
+#[cfg(target_os = "macos")]
+#[link(name = "CoreFoundation", kind = "framework")]
+unsafe extern "C" {
+    /// Creates an immutable CoreFoundation dictionary from parallel key and value pointer arrays.
+    ///
+    /// # Arguments
+    ///
+    /// - `*const c_void` - Allocator pointer (`null` for default allocator).
+    /// - `*const *const c_void` - Pointer to array of dictionary keys.
+    /// - `*const *const c_void` - Pointer to array of dictionary values.
+    /// - `isize` - Number of key/value entries.
+    /// - `*const c_void` - Key callbacks table pointer.
+    /// - `*const c_void` - Value callbacks table pointer.
+    ///
+    /// # Returns
+    ///
+    /// - `*const c_void` - Retained `CFDictionaryRef` or null on allocation failure.
+    fn CFDictionaryCreate(
+        allocator: *const c_void,
+        keys: *const *const c_void,
+        values: *const *const c_void,
+        num_values: isize,
+        key_callbacks: *const c_void,
+        value_callbacks: *const c_void,
+    ) -> *const c_void;
+    /// Releases a retained CoreFoundation object reference.
+    ///
+    /// # Arguments
+    ///
+    /// - `*const c_void` - Non-null CoreFoundation object pointer.
+    fn CFRelease(cf: *const c_void);
+}
+
+#[cfg(target_os = "macos")]
+unsafe extern "C" {
+    /// Queries a BSD/Darwin kernel sysctl parameter by ASCII name.
+    ///
+    /// # Arguments
+    ///
+    /// - `*const c_char` - NUL-terminated sysctl key name.
+    /// - `*mut c_void` - Output buffer pointer or null for size query.
+    /// - `*mut usize` - In/out buffer length in bytes.
+    /// - `*mut c_void` - Optional new value pointer (`null` for read-only).
+    /// - `usize` - Byte length of `newp`.
+    ///
+    /// # Returns
+    ///
+    /// - `c_int` - `0` on success, non-zero on failure.
+    fn sysctlbyname(
+        name: *const c_char,
+        oldp: *mut c_void,
+        oldlenp: *mut usize,
+        newp: *mut c_void,
+        newlen: usize,
+    ) -> c_int;
+}
+
+/// Returns the process-shared snapshot cache used for lock-free Computer Use tool and workbench execution.
+///
+/// # Returns
+///
+/// - `&'static Mutex<ComputerUseSnapshotCache>` - Shared bounded snapshot cache mutex.
+#[must_use]
+pub(crate) fn shared_computer_use_cache() -> &'static Mutex<ComputerUseSnapshotCache> {
+    COMPUTER_USE_SHARED_CACHE.get_or_init(|| Mutex::new(ComputerUseSnapshotCache::default()))
+}
+
+/// Acquires the process-shared Computer Use snapshot cache guard, recovering cleanly from poison states.
+///
+/// # Returns
+///
+/// - `MutexGuard<'static, ComputerUseSnapshotCache>` - Locked guard for brief read/update operations outside OS IPC.
+pub(crate) fn lock_shared_computer_use_cache() -> MutexGuard<'static, ComputerUseSnapshotCache> {
+    shared_computer_use_cache().lock().unwrap_or_else(
+        |poisoned: PoisonError<MutexGuard<'_, ComputerUseSnapshotCache>>| poisoned.into_inner(),
+    )
+}
+
+/// Parses a macOS `kern.osproductversion` string (such as `"27.3.1"`) into its leading major version number.
+///
+/// # Arguments
+///
+/// - `&str` - Raw OS version string.
+///
+/// # Returns
+///
+/// - `u32` - Parsed major version, or `0` when unparseable.
+#[cfg(any(test, target_os = "macos"))]
+#[must_use]
+pub(crate) fn parse_macos_major_version(raw: &str) -> u32 {
+    raw.trim()
+        .split('.')
+        .next()
+        .and_then(|part: &str| part.parse::<u32>().ok())
+        .unwrap_or(0)
+}
+
+/// Reads the live macOS major version via `sysctlbyname("kern.osproductversion")`.
+///
+/// # Returns
+///
+/// - `u32` - Detected macOS major version, or `0` when unavailable.
+#[cfg(target_os = "macos")]
+#[must_use]
+fn detect_macos_major_version() -> u32 {
+    let mut len: usize = 0;
+    let name_ptr: *const c_char = CU_MACOS_SYSCTL_OS_VERSION.as_ptr().cast::<c_char>();
+    let size_rc: c_int = unsafe { sysctlbyname(name_ptr, null_mut(), &mut len, null_mut(), 0) };
+    if size_rc != 0 || len == 0 || len > 128 {
+        return 0;
+    }
+    let mut buf: Vec<u8> = vec![0u8; len];
+    let read_rc: c_int = unsafe {
+        sysctlbyname(
+            name_ptr,
+            buf.as_mut_ptr().cast::<c_void>(),
+            &mut len,
+            null_mut(),
+            0,
+        )
+    };
+    if read_rc != 0 {
+        return 0;
+    }
+    buf.truncate(len.min(buf.len()));
+    let Ok(c_str) = CStr::from_bytes_until_nul(&buf) else {
+        return 0;
+    };
+    c_str.to_str().map(parse_macos_major_version).unwrap_or(0)
+}
+
+/// Queries live desktop accessibility and screen-recording trust without displaying OS prompts.
+///
+/// # Returns
+///
+/// - `ComputerUsePermissionStatus` - Non-prompting host permission status.
+#[must_use]
+pub(crate) fn query_computer_use_permissions() -> ComputerUsePermissionStatus {
+    #[cfg(target_os = "macos")]
+    {
+        let major: u32 = detect_macos_major_version();
+        let sr_required: bool = major == 0 || major >= CU_MACOS_MIN_SCREEN_REC_MAJOR;
+        let ax_ok: bool = unsafe { AXIsProcessTrusted() };
+        let sr_ok: bool = unsafe { CGPreflightScreenCaptureAccess() };
+        ComputerUsePermissionStatus::new(ax_ok, sr_ok, sr_required, major)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        ComputerUsePermissionStatus::new(true, true, false, 0)
+    }
+}
+
+/// Triggers native macOS Accessibility and (on macOS 26+) Screen Recording registration/trust prompts when missing.
+///
+/// # Returns
+///
+/// - `ComputerUsePermissionStatus` - Refreshed permission status after triggering missing prompts.
+#[must_use]
+pub(crate) fn request_computer_use_permissions() -> ComputerUsePermissionStatus {
+    #[cfg(target_os = "macos")]
+    {
+        let initial: ComputerUsePermissionStatus = query_computer_use_permissions();
+        if !initial.get_accessibility_trusted() {
+            unsafe {
+                let keys: [*const c_void; 1] = [kAXTrustedCheckOptionPrompt];
+                let values: [*const c_void; 1] = [kCFBooleanTrue];
+                let dict: *const c_void = CFDictionaryCreate(
+                    null(),
+                    keys.as_ptr(),
+                    values.as_ptr(),
+                    1,
+                    &raw const kCFTypeDictionaryKeyCallBacks,
+                    &raw const kCFTypeDictionaryValueCallBacks,
+                );
+                if !dict.is_null() {
+                    let _: bool = AXIsProcessTrustedWithOptions(dict);
+                    CFRelease(dict);
+                }
+            }
+        }
+        if initial.get_screen_recording_required() && !initial.get_screen_recording_trusted() {
+            let _: bool = unsafe { CGRequestScreenCaptureAccess() };
+        }
+        query_computer_use_permissions()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        query_computer_use_permissions()
+    }
+}
+
+/// Selects the most relevant macOS System Settings privacy deep link for the given permission posture.
+///
+/// # Arguments
+///
+/// - `ComputerUsePermissionStatus` - Live accessibility and screen-recording trust status.
+///
+/// # Returns
+///
+/// - `&'static str` - macOS `x-apple.systempreferences:` URI targeting the missing permission pane.
+#[must_use]
+pub(crate) fn recommended_macos_settings_url(status: ComputerUsePermissionStatus) -> &'static str {
+    if !status.get_accessibility_trusted() {
+        CU_MACOS_URL_ACCESSIBILITY
+    } else if status.get_screen_recording_required() && !status.get_screen_recording_trusted() {
+        CU_MACOS_URL_SCREEN_CAPTURE
+    } else {
+        CU_MACOS_URL_ACCESSIBILITY
+    }
+}
+
+/// Formats a [`ComputerUsePermissionStatus`] snapshot into a structured [`ComputerUseReport`].
+///
+/// # Arguments
+///
+/// - `ComputerUsePermissionStatus` - Live accessibility and screen-recording permission posture.
+///
+/// # Returns
+///
+/// - `ComputerUseReport` - Structured status report indicating whether desktop automation is ready.
+#[must_use]
+pub(crate) fn format_permission_status_report(
+    status: ComputerUsePermissionStatus,
+) -> ComputerUseReport {
+    let backend: String = computer_use_backend_label().to_string();
+    let ready: bool = status.get_accessibility_trusted()
+        && (!status.get_screen_recording_required() || status.get_screen_recording_trusted());
+    let summary: String = if ready {
+        format!(
+            "Desktop accessibility permissions are active (accessibility={}, screen_recording={}, macos_major={}).",
+            status.get_accessibility_trusted(),
+            status.get_screen_recording_trusted(),
+            status.get_macos_major_version()
+        )
+    } else {
+        let mut missing: Vec<&str> = Vec::new();
+        if !status.get_accessibility_trusted() {
+            if status.get_macos_major_version() >= 27 {
+                missing.push(CU_MISSING_A11Y_MACOS27);
+            } else {
+                missing.push(CU_MISSING_A11Y_LEGACY);
+            }
+        }
+        if status.get_screen_recording_required() && !status.get_screen_recording_trusted() {
+            missing.push(CU_MISSING_SCREEN_REC);
+        }
+        format!(
+            "Missing desktop automation permission(s): {}.",
+            missing.join(CU_MISSING_JOIN_SEP)
+        )
+    };
+    ComputerUseReport::new(
+        ready,
+        backend,
+        String::new(),
+        summary,
+        Vec::new(),
+        Vec::new(),
+        false,
+    )
+}
+
+/// Normalizes PascalCase or camelCase accessibility role labels into `xa11y` canonical `snake_case`.
+///
+/// # Arguments
+///
+/// - `&str` - Raw role string (for example `"TextField"`, `"text_field"`, or `"Button"`).
+///
+/// # Returns
+///
+/// - `String` - Canonical lowercase `snake_case` role string accepted by `xa11y::Selector::parse`.
+#[must_use]
+pub(crate) fn normalize_cu_role_name(raw: &str) -> String {
+    let trimmed: &str = raw.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    if trimmed.contains('_') || trimmed.chars().all(|ch: char| !ch.is_ascii_uppercase()) {
+        return trimmed.to_ascii_lowercase();
+    }
+    if trimmed.len() >= 2
+        && trimmed[..2].eq_ignore_ascii_case(CU_ROLE_PREFIX_AX)
+        && trimmed
+            .chars()
+            .nth(2)
+            .is_some_and(|ch: char| ch.is_ascii_uppercase())
+    {
+        return trimmed.to_string();
+    }
+    let mut out: String = String::with_capacity(trimmed.len() + 4);
+    let chars: Vec<char> = trimmed.chars().collect();
+    for (idx, ch) in chars.iter().enumerate() {
+        if ch.is_ascii_uppercase() {
+            let prev_lower: bool = idx > 0 && chars[idx - 1].is_ascii_lowercase();
+            let next_lower: bool = idx + 1 < chars.len() && chars[idx + 1].is_ascii_lowercase();
+            if idx > 0 && (prev_lower || next_lower) && !out.ends_with('_') {
+                out.push('_');
+            }
+            out.push(ch.to_ascii_lowercase());
+        } else {
+            out.push(*ch);
+        }
+    }
+    out
+}
+
+/// Builds a quote-safe `xa11y` accessibility selector without unsupported backslash escapes.
+///
+/// # Arguments
+///
+/// - `&str` - Normalized accessibility role name.
+/// - `&str` - Accessible element name or label.
+///
+/// # Returns
+///
+/// - `String` - Valid `xa11y` selector (`role`, `role[name='...']`, `role[name="..."]`, or `role[name*='...']`).
+#[must_use]
+pub(crate) fn build_cu_selector(role: &str, name: &str) -> String {
+    let norm_role: String = normalize_cu_role_name(role);
+    if name.is_empty() {
+        return norm_role;
+    }
+    if !name.contains('\'') {
+        return format!("{norm_role}[name='{name}']");
+    }
+    if !name.contains('"') {
+        return format!("{norm_role}[name=\"{name}\"]");
+    }
+    let best_seg: &str = name
+        .split(['\'', '"'])
+        .map(str::trim)
+        .filter(|seg: &&str| !seg.is_empty())
+        .max_by_key(|seg: &&str| seg.len())
+        .unwrap_or("");
+    if best_seg.is_empty() {
+        norm_role
+    } else {
+        format!("{norm_role}[name*='{best_seg}']")
+    }
+}
+
+/// Selects the best matching application index from a list of running app names using case-insensitive exact then substring matching.
+///
+/// # Arguments
+///
+/// - `&[String]` - Running accessible application names.
+/// - `&str` - User or LLM supplied target application query.
+///
+/// # Returns
+///
+/// - `Option<usize>` - Index of the best matching application when found.
+#[cfg(any(test, target_os = "macos", target_os = "windows", target_os = "linux"))]
+#[must_use]
+pub(crate) fn select_app_name_match(app_names: &[String], query: &str) -> Option<usize> {
+    let trimmed: &str = query.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some(exact) = app_names
+        .iter()
+        .position(|name: &String| name.eq_ignore_ascii_case(trimmed))
+    {
+        return Some(exact);
+    }
+    let query_lower: String = trimmed.to_ascii_lowercase();
+    app_names
+        .iter()
+        .position(|name: &String| name.to_ascii_lowercase().contains(query_lower.as_str()))
+}
+
 /// Returns the active compile-target OS accessibility backend description.
 ///
 /// # Returns
@@ -452,6 +860,7 @@ pub(crate) fn inspect_accessibility_tree(
             }
         };
         let target_name: String = truncate_cu_field(app.name.as_str());
+        let target_pid: Option<u32> = app.pid;
         let opts: CaptureOptions = CaptureOptions::new()
             .max_depth(clamped_depth)
             .max_nodes(clamped_nodes);
@@ -471,7 +880,10 @@ pub(crate) fn inspect_accessibility_tree(
             }
             Err(err) => Err(format_xa11y_error(CU_ERR_CTX_CAPTURE_TREE, &err)),
         };
-        finalize_capture_result(backend, target_name, clamped_depth, res)
+        let mut report: ComputerUseReport =
+            finalize_capture_result(backend, target_name, clamped_depth, res);
+        let _: &mut ComputerUseReport = report.set_target_pid(target_pid);
+        report
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     {
@@ -863,18 +1275,22 @@ pub(crate) fn build_computer_use_blocks(report: &ComputerUseReport) -> Vec<Dynam
 pub(crate) fn format_xa11y_error(context: &str, err: &xa11y::Error) -> String {
     match err {
         xa11y::Error::PermissionDenied { instructions } => {
+            let trimmed: &str = instructions.trim();
             #[cfg(target_os = "macos")]
             {
-                let lower: String = instructions.to_ascii_lowercase();
-                if lower.contains(CU_ERR_MARKER_SCREEN_REC) {
-                    return format!("{context}: {CU_MACOS_SCREEN_REC_HINT}");
+                let lower: String = trimmed.to_ascii_lowercase();
+                if lower.contains(CU_ERR_MARKER_SCREEN_REC)
+                    || lower.contains(CU_ERR_MARKER_SCREEN_AUDIO)
+                {
+                    return format!(
+                        "{context}: Permission denied: {trimmed} {CU_MACOS_SCREEN_REC_RESTART_TIP}"
+                    );
                 }
-                let _: &str = instructions.as_str();
-                format!("{context}: {CU_MACOS_PERM_HINT}")
+                format!("{context}: Permission denied: {trimmed} {CU_MACOS_STALE_GRANT_TIP}")
             }
             #[cfg(not(target_os = "macos"))]
             {
-                format!("{context}: Permission denied: {instructions}")
+                format!("{context}: Permission denied: {trimmed}")
             }
         }
         xa11y::Error::AccessibilityNotEnabled { app, instructions } => {
@@ -901,11 +1317,11 @@ fn map_xa11y_result<T>(context: &str, res: Result<T, xa11y::Error>) -> Result<T,
     res.map_err(|err: xa11y::Error| format_xa11y_error(context, &err))
 }
 
-/// Resolves the target desktop application by PID, exact name, or current foreground focus.
+/// Resolves the target desktop application by PID, exact or fuzzy name, or current foreground focus.
 ///
 /// # Arguments
 ///
-/// - `Option<&str>` - Optional exact desktop application name.
+/// - `Option<&str>` - Optional desktop application name (exact, case-insensitive, or substring).
 /// - `Option<u32>` - Optional operating system process identifier.
 ///
 /// # Returns
@@ -923,10 +1339,34 @@ fn resolve_target_app(app_name: Option<&str>, pid: Option<u32>) -> Result<xa11y:
     if let Some(raw_name) = app_name {
         let trimmed: &str = raw_name.trim();
         if !trimmed.is_empty() {
-            return map_xa11y_result(
-                &format!("Could not resolve app `{trimmed}`"),
-                xa11y::App::by_name(trimmed, lookup_timeout),
-            );
+            let ctx: String = format!("Could not resolve app `{trimmed}`");
+            let try_exact: bool = !trimmed.contains('"');
+            if try_exact {
+                match xa11y::App::by_name(trimmed, lookup_timeout) {
+                    Ok(found) => return Ok(found),
+                    Err(xa11y::Error::SelectorNotMatched { .. }) => {}
+                    Err(other) => return Err(format_xa11y_error(&ctx, &other)),
+                }
+            }
+            let apps: Vec<xa11y::App> = map_xa11y_result(&ctx, xa11y::App::list())?;
+            let names: Vec<String> = apps
+                .iter()
+                .map(|item: &xa11y::App| item.name.clone())
+                .collect();
+            if let Some(idx) = select_app_name_match(&names, trimmed)
+                && let Some(found) = apps.into_iter().nth(idx)
+            {
+                return Ok(found);
+            }
+            let available: String = names
+                .iter()
+                .take(CU_MAX_SUGGESTED_APPS)
+                .map(String::as_str)
+                .collect::<Vec<&str>>()
+                .join(CU_ACTION_JOIN_SEP);
+            return Err(format!(
+                "{ctx}: application not found. Accessible apps: [{available}]"
+            ));
         }
     }
     map_xa11y_result(
@@ -950,7 +1390,7 @@ fn summarize_xa11y_element(depth: usize, el: &Element) -> ComputerUseNodeInfo {
     let states_raw: String = format!("{:?}", el.states);
     summarize_element_fields(
         depth,
-        format!("{:?}", el.role),
+        el.role.to_snake_case().to_string(),
         (el.name.as_deref(), el.description.as_deref()),
         (el.value.as_deref(), el.placeholder.as_deref()),
         el.actions.as_slice(),

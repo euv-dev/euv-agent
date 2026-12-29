@@ -1530,6 +1530,23 @@ fn signal_mesh_ui_buttons_live_ops_helpers_and_guest_fallback_coverage() {
     let _: bool = click_label(&mut app, t(loc, I18N_KEY_PAIR_BTN_SCAN_QR));
 
     assert!(state.reconnect_saved_signal_network("missing-net").is_err());
+    assert!(state.reconnect_saved_signal_network("").is_err());
+    state
+        .create_signal_network(
+            "Reconnect Preserved Net",
+            SignalTopologyMode::Mesh,
+            SignalNodeRole::Hub,
+            None,
+        )
+        .unwrap();
+    for _ in 0..60 {
+        state.poll_runtime_background_ticks();
+        if state.get_signal_connected().get_untracked() {
+            break;
+        }
+        sleep(Duration::from_millis(15));
+    }
+    state.stop_signal_session();
     assert!(state.reconnect_saved_signal_network("").is_ok());
     state.stop_signal_session();
 
@@ -1547,4 +1564,699 @@ fn signal_mesh_ui_buttons_live_ops_helpers_and_guest_fallback_coverage() {
     srv_stop.store(true, Ordering::Release);
     srv_handle.join().unwrap();
     let _: io::Result<()> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn remote_peer_health_probe_is_non_blocking_rejects_401_and_rebinds_host_with_qr() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let home: PathBuf = make_app_temp_dir("remote-probe-home");
+    let ws: PathBuf = make_app_temp_dir("remote-probe-ws");
+    seed_sample_workspace(&ws);
+    let state: AgentClientState = AgentClientState::initialize(
+        ws.clone(),
+        Some(home.clone()),
+        DevicePlatform::MacOs,
+        PermissionMode::AutoSafe,
+    );
+    let host_url1: String = state
+        .start_local_peer_host("127.0.0.1:0", "host-tok-1".to_string())
+        .unwrap();
+    let bound_addr: String = host_url1.trim_start_matches("http://").to_string();
+    let host_url2: String = state
+        .start_local_peer_host(&bound_addr, "host-tok-2".to_string())
+        .expect("restarting peer host on the same bound port must stop previous host cleanly");
+    assert_eq!(host_url2, host_url1);
+    assert!(
+        !state.get_local_pair_qr_uri().get_untracked().is_empty(),
+        "start_local_peer_host must sync local_pair_qr_uri"
+    );
+    let export_client: PeerBridgeClient =
+        PeerBridgeClient::new(host_url2.clone(), "host-tok-2".to_string());
+    assert!(
+        export_client.fetch_config_export().is_ok(),
+        "start_local_peer_host must install config_exporter"
+    );
+    let stall_listener: TcpListener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let stall_addr: SocketAddr = stall_listener.local_addr().unwrap();
+    let stop_stall: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+    let stop_stall_clone: Arc<AtomicBool> = Arc::clone(&stop_stall);
+    let stall_handle: JoinHandle<()> = spawn(move || {
+        let Ok((stream, _)) = stall_listener.accept() else {
+            return;
+        };
+        while !stop_stall_clone.load(Ordering::Acquire) {
+            sleep(Duration::from_millis(20));
+        }
+        drop(stream);
+    });
+    let mut bad_auth_pc: PairedPcProfile = PairedPcProfile::new(
+        "pc-bad-401".to_string(),
+        "Bad Auth PC".to_string(),
+        host_url2.clone(),
+        "wrong-secret".to_string(),
+        "ws".to_string(),
+        "gpt-5".to_string(),
+    );
+    let _: &mut PairedPcProfile = bad_auth_pc.set_online(true);
+    let mut stalled_pc: PairedPcProfile = PairedPcProfile::new(
+        "pc-stalled".to_string(),
+        "Stalled PC".to_string(),
+        format!("http://{stall_addr}"),
+        "tok".to_string(),
+        "ws".to_string(),
+        "gpt-5".to_string(),
+    );
+    let _: &mut PairedPcProfile = stalled_pc.set_online(true);
+    let _: bool = state.get_paired_pcs().set(vec![bad_auth_pc, stalled_pc]);
+    let started: Instant = Instant::now();
+    state.probe_remote_peer_health("pc-stalled");
+    let probe_elapsed_ms: u128 = started.elapsed().as_millis();
+    assert!(
+        probe_elapsed_ms < 250,
+        "probe_remote_peer_health must be non-blocking; took {probe_elapsed_ms}ms"
+    );
+    assert!(
+        state
+            .get_reconnecting_remote_pcs()
+            .get_untracked()
+            .contains("pc-stalled"),
+        "in-flight probe must register pc_id in reconnecting_remote_pcs"
+    );
+    state.probe_remote_peer_health("pc-stalled");
+    assert_eq!(
+        state.get_reconnecting_remote_pcs().get_untracked().len(),
+        1,
+        "repeated reconnect clicks must be deduplicated"
+    );
+    let host_token_before: String = state.get_peer_token_input().get_untracked();
+    state.connect_remote_peer_async(&host_url2, "host-tok-2", false);
+    for _ in 0..80 {
+        state.poll_runtime_background_ticks();
+        if !state.get_remote_peer_connecting().get_untracked() {
+            break;
+        }
+        sleep(Duration::from_millis(15));
+    }
+    assert!(state.get_peer_connection().get_untracked().get_connected());
+    assert_eq!(
+        state.get_peer_token_input().get_untracked(),
+        host_token_before,
+        "connecting to a remote peer must not overwrite local host peer_token_input"
+    );
+    assert_eq!(
+        state.get_remote_peer_token_input().get_untracked(),
+        "host-tok-2"
+    );
+    state.disconnect_remote_peer();
+    state.probe_remote_peer_health("pc-bad-401");
+    let mut settled_401: bool = false;
+    for _ in 0..100 {
+        state.poll_runtime_background_ticks();
+        if state
+            .get_remote_peer_health()
+            .get_untracked()
+            .get("pc-bad-401")
+            .copied()
+            == Some(false)
+        {
+            settled_401 = true;
+            break;
+        }
+        sleep(Duration::from_millis(15));
+    }
+    assert!(
+        settled_401,
+        "HTTP 401 on GetDeviceInfo must mark remote_peer_health false"
+    );
+    let pc_after_401: PairedPcProfile = state.find_paired_pc("pc-bad-401").unwrap();
+    assert!(
+        !pc_after_401.get_online(),
+        "paired_pcs[i].online must sync to false when probe fails"
+    );
+    state.remove_paired_pc("pc-bad-401");
+    assert!(
+        !state
+            .get_remote_peer_health()
+            .get_untracked()
+            .contains_key("pc-bad-401"),
+        "remove_paired_pc must prune remote_peer_health entry"
+    );
+    stop_stall.store(true, Ordering::Release);
+    state.stop_local_peer_host();
+    let _: Result<(), Box<dyn Any + Send>> = stall_handle.join();
+    let _: io::Result<()> = fs::remove_dir_all(&home);
+    let _: io::Result<()> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn signal_disconnect_clears_session_preserves_error_notice_invite_and_stable_device_id() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let home1: PathBuf = make_app_temp_dir("sig-fix-home1");
+    let home2: PathBuf = make_app_temp_dir("sig-fix-home2");
+    let ws: PathBuf = make_app_temp_dir("sig-fix-ws");
+    seed_sample_workspace(&ws);
+    let state: AgentClientState = AgentClientState::initialize(
+        ws.clone(),
+        Some(home1.clone()),
+        DevicePlatform::MacOs,
+        PermissionMode::AutoSafe,
+    );
+    let listener: TcpListener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr: SocketAddr = listener.local_addr().unwrap();
+    let srv_handle: JoinHandle<()> = spawn(move || {
+        let (mut stream, _): (TcpStream, SocketAddr) = listener.accept().unwrap();
+        let _: io::Result<()> = stream.set_read_timeout(Some(Duration::from_secs(5)));
+        let mut req_buf: Vec<u8> = Vec::new();
+        let mut chunk: [u8; 256] = [0u8; 256];
+        loop {
+            let n: usize = stream.read(&mut chunk).unwrap();
+            if n == 0 {
+                return;
+            }
+            req_buf.extend_from_slice(&chunk[..n]);
+            if req_buf.windows(4).any(|w: &[u8]| w == b"\r\n\r\n") {
+                break;
+            }
+        }
+        let req_text: String = String::from_utf8_lossy(&req_buf).into_owned();
+        let ws_key: String = req_text
+            .lines()
+            .find_map(|line: &str| {
+                let (k, v): (&str, &str) = line.split_once(':')?;
+                if k.trim().eq_ignore_ascii_case("sec-websocket-key") {
+                    Some(v.trim().to_string())
+                } else {
+                    None
+                }
+            })
+            .unwrap();
+        let accept: String = SignalMeshClient::compute_ws_accept_key(&ws_key);
+        let resp: String = format!(
+            "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n"
+        );
+        stream.write_all(resp.as_bytes()).unwrap();
+        stream.flush().unwrap();
+        let mut h_buf: [u8; 256] = [0u8; 256];
+        let _: io::Result<usize> = stream.read(&mut h_buf);
+        let err_msg: SignalServerMessage = SignalServerMessage::Error {
+            code: "INVALID_SECRET".to_string(),
+            message: "node secret rejected".to_string(),
+            network_id: None,
+        };
+        let err_bytes: Vec<u8> = serde_json::to_vec(&err_msg).unwrap();
+        let mut text_frame: Vec<u8> = Vec::with_capacity(err_bytes.len() + 4);
+        text_frame.push(0x81);
+        if err_bytes.len() < 126 {
+            text_frame.push(err_bytes.len() as u8);
+        } else {
+            text_frame.push(126);
+            text_frame.extend_from_slice(&(err_bytes.len() as u16).to_be_bytes());
+        }
+        text_frame.extend_from_slice(&err_bytes);
+        stream.write_all(&text_frame).unwrap();
+        let mut close_frame: Vec<u8> = vec![0x88, 2];
+        close_frame.extend_from_slice(&1008u16.to_be_bytes());
+        stream.write_all(&close_frame).unwrap();
+        stream.flush().unwrap();
+    });
+    let _: String = state
+        .set_signaling_server_url(&format!("http://{addr}"))
+        .unwrap();
+    state
+        .create_signal_network(
+            "Err Test",
+            SignalTopologyMode::Mesh,
+            SignalNodeRole::Hub,
+            None,
+        )
+        .unwrap();
+    for _ in 0..80 {
+        state.poll_runtime_background_ticks();
+        if !state.has_active_signal_or_hot_update_work() {
+            break;
+        }
+        sleep(Duration::from_millis(15));
+    }
+    assert!(
+        !state.has_active_signal_or_hot_update_work(),
+        "on_signal_disconnected must clear dead signal_session so idle sleep is restored"
+    );
+    let notice: String = state.get_signal_status_notice().get_untracked();
+    assert!(
+        notice.contains("INVALID_SECRET"),
+        "Error notice must not be overwritten by Disconnected in the same batch; got `{notice}`"
+    );
+    srv_handle.join().unwrap();
+
+    let sig_dir2: PathBuf = home2.join(AGENT_CONFIG_DIR_NAME);
+    fs::create_dir_all(&sig_dir2).unwrap();
+    let mut store2: SignalNetworkStore = SignalNetworkStore::default();
+    let mut prof2: SavedSignalNetworkProfile = SavedSignalNetworkProfile::default();
+    let _: &mut SavedSignalNetworkProfile = prof2
+        .set_network_id("net-relocated-1".to_string())
+        .set_network_name("Relocated Mesh".to_string())
+        .set_server_url("https://devhub.vip".to_string())
+        .set_node_id("node-reloc".to_string())
+        .set_node_secret("sec-reloc".to_string())
+        .set_last_join_code("ABCD-EF23".to_string())
+        .set_last_join_secret("join-sec-reloc".to_string());
+    store2.upsert_network(prof2);
+    SignalMeshClient::save_signal_networks(&sig_dir2.join(SIGNAL_NETWORKS_FILE_NAME), &store2)
+        .unwrap();
+    let _: String = state.relocate_persistent_home(&home2).unwrap();
+    let reloaded_nets: Vec<SavedSignalNetworkProfile> =
+        state.get_signal_saved_networks().get_untracked();
+    assert!(
+        reloaded_nets
+            .iter()
+            .any(|p: &SavedSignalNetworkProfile| p.get_network_id() == "net-relocated-1"),
+        "relocate_persistent_home must reload signal_networks.json"
+    );
+    let mut auth_topo: SignalTopologySnapshot = SignalTopologySnapshot::default();
+    let _: &mut SignalTopologySnapshot = auth_topo
+        .set_network_id("net-relocated-1".to_string())
+        .set_network_name(Some("Relocated Mesh".to_string()))
+        .set_topology_mode(SignalTopologyMode::Mesh);
+    state.apply_signal_server_message(SignalServerMessage::NetworkJoined {
+        network_id: "net-relocated-1".to_string(),
+        node_id: "node-reloc".to_string(),
+        node_secret: "sec-reloc".to_string(),
+        role: SignalNodeRole::Hub,
+        topology: auth_topo,
+    });
+    let preserved: SavedSignalNetworkProfile = state
+        .get_signal_saved_networks()
+        .get_untracked()
+        .into_iter()
+        .find(|p: &SavedSignalNetworkProfile| p.get_network_id() == "net-relocated-1")
+        .unwrap();
+    assert_eq!(preserved.get_last_join_code(), "ABCD-EF23");
+    assert_eq!(preserved.get_last_join_secret(), "join-sec-reloc");
+    let stable_dev_1: String = preserved.get_device_id().clone();
+    assert!(!stable_dev_1.is_empty());
+    sleep(Duration::from_millis(5));
+    let mut auth_topo_2: SignalTopologySnapshot = SignalTopologySnapshot::default();
+    let _: &mut SignalTopologySnapshot = auth_topo_2
+        .set_network_id("net-relocated-2".to_string())
+        .set_network_name(Some("Relocated Mesh 2".to_string()))
+        .set_topology_mode(SignalTopologyMode::Mesh);
+    state.apply_signal_server_message(SignalServerMessage::NetworkJoined {
+        network_id: "net-relocated-2".to_string(),
+        node_id: "node-reloc-2".to_string(),
+        node_secret: "sec-reloc-2".to_string(),
+        role: SignalNodeRole::Hub,
+        topology: auth_topo_2,
+    });
+    let stable_dev_2: String = state
+        .get_signal_saved_networks()
+        .get_untracked()
+        .into_iter()
+        .find(|p: &SavedSignalNetworkProfile| p.get_network_id() == "net-relocated-2")
+        .unwrap()
+        .get_device_id()
+        .clone();
+    assert_eq!(
+        stable_dev_1, stable_dev_2,
+        "build_local_signal_identity must reuse a stable persisted device_id"
+    );
+    assert!(state.remove_saved_signal_network("net-relocated-1"));
+    assert!(state.remove_saved_signal_network("net-relocated-2"));
+    assert!(
+        !state
+            .get_signal_saved_networks()
+            .get_untracked()
+            .iter()
+            .any(|p: &SavedSignalNetworkProfile| p.get_network_id() == "net-relocated-1")
+    );
+    let _: io::Result<()> = fs::remove_dir_all(&home1);
+    let _: io::Result<()> = fs::remove_dir_all(&home2);
+    let _: io::Result<()> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn desktop_chat_clears_scrollbar_gutter_and_renders_full_width_assistant_bubble() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("chat-layout-gutter");
+    seed_sample_workspace(&ws);
+    let (mut app, state): (App, AgentClientState) = AgentClientState::create_app_with_viewport(
+        true,
+        RenderMode::Software,
+        1280,
+        820,
+        1.0,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    )
+    .unwrap();
+    state.push_chat_turn(
+        ChatRole::User,
+        CHAT_AUTHOR_USER,
+        "你好".to_string(),
+        Vec::new(),
+    );
+    state.push_chat_turn(
+        ChatRole::Assistant,
+        CHAT_AUTHOR_CLIENT,
+        "Upstream HTTP 400 from https://api.openai.com/v1/chat/completions: Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead.".to_string(),
+        Vec::new(),
+    );
+    let _: FrameStats = settle_app_animations(&mut app);
+    let mut found_stream_inner_right_pad: Option<f32> = None;
+    let mut max_assistant_text_w: f32 = 0.0;
+    app.get_context().get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut stack: Vec<NodeId> = vec![tree.get_root()];
+            while let Some(id) = stack.pop() {
+                let Some(node) = tree.get_node(id) else {
+                    continue;
+                };
+                if matches!(node.get_kind(), NodeKind::ScrollView)
+                    && node.get_layout_box().get_bounds().get_width() > 500.0
+                    && let Some(first_child) = tree.children_iter(id).next()
+                    && let Some(inner) = tree.get_node(first_child)
+                {
+                    let pad: Edges = inner.style_ref().get_layout().get_padding();
+                    let cur: f32 = found_stream_inner_right_pad.unwrap_or(0.0);
+                    found_stream_inner_right_pad = Some(cur.max(pad.get_right()));
+                }
+                if let NodeKind::Text(txt) = node.get_kind()
+                    && txt.contains("Unsupported parameter")
+                {
+                    max_assistant_text_w =
+                        max_assistant_text_w.max(node.get_layout_box().get_bounds().get_width());
+                }
+                for child in tree.children_iter(id) {
+                    stack.push(child);
+                }
+            }
+        },
+        (),
+    );
+    let right_pad: f32 = found_stream_inner_right_pad.unwrap_or(0.0);
+    assert!(
+        right_pad >= 12.0,
+        "desktop chat stream_inner_node right padding must clear scrollbar (>= 12px); got {right_pad}"
+    );
+    assert!(
+        max_assistant_text_w >= 480.0,
+        "wrapped persisted assistant bubble must span full available width; got {max_assistant_text_w}"
+    );
+    let report: UiAnomalyReport =
+        UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+    let errors: Vec<&UiAnomalyFinding> = report
+        .get_findings()
+        .iter()
+        .filter(|item: &&UiAnomalyFinding| item.get_severity() == UiAnomalySeverity::Error)
+        .collect();
+    assert!(errors.is_empty(), "desktop chat UI errors: {errors:?}");
+    let _: io::Result<()> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn async_remote_peer_rpcs_and_signal_presence_fallback_cover_full_lifecycle() {
+    let _guard: MutexGuard<'_, ()> = lock_ui_runtime();
+    let home: PathBuf = make_app_temp_dir("async-remote-home");
+    let local_ws: PathBuf = make_app_temp_dir("async-remote-local-ws");
+    let remote_ws: PathBuf = make_app_temp_dir("async-remote-pc-ws");
+    seed_sample_workspace(&local_ws);
+    seed_sample_workspace(&remote_ws);
+    fs::write(remote_ws.join("remote_note.txt"), "hello from remote\n").unwrap();
+    let remote_engine: AgentRuntimeEngine = AgentRuntimeEngine::create(
+        remote_ws.clone(),
+        None,
+        DevicePlatform::MacOs,
+        PermissionMode::Yolo,
+    );
+    let mut remote_srv: PeerBridgeServer =
+        PeerBridgeServer::start("127.0.0.1:0", "remote-tok-99".to_string(), remote_engine).unwrap();
+    let remote_url: String = remote_srv.endpoint_url();
+    ReactiveRuntime::reset();
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        800,
+        local_ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (_app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home.clone())).unwrap();
+    state.connect_remote_peer_async(&remote_url, "wrong-tok", true);
+    for _ in 0..80 {
+        if state.poll_remote_async_rpcs() {
+            break;
+        }
+        sleep(Duration::from_millis(15));
+    }
+    assert!(
+        !state
+            .get_remote_peer_connect_error()
+            .get_untracked()
+            .is_empty()
+    );
+    state.connect_remote_peer_async(&remote_url, "remote-tok-99", true);
+    for _ in 0..80 {
+        if state.poll_remote_async_rpcs()
+            && state.get_peer_connection().get_untracked().get_connected()
+        {
+            break;
+        }
+        sleep(Duration::from_millis(15));
+    }
+    assert!(state.get_peer_connection().get_untracked().get_connected());
+    state.open_file_preview("remote_note.txt");
+    state.write_file_content("remote_written.txt", "written asynchronously\n".to_string());
+    state.run_command("echo async-ok");
+    state.set_permission_mode(PermissionMode::AcceptEdits);
+    state.rescan_progressive_rules();
+    state.clone_repository("https://127.0.0.1:1/bad.git", Some("../escape".to_string()));
+    state.clone_repository("https://127.0.0.1:1/bad.git", Some("safe_sub".to_string()));
+    for _ in 0..160 {
+        let _: bool = state.poll_remote_async_rpcs();
+        let _: bool = state.poll_async_workspace_tree_refresh();
+        if remote_ws.join("remote_written.txt").is_file() {
+            break;
+        }
+        sleep(Duration::from_millis(20));
+    }
+    for _ in 0..40 {
+        let _: bool = state.poll_remote_async_rpcs();
+        sleep(Duration::from_millis(15));
+    }
+    assert!(remote_ws.join("remote_written.txt").is_file());
+    let paired_pc: PairedPcProfile = PairedPcProfile::new(
+        "pc-live-1".to_string(),
+        "Live Remote PC".to_string(),
+        remote_url.clone(),
+        "remote-tok-99".to_string(),
+        remote_ws.to_string_lossy().into_owned(),
+        "gpt-5".to_string(),
+    );
+    let _: bool = state.get_paired_pcs().set(vec![paired_pc]);
+    state.probe_remote_peer_health("pc-live-1");
+    for _ in 0..80 {
+        if state.poll_remote_health_probes() {
+            break;
+        }
+        sleep(Duration::from_millis(15));
+    }
+    assert!(state.connect_remote_peer(&remote_url, "wrong-tok").is_err());
+    assert!(
+        state
+            .connect_remote_peer(&remote_url, "remote-tok-99")
+            .is_ok()
+    );
+    state.on_foreground_resume();
+    remote_srv.stop();
+    state.open_file_preview("after_stop.txt");
+    for _ in 0..80 {
+        if state.poll_remote_async_rpcs() {
+            break;
+        }
+        sleep(Duration::from_millis(15));
+    }
+    state.submit_user_input(&format!("/connect {remote_url} wrong-tok"));
+    for _ in 0..80 {
+        if state.poll_remote_async_rpcs() {
+            break;
+        }
+        sleep(Duration::from_millis(15));
+    }
+    let _: Result<String, String> =
+        state.start_local_peer_host("127.0.0.1:0", "host-tok-1".to_string());
+    let _: Result<String, String> =
+        state.start_local_peer_host("127.0.0.1:0", "host-tok-2".to_string());
+    state.stop_local_pc_bridge();
+    state.disconnect_remote_peer();
+    state.remove_paired_pc("pc-live-1");
+    assert!(!state.remove_saved_signal_network("nonexistent-net-id"));
+    let headless_spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        800,
+        local_ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (mut h_app, h_state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform(headless_spec).unwrap();
+    h_state.submit_user_input("/connect http://127.0.0.1:1 bad-tok");
+    h_state.select_plugin_view(VIEW_ID_BUILTIN_PEER_BRIDGE_SETTINGS);
+    let _: bool = h_state.get_remote_peer_connecting().set(true);
+    let _: FrameStats = settle_app_animations(&mut h_app);
+    let _: bool = h_state.get_remote_peer_connecting().set(false);
+    let _: bool = h_state
+        .get_remote_peer_connect_error()
+        .set("refused".to_string());
+    let _: FrameStats = settle_app_animations(&mut h_app);
+    let _: bool = h_state.get_remote_peer_connect_error().set(String::new());
+    let mut fake_conn: PeerConnectionConfig = PeerConnectionConfig::default();
+    let _: &mut PeerConnectionConfig = fake_conn
+        .set_connected(true)
+        .set_endpoint_url("http://127.0.0.1:9999".to_string());
+    let _: bool = h_state.get_peer_connection().set(fake_conn);
+    let _: FrameStats = settle_app_animations(&mut h_app);
+    let mut fake_conn_named: PeerConnectionConfig = PeerConnectionConfig::default();
+    let dev_info: PeerDeviceInfo = PeerDeviceInfo::new(
+        "dev-named".to_string(),
+        "Studio Mac".to_string(),
+        DevicePlatform::MacOs,
+        "/tmp".to_string(),
+        "0.10.10".to_string(),
+        PermissionMode::AutoSafe,
+        false,
+    );
+    let _: &mut PeerConnectionConfig = fake_conn_named
+        .set_connected(true)
+        .set_endpoint_url("http://127.0.0.1:9999".to_string())
+        .set_remote_device(Some(dev_info));
+    let _: bool = h_state.get_peer_connection().set(fake_conn_named);
+    let _: FrameStats = settle_app_animations(&mut h_app);
+    let mut reconn_set: BTreeSet<String> = BTreeSet::new();
+    let _: bool = reconn_set.insert("pc-live-1".to_string());
+    let _: bool = h_state.get_reconnecting_remote_pcs().set(reconn_set);
+    let _: bool = h_state.get_paired_pcs().set(vec![PairedPcProfile::new(
+        "pc-live-1".to_string(),
+        "Live Remote PC".to_string(),
+        remote_url.clone(),
+        "remote-tok-99".to_string(),
+        "ws".to_string(),
+        "gpt-5".to_string(),
+    )]);
+    let _: FrameStats = settle_app_animations(&mut h_app);
+
+    let legacy_home: PathBuf = make_app_temp_dir("signal-legacy-dev-home");
+    let legacy_probe: AgentClientState = AgentClientState::initialize_deferred(
+        local_ws.clone(),
+        Some(legacy_home.clone()),
+        DevicePlatform::MacOs,
+        PermissionMode::AutoSafe,
+    );
+    let legacy_sig_path: PathBuf =
+        resolve_signal_store_path(&legacy_probe.active_client_config_path());
+    let mut legacy_store: SignalNetworkStore = SignalNetworkStore::default();
+    let mut legacy_prof: SavedSignalNetworkProfile = SavedSignalNetworkProfile::default();
+    let _: &mut SavedSignalNetworkProfile = legacy_prof
+        .set_network_id("net-legacy".to_string())
+        .set_device_id("migrated-dev-id-77".to_string());
+    let _: &mut SignalNetworkStore = legacy_store
+        .set_device_id(String::new())
+        .set_networks(vec![legacy_prof]);
+    SignalMeshClient::save_signal_networks(&legacy_sig_path, &legacy_store).unwrap();
+    let legacy_state: AgentClientState = AgentClientState::initialize_deferred(
+        local_ws.clone(),
+        Some(legacy_home.clone()),
+        DevicePlatform::MacOs,
+        PermissionMode::AutoSafe,
+    );
+    assert_eq!(
+        legacy_state.signal_device_id.borrow().as_str(),
+        "migrated-dev-id-77"
+    );
+    let _: io::Result<()> = fs::remove_dir_all(&legacy_home);
+
+    let mut topo: SignalTopologySnapshot = SignalTopologySnapshot::default();
+    let mut node_existing: SignalNodeInfo = SignalNodeInfo::default();
+    let _: &mut SignalNodeInfo = node_existing
+        .set_node_id("node-1".to_string())
+        .set_role(SignalNodeRole::Agent)
+        .set_online(false);
+    let _: &mut SignalTopologySnapshot = topo
+        .set_network_id("net-fb-1".to_string())
+        .set_network_name(Some("Fallback Net".to_string()))
+        .set_topology_mode(SignalTopologyMode::Mesh)
+        .set_epoch(1)
+        .set_nodes(vec![node_existing]);
+    state.apply_signal_server_message(SignalServerMessage::NodeReconnected {
+        network_id: "net-fb-1".to_string(),
+        epoch: 2,
+        node_id: "node-1".to_string(),
+        role: SignalNodeRole::Worker,
+        device_id: "dev-1".to_string(),
+    });
+    let _: bool = state.get_signal_topology().set(Some(topo));
+    state.apply_signal_server_message(SignalServerMessage::NodeReconnected {
+        network_id: "net-fb-1".to_string(),
+        epoch: 3,
+        node_id: "node-1".to_string(),
+        role: SignalNodeRole::Worker,
+        device_id: "dev-1".to_string(),
+    });
+    state.apply_signal_server_message(SignalServerMessage::NodeOffline {
+        network_id: "net-fb-1".to_string(),
+        epoch: 4,
+        node_id: "node-1".to_string(),
+        role: SignalNodeRole::Worker,
+        device_id: "dev-1".to_string(),
+        grace_secs: 0,
+    });
+    let mut node_upd: SignalNodeInfo = SignalNodeInfo::default();
+    let _: &mut SignalNodeInfo = node_upd
+        .set_node_id("node-1".to_string())
+        .set_role(SignalNodeRole::Hub)
+        .set_online(true);
+    state.apply_signal_server_message(SignalServerMessage::NodeUpdated {
+        network_id: "net-fb-1".to_string(),
+        epoch: 5,
+        node: node_upd,
+    });
+    let mut node_added: SignalNodeInfo = SignalNodeInfo::default();
+    let mut node_meta: SignalNodeMetadata = SignalNodeMetadata::default();
+    let _: &mut SignalNodeMetadata = node_meta.set_device_name("Named Peer".to_string());
+    let _: &mut SignalNodeInfo = node_added
+        .set_node_id("node-2".to_string())
+        .set_role(SignalNodeRole::Agent)
+        .set_online(true)
+        .set_metadata(node_meta);
+    state.apply_signal_server_message(SignalServerMessage::NodeUpdated {
+        network_id: "net-fb-1".to_string(),
+        epoch: 6,
+        node: node_added,
+    });
+    let mut saved_profile: SavedSignalNetworkProfile = SavedSignalNetworkProfile::default();
+    let _: &mut SavedSignalNetworkProfile = saved_profile
+        .set_network_id("net-fb-1".to_string())
+        .set_network_name("Fallback Net".to_string())
+        .set_server_url("http://127.0.0.1:1".to_string())
+        .set_node_id("node-1".to_string())
+        .set_node_secret("sec-1".to_string())
+        .set_last_join_code("ABCD-EF23".to_string())
+        .set_role(SignalNodeRole::Agent)
+        .set_topology_mode(SignalTopologyMode::Mesh);
+    let _: bool = state.get_signal_saved_networks().set(vec![saved_profile]);
+    let _: Result<(), String> = state.reconnect_saved_signal_network("net-fb-1");
+    state.apply_signal_server_message(SignalServerMessage::Error {
+        code: SIGNAL_ERR_CODE_NODE_NOT_FOUND.to_string(),
+        message: "node pruned".to_string(),
+        network_id: Some("net-fb-1".to_string()),
+    });
+    state.apply_signal_server_message(SignalServerMessage::Error {
+        code: SIGNAL_ERR_CODE_NODE_NOT_FOUND.to_string(),
+        message: "already retried".to_string(),
+        network_id: Some("net-fb-1".to_string()),
+    });
+    state.leave_signal_network();
+    let _: io::Result<()> = fs::remove_dir_all(&home);
+    let _: io::Result<()> = fs::remove_dir_all(&local_ws);
+    let _: io::Result<()> = fs::remove_dir_all(&remote_ws);
 }

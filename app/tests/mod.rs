@@ -13,6 +13,7 @@ mod guest_hot_swap;
 mod history_multiselect;
 mod i18n;
 mod live_sync_qr_isolation;
+mod media_paste_drop;
 mod overlay_layering;
 mod palette_nl;
 mod perf;
@@ -38,6 +39,8 @@ mod web_runtime_parity;
 
 #[cfg(unix)]
 use std::os::unix::fs::{PermissionsExt, symlink};
+#[cfg(target_os = "macos")]
+use std::ptr::null_mut;
 
 use std::{
     alloc::{GlobalAlloc, Layout, System},

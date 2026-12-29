@@ -317,21 +317,16 @@ impl SignalMeshSession {
             .unwrap_or_default()
     }
 
-    /// Signals cooperative shutdown and awaits worker completion for a bounded window so connected sessions flush `Leave`/`CloseNetwork` cleanly without blocking the UI thread on stalled dials.
+    /// Signals cooperative shutdown and detaches any running worker cleanly without sleeping on the UI thread.
     pub fn stop(&mut self) {
         let Self {
             shutdown, worker, ..
         } = self;
         shutdown.store(true, Ordering::Release);
-        if let Some(handle) = worker.take() {
-            let deadline: Instant =
-                Instant::now() + Duration::from_millis(SIGNAL_STOP_JOIN_TIMEOUT_MS);
-            while !handle.is_finished() && Instant::now() < deadline {
-                sleep(Duration::from_millis(SIGNAL_STOP_JOIN_STEP_MS));
-            }
-            if handle.is_finished() {
-                let _: Result<(), Box<dyn Any + Send>> = handle.join();
-            }
+        if let Some(handle) = worker.take()
+            && handle.is_finished()
+        {
+            let _: Result<(), Box<dyn Any + Send>> = handle.join();
         }
     }
 }
