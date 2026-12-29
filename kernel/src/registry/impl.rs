@@ -1245,6 +1245,46 @@ impl PluginRegistry {
         )))
     }
 
+    /// Runs `PreToolUse` hooks for a built-in plugin tool that can execute outside the registry lock (such as OS Accessibility IPC), returning the active [`PermissionMode`] when permitted.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable plugin registry.
+    /// - `&PluginToolCallRequest` - Tool identifier and serialized JSON arguments.
+    /// - `&str` - Expected owning plugin identifier (for example `"builtin.computer_use"`).
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Option<PermissionMode>, PluginToolCallResult>` - `Ok(Some(mode))` when matched and allowed, `Ok(None)` when disabled/unregistered, or `Err(denied)` when a `PreToolUse` hook blocked execution.
+    pub fn prepare_lock_free_plugin_tool(
+        &mut self,
+        request: &PluginToolCallRequest,
+        plugin_id: &str,
+    ) -> Result<Option<PermissionMode>, PluginToolCallResult> {
+        let Some(&idx) = self.get_tool_index().get(request.get_tool_name()) else {
+            return Ok(None);
+        };
+        let owned_by_plugin: bool =
+            self.get_slots()
+                .get(idx)
+                .is_some_and(|slot: &RegisteredPluginSlot| {
+                    slot.get_plugin().manifest().get_id() == plugin_id
+                });
+        if !owned_by_plugin {
+            return Ok(None);
+        }
+        let pre_event: PluginHookEvent = PluginHookEvent::new(
+            PluginHookKind::PreToolUse,
+            request.get_tool_name().clone(),
+            request.get_arguments_json().clone(),
+        );
+        if let PluginHookDecision::Deny { reason } = self.run_hooks(&pre_event) {
+            return Err(PluginToolCallResult::new(false, reason));
+        }
+        let Self { host, .. } = self;
+        Ok(Some(host.permission_mode))
+    }
+
     /// Completes post-execution auditing (`ToolExecuted` event + `PostToolUse` hooks) after a lock-free [`PreparedExternalToolCall`] finishes on a worker thread.
     ///
     /// # Arguments

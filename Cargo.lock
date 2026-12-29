@@ -9,6 +9,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
+name = "adler32furious"
+version = "0.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5a7de6b57eacbfc41e2b56113b8ddc1e884ec7f65c10f8613d90923444f195bc"
+
+[[package]]
 name = "alloc-no-stdlib"
 version = "3.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -152,7 +158,7 @@ checksum = "4f8abc12baad266b1c8cec146854c195b5864b4221d4b2ca7296a7ae82d9e451"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.10",
+ "syn 3.0.12",
 ]
 
 [[package]]
@@ -187,7 +193,7 @@ checksum = "82f6aeea286b8eb4dd3431a1be1b59d290ace00f5bfd8e2a159bc2a05e2c1667"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.10",
+ "syn 3.0.12",
 ]
 
 [[package]]
@@ -301,7 +307,7 @@ checksum = "6a1f896587b6f2c069c73d2f0913e2d590c3990285cd2f0b6aa02b786b4c679c"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.10",
+ "syn 3.0.12",
 ]
 
 [[package]]
@@ -375,9 +381,9 @@ dependencies = [
 
 [[package]]
 name = "compare_version"
-version = "14.0.0"
+version = "17.118.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "85886a1e77c286e7a101e12e41c82d8081c4c87886dd051482e998e22d686863"
+checksum = "bb78c032aee13940389c7e5fc0202549171751f836b021e39871eecbca4ac74c"
 
 [[package]]
 name = "concurrent-queue"
@@ -487,7 +493,7 @@ checksum = "c6232dd377dcc64799954cbd3a9bb882e9cdc1308ccd87b1c098f1fb2eaf82a8"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.10",
+ "syn 3.0.12",
 ]
 
 [[package]]
@@ -574,9 +580,9 @@ dependencies = [
 
 [[package]]
 name = "euv"
-version = "0.78.0"
+version = "0.78.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8e4935e30c9a94f11d4431d9d2fd317bff5cf8c56b19d1e5e0b75d79e7be43b8"
+checksum = "e613cd88accabbcc07232abf3ed0053408239687d07c14668c08c15470795997"
 dependencies = [
  "console_error_panic_hook",
  "euv-binding",
@@ -591,7 +597,7 @@ dependencies = [
 
 [[package]]
 name = "euv-agent-app"
-version = "0.10.9"
+version = "0.10.10"
 dependencies = [
  "chrono",
  "console_error_panic_hook",
@@ -614,7 +620,7 @@ dependencies = [
 
 [[package]]
 name = "euv-agent-kernel"
-version = "0.10.9"
+version = "0.10.10"
 dependencies = [
  "euv-agent-protocol",
  "lombok-macros 12.3.0",
@@ -624,7 +630,7 @@ dependencies = [
 
 [[package]]
 name = "euv-agent-plugins"
-version = "0.10.9"
+version = "0.10.10"
 dependencies = [
  "euv-agent-kernel",
  "euv-agent-protocol",
@@ -637,7 +643,7 @@ dependencies = [
 
 [[package]]
 name = "euv-agent-protocol"
-version = "0.10.9"
+version = "0.10.10"
 dependencies = [
  "flate2",
  "lombok-macros 12.3.0",
@@ -648,7 +654,7 @@ dependencies = [
 
 [[package]]
 name = "euv-agent-runtime"
-version = "0.10.9"
+version = "0.10.10"
 dependencies = [
  "chrono",
  "euv-agent-kernel",
@@ -665,13 +671,13 @@ dependencies = [
 
 [[package]]
 name = "euv-automation"
-version = "0.78.0"
+version = "0.78.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "764b1528ec74674ee3ea866488e8ef0c0da12b88409eacbcd7c60f8d25e8fb78"
+checksum = "d56497dc3947cd373f80ef5283d8fae77079e0ec6ef9687505516813af181f7a"
 dependencies = [
  "euv",
  "euv-ui",
- "lombok-macros 14.0.0",
+ "lombok-macros 17.118.0",
  "serde",
  "serde_json",
  "serde_yaml",
@@ -680,9 +686,9 @@ dependencies = [
 
 [[package]]
 name = "euv-binding"
-version = "0.78.0"
+version = "0.78.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9ad27d1b08b9fee133f1986ac3df2e1225727e487b2b044ab8fd25226df933d7"
+checksum = "9ce6275531a46665ea9cafb5cf294475c3e6b094fd0d33909ec413c07e3b00d8"
 dependencies = [
  "euv-core",
  "euv-reactive",
@@ -690,14 +696,14 @@ dependencies = [
 
 [[package]]
 name = "euv-core"
-version = "0.78.0"
+version = "0.78.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a45304aed74dbff7623af65a22936150c7442349454e4e9109d9c6f91175498e"
+checksum = "48ee02d59fb216a60b6a5c283a33482501fc186a87eb03df57c74d09f2b3021c"
 dependencies = [
  "compare_version",
  "js-sys",
- "lombok-macros 14.0.0",
- "raw-ptr-cast",
+ "lombok-macros 17.118.0",
+ "raw-ptr-cast 17.118.0",
  "serde",
  "serde_json",
  "tokio",
@@ -708,34 +714,34 @@ dependencies = [
 
 [[package]]
 name = "euv-macros"
-version = "0.78.0"
+version = "0.78.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2dbd423d3bf7e888f6f6acc78990ecbf58ca941253e69429d4c64fedd9e902a0"
+checksum = "0f11a8e8af227fd65f6af3be2543b2c3987a91675c2728654d90e57be31a984d"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.10",
+ "syn 3.0.12",
 ]
 
 [[package]]
 name = "euv-reactive"
-version = "0.78.0"
+version = "0.78.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4f48a577744d560e6fd78c5ab8fd2947620cf66c44974c41bb2d696d089f5a16"
+checksum = "80decd12649c1c4e782f03667387d7921ab343ab14ea9571fb77cc4004325e1a"
 dependencies = [
- "lombok-macros 14.0.0",
- "raw-ptr-cast",
+ "lombok-macros 17.118.0",
+ "raw-ptr-cast 17.118.0",
 ]
 
 [[package]]
 name = "euv-ui"
-version = "0.78.0"
+version = "0.78.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cc9e7598e16457b2168e614e283910111f952b309c9551583383d39363b8d9fd"
+checksum = "92379faef23a3613f064e625e711ef0e3055f44eeaf96bd98770d2bb9f90bba3"
 dependencies = [
  "euv",
  "flate2",
- "lombok-macros 14.0.0",
+ "lombok-macros 17.118.0",
  "resvg",
  "serde",
  "serde_json",
@@ -839,12 +845,13 @@ checksum = "4bdf85a5bc8b49a7a104626cda0d7687a65acf630529b5486b88f92a0d1160c1"
 
 [[package]]
 name = "flate2"
-version = "1.1.11"
+version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "626d4928326b646e70f65ed36fc7cf9f206bdb68a0019ee7c6b4709da4e084c4"
+checksum = "975a0ab832310b6b56696e262b2e54af2f39ef6bdf51a5b82a2f559d5e3986c7"
 dependencies = [
  "crc32fast",
  "miniz_oxide 0.9.1",
+ "sirocco",
  "zlib-rs",
 ]
 
@@ -1137,7 +1144,7 @@ version = "24.0.2"
 dependencies = [
  "brotli",
  "flate2",
- "raw-ptr-cast",
+ "raw-ptr-cast 14.0.0",
  "twox-hash",
 ]
 
@@ -1170,7 +1177,7 @@ dependencies = [
  "http-compress",
  "http-constant",
  "lombok-macros 14.0.0",
- "raw-ptr-cast",
+ "raw-ptr-cast 14.0.0",
  "serde",
  "serde-xml-rs",
  "serde_json",
@@ -1371,12 +1378,13 @@ dependencies = [
 
 [[package]]
 name = "js-sys"
-version = "0.3.107"
+version = "0.3.108"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8dc09d2154098bbf4ef54eab6b117a3c24cbbffe94046b16ee6d6d4510584d3a"
+checksum = "33915f1f0a132c7128a9498205a2a52446ad796544e3e3b95dda059c48b7a849"
 dependencies = [
  "cfg-if",
  "futures-util",
+ "tokio",
  "wasm-bindgen",
 ]
 
@@ -1472,7 +1480,7 @@ checksum = "31a7de2d95048fd2ebe593a43fe80bec601f8d3f872500d1add100230c06a016"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.10",
+ "syn 3.0.12",
 ]
 
 [[package]]
@@ -1483,7 +1491,18 @@ checksum = "086e4db04c67990ec3aee239444a7f62ae2061ddbe148a5f49b4c085b13923a3"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.10",
+ "syn 3.0.12",
+]
+
+[[package]]
+name = "lombok-macros"
+version = "17.118.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "020653bf4e36cd37f9857f091ac45b341c88f8f68d7a0fdb3b28a54b966d04bf"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.12",
 ]
 
 [[package]]
@@ -1922,9 +1941,9 @@ dependencies = [
 
 [[package]]
 name = "proc-macro2"
-version = "1.0.107"
+version = "1.0.113"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
+checksum = "00f528c9ee4b908f08eb962dc889d0131b4f10de6eecd9e83c18fbaee1bef229"
 dependencies = [
  "unicode-ident",
 ]
@@ -1999,6 +2018,12 @@ name = "raw-ptr-cast"
 version = "14.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0f30d98713227d14f245c4c3849cefea7009fb1c4899f2087004ff61369cde8b"
+
+[[package]]
+name = "raw-ptr-cast"
+version = "17.118.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "eced2475d62b7d359f7d07725d44133ca9e5c1cab7d6bc9324ec6afcf46a0240"
 
 [[package]]
 name = "raw-window-handle"
@@ -2221,7 +2246,7 @@ checksum = "b0ae7ca74a3d1f19b1f0505dd53c9be96d8f4b54175516764124da7422cfb85e"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.10",
+ "syn 3.0.12",
 ]
 
 [[package]]
@@ -2245,7 +2270,7 @@ checksum = "8d3b1629de253c70a0508c3899572da79ca359fdab27c7920ff00406df418906"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.10",
+ "syn 3.0.12",
 ]
 
 [[package]]
@@ -2309,6 +2334,16 @@ name = "siphasher"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "54b968a05db2b6e4775083dace666558c5ebb5fce602385006c48dfe8d68454e"
+
+[[package]]
+name = "sirocco"
+version = "0.4.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fe0bb60b4d32f2b470fe03345e9595395ea33f6ae1e41d2b2d83a8d7efe03fab"
+dependencies = [
+ "adler32furious",
+ "crc32fast",
+]
 
 [[package]]
 name = "slab"
@@ -2448,9 +2483,9 @@ dependencies = [
 
 [[package]]
 name = "syn"
-version = "3.0.10"
+version = "3.0.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4ae9ccbea3a7b0b09443036490c8f34a8b1b760fd345e5c0dae0aac718faea79"
+checksum = "b72eeaa69e2cd64084ba427a92c2838858189ee7942021345e2e5cedf20f3ae5"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2465,7 +2500,7 @@ checksum = "901704edd0dfe137f1987838ee4f259e4e063c31371bdb423f7ae38ec6f77f02"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.10",
+ "syn 3.0.12",
 ]
 
 [[package]]
@@ -2513,7 +2548,7 @@ checksum = "fe5197923287db20a58125f0bc85c062f7f2c892de97b18c356f9efb14b28524"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.10",
+ "syn 3.0.12",
 ]
 
 [[package]]
@@ -2554,19 +2589,18 @@ dependencies = [
 
 [[package]]
 name = "tokio"
-version = "1.54.2"
+version = "1.55.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f7702d3d4e86c25d85d951165f46c3ca888d603a63ed730268bec62f60d67312"
+checksum = "a24fcb985fb3225094813ef0a31bf46ac93c9cae3c875f0930cf111b55c347ec"
 dependencies = [
  "bytes",
  "libc",
  "mio",
- "parking_lot",
  "pin-project-lite",
  "signal-hook-registry",
  "socket2",
  "tokio-macros",
- "windows-sys 0.61.2",
+ "windows-link 0.101.0",
 ]
 
 [[package]]
@@ -2577,7 +2611,7 @@ checksum = "78773a2a397f451582ce068015985c33193cf6dea8b74d2a639fe457b2f07b0e"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.10",
+ "syn 3.0.12",
 ]
 
 [[package]]
@@ -2653,7 +2687,7 @@ checksum = "a1bf18edb3c3149ac77584ae2b04ad490ff938f9acf35a61296cf105509fef64"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.10",
+ "syn 3.0.12",
 ]
 
 [[package]]
@@ -2778,9 +2812,9 @@ checksum = "ccf3ec651a847eb01de73ccad15eb7d99f80485de043efb2f370cd654f4ea44b"
 
 [[package]]
 name = "wasm-bindgen"
-version = "0.2.130"
+version = "0.2.131"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a0181c14ddd6c7b8b0b0132a5f1ea2f32be0d893cd3ea97b6e3b28886b8a3d1c"
+checksum = "18e5f814917065b8ddd19846d13f505774b4a5467eecb0bbe8d4b09212855868"
 dependencies = [
  "cfg-if",
  "rustversion",
@@ -2790,20 +2824,19 @@ dependencies = [
 
 [[package]]
 name = "wasm-bindgen-futures"
-version = "0.4.80"
+version = "0.4.81"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5e14e0327cb5368ad60ccb22d04a9827a693c95a926d8d125e9fa39e0baec501"
+checksum = "251b574f4957d9436b8af2536b4a26570593b4d752187881b07d9e231d5e608c"
 dependencies = [
  "js-sys",
- "tokio",
  "wasm-bindgen",
 ]
 
 [[package]]
 name = "wasm-bindgen-macro"
-version = "0.2.130"
+version = "0.2.131"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6e931a02a39abdbf66966fc35902b5ed58344750a70885bed4ebb3d8eaf28ed9"
+checksum = "d872aa2e0562d356030319721e531a8ed7d9a5993665fdbec34164f39b91b1a8"
 dependencies = [
  "quote",
  "wasm-bindgen-macro-support",
@@ -2811,22 +2844,22 @@ dependencies = [
 
 [[package]]
 name = "wasm-bindgen-macro-support"
-version = "0.2.130"
+version = "0.2.131"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2ca4b54280e455bd831e33a6b8e734baf432fe63fbc35c42ac14ce67a043a53a"
+checksum = "7ee02243e690d838d8614750216a99a50c90d06273916bfe0fc863c708b95fe1"
 dependencies = [
  "bumpalo",
  "proc-macro2",
  "quote",
- "syn 3.0.10",
+ "syn 3.0.12",
  "wasm-bindgen-shared",
 ]
 
 [[package]]
 name = "wasm-bindgen-shared"
-version = "0.2.130"
+version = "0.2.131"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3b1f9c3798725016c6ee5f2f57869ec0831e8bbc0ab0310a86e787e97f41389e"
+checksum = "dade1fafdb9d96e4fe7a4797eab844745770c213fed7782d44f9315167bc87b4"
 dependencies = [
  "unicode-ident",
 ]
@@ -2943,9 +2976,9 @@ dependencies = [
 
 [[package]]
 name = "web-sys"
-version = "0.3.107"
+version = "0.3.108"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d7d179596ff5ec0f6de4db64d54011bde6289cc49603d3a6e4ce3f329207ab88"
+checksum = "9c9d4be7b2cd23cc3846041f92aad9858065ac34a8c384770c82e5f6a5a2f937"
 dependencies = [
  "js-sys",
  "wasm-bindgen",
@@ -3663,7 +3696,7 @@ checksum = "ec8ebde2db3681e8c9980cc27822030e68752690ddfa9473e739aeb4dbde6d71"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.10",
+ "syn 3.0.12",
  "synstructure",
 ]
 
@@ -3711,7 +3744,7 @@ dependencies = [
  "proc-macro-crate",
  "proc-macro2",
  "quote",
- "syn 3.0.10",
+ "syn 3.0.12",
  "zbus_names",
  "zvariant",
  "zvariant_utils",
@@ -3774,7 +3807,7 @@ checksum = "f75b4683f6c7f45248d4d64056a24298c6281e0993356d7d1b4a1a962ef10d4a"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.10",
+ "syn 3.0.12",
  "synstructure",
 ]
 
@@ -3814,7 +3847,7 @@ checksum = "c3743ddbf47738d929cd1ae2e199d40d0162979dfe31aef8ae646d2bf00bf97a"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.10",
+ "syn 3.0.12",
 ]
 
 [[package]]
@@ -3853,7 +3886,7 @@ dependencies = [
  "proc-macro-crate",
  "proc-macro2",
  "quote",
- "syn 3.0.10",
+ "syn 3.0.12",
  "zvariant_utils",
 ]
 
@@ -3866,6 +3899,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "serde",
- "syn 3.0.10",
+ "syn 3.0.12",
  "winnow",
 ]

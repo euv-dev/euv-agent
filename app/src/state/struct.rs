@@ -623,15 +623,24 @@ pub struct AgentClientState {
     /// Active advertised local bridge URL signal (`"Stopped"` when inactive).
     #[get(type(copy))]
     pub(crate) host_bridge_url: Signal<String>,
-    /// Shared pairing token input signal used by host and remote client.
+    /// Shared pairing token input signal used by the local peer host bridge.
     #[get(type(copy))]
     pub(crate) peer_token_input: Signal<String>,
+    /// Dedicated remote peer pairing token input signal isolated from the local host bridge token.
+    #[get(type(copy))]
+    pub(crate) remote_peer_token_input: Signal<String>,
     /// Remote peer HTTP endpoint URL input signal.
     #[get(type(copy))]
     pub(crate) peer_endpoint_input: Signal<String>,
     /// Reactive remote peer connection status snapshot.
     #[get(type(copy))]
     pub(crate) peer_connection: Signal<PeerConnectionConfig>,
+    /// Whether an asynchronous remote peer connection handshake is currently in flight.
+    #[get(type(copy))]
+    pub(crate) remote_peer_connecting: Signal<bool>,
+    /// Latest connection or authentication error diagnostic for the remote peer Settings section.
+    #[get(type(copy))]
+    pub(crate) remote_peer_connect_error: Signal<String>,
     /// Last polled remote peer sync sequence number.
     #[get(type(copy))]
     pub(crate) last_peer_event_seq: Signal<u64>,
@@ -641,6 +650,9 @@ pub struct AgentClientState {
     /// Live per-peer remote reachability map (`pc_id -> online`) driving real-time disconnect banners and distributed peer health telemetry.
     #[get(type(copy))]
     pub(crate) remote_peer_health: Signal<BTreeMap<String, bool>>,
+    /// Set of paired remote PC identifiers currently running a non-blocking reconnect/health probe.
+    #[get(type(copy))]
+    pub(crate) reconnecting_remote_pcs: Signal<BTreeSet<String>>,
     /// Non-blocking channel receiving mirrored mobile remote-control conversation turns executed on this controlled PC host.
     #[cfg(not(target_arch = "wasm32"))]
     #[debug(skip)]
@@ -656,6 +668,16 @@ pub struct AgentClientState {
     #[debug(skip)]
     #[get(skip)]
     pub(crate) remote_events_poll_rx: RemoteEventsPollReceiver,
+    /// Non-blocking receivers delivering completed background remote peer health probes.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) remote_health_probe_rxs: RemoteHealthProbeReceivers,
+    /// Non-blocking receivers delivering completed background remote peer RPCs and handshakes.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) remote_async_rpc_rxs: RemoteAsyncRpcReceivers,
     /// Non-blocking receiver delivering off-thread computer-use accessibility command results without holding `plugin_registry` write lock.
     #[cfg(not(target_arch = "wasm32"))]
     #[debug(skip)]
@@ -1463,6 +1485,18 @@ pub struct AgentClientState {
     /// Saved distributed signaling network memberships persisted for one-click reconnect.
     #[get(type(copy))]
     pub(crate) signal_saved_networks: Signal<Vec<SavedSignalNetworkProfile>>,
+    /// Stable persisted local signaling device identifier reused across reconnects and sessions.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) signal_device_id: Rc<RefCell<String>>,
+    /// Saved network identifier currently being reconnected via `Auth` (used for automatic invite rejoin fallback on `NODE_NOT_FOUND`).
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) pending_signal_reconnect_net_id: Rc<RefCell<Option<String>>>,
+    /// Guard ensuring automatic `NODE_NOT_FOUND` invite rejoin fallback fires at most once per reconnect attempt.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) pending_signal_reconnect_fallback_used: Rc<Cell<bool>>,
     /// Recent incoming and outgoing distributed relay messages for the active network.
     #[get(type(copy))]
     pub(crate) signal_relay_log: Signal<Vec<SignalRelayLogEntry>>,
@@ -1580,6 +1614,8 @@ pub(crate) struct AsyncWorkspaceTreeRefresh {
     pub(crate) workspace_root: PathBuf,
     /// Expected execution target at dispatch time so stale completions are ignored.
     pub(crate) execution_target: ThreadExecutionTarget,
+    /// Whether this refresh targeted the legacy `ExecutionTarget::RemotePeer` connection.
+    pub(crate) legacy_remote_peer: bool,
     /// Refreshed directory tree snapshot when RPC succeeded.
     pub(crate) tree: Option<FileTreeNode>,
     /// Refreshed Git working-tree status badges for local workspaces.

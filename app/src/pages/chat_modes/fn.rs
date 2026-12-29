@@ -471,6 +471,7 @@ fn build_inline_swarm_board_card(
         Layout::Overflow(Overflow::Scroll)
         Flex::Direction(FlexDirection::Column)
         Space::Gap(Length::Number(4.0))
+        Space::Padding(Edges::new(0.0, DESKTOP_SCROLLBAR_GUTTER_PX, 0.0, 0.0))
         Flex::Shrink(FlexFactor::One)
         Height::Min(Length::Number(0.0))
         Width::Min(Length::Number(0.0))

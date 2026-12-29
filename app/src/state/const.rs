@@ -894,6 +894,12 @@ pub const MAX_ATTACHMENT_IMAGE_BYTES: usize = 4 * 1024 * 1024;
 /// Maximum permitted plain-text or source code attachment size in bytes (`128 KiB`).
 pub const MAX_ATTACHMENT_TEXT_BYTES: usize = 128 * 1024;
 
+/// Maximum permitted inline base64 payload size in bytes for video, audio, PDF, and binary attachments (`12 MiB`).
+pub const MAX_ATTACHMENT_BINARY_INLINE_BYTES: usize = 12 * 1024 * 1024;
+
+/// Persistent cache subdirectory storing binary media pasted from the OS clipboard so tools can inspect pasted files on disk.
+pub const PASTED_MEDIA_CACHE_SUBDIR: &str = "cache/pasted";
+
 /// Default title applied to the shared dynamic `EuvWebViewSheet` when omitted.
 pub const DEFAULT_SHELL_WEBVIEW_TITLE: &str = "Dynamic WebView";
 
@@ -1244,49 +1250,360 @@ pub(crate) const TVAL_TOOL_FAILED: &str = "failed";
 pub(crate) const TURN_MSG_ID_PREFIX: &str = "turn-";
 
 /// Standard RFC 4648 Base64 alphabet used for pure-Rust multimodal attachment encoding.
-#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub(crate) const BASE64_ALPHABET: &[u8; 64] =
     b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
 /// MIME type for PNG image attachments.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const MIME_IMAGE_PNG: &str = "image/png";
 
 /// MIME type for JPEG image attachments.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const MIME_IMAGE_JPEG: &str = "image/jpeg";
 
 /// MIME type for GIF image attachments.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const MIME_IMAGE_GIF: &str = "image/gif";
 
 /// MIME type for WebP image attachments.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const MIME_IMAGE_WEBP: &str = "image/webp";
 
+/// MIME type for BMP image attachments.
+pub(crate) const MIME_IMAGE_BMP: &str = "image/bmp";
+
+/// MIME type for AVIF image attachments.
+pub(crate) const MIME_IMAGE_AVIF: &str = "image/avif";
+
+/// MIME type for SVG image attachments.
+pub(crate) const MIME_IMAGE_SVG: &str = "image/svg+xml";
+
+/// MIME type for MP4 video attachments.
+pub(crate) const MIME_VIDEO_MP4: &str = "video/mp4";
+
+/// MIME type for QuickTime MOV video attachments.
+pub(crate) const MIME_VIDEO_QUICKTIME: &str = "video/quicktime";
+
+/// MIME type for WebM video attachments.
+pub(crate) const MIME_VIDEO_WEBM: &str = "video/webm";
+
+/// MIME type for Matroska MKV video attachments.
+pub(crate) const MIME_VIDEO_MKV: &str = "video/x-matroska";
+
+/// MIME type for AVI video attachments.
+pub(crate) const MIME_VIDEO_AVI: &str = "video/x-msvideo";
+
+/// MIME type for MP3 audio attachments.
+pub(crate) const MIME_AUDIO_MPEG: &str = "audio/mpeg";
+
+/// MIME type for WAV audio attachments.
+pub(crate) const MIME_AUDIO_WAV: &str = "audio/wav";
+
+/// MIME type for M4A/MP4 audio attachments.
+pub(crate) const MIME_AUDIO_MP4: &str = "audio/mp4";
+
+/// MIME type for Ogg audio attachments.
+pub(crate) const MIME_AUDIO_OGG: &str = "audio/ogg";
+
+/// MIME type for FLAC audio attachments.
+pub(crate) const MIME_AUDIO_FLAC: &str = "audio/flac";
+
+/// MIME type for AAC audio attachments.
+pub(crate) const MIME_AUDIO_AAC: &str = "audio/aac";
+
+/// MIME type for PDF document attachments.
+pub(crate) const MIME_APPLICATION_PDF: &str = "application/pdf";
+
+/// MIME type for JSON text attachments.
+pub(crate) const MIME_APPLICATION_JSON: &str = "application/json";
+
+/// MIME type for XML text attachments.
+pub(crate) const MIME_APPLICATION_XML: &str = "application/xml";
+
+/// MIME type for unrecognized binary attachments.
+pub(crate) const MIME_APPLICATION_OCTET_STREAM: &str = "application/octet-stream";
+
 /// Fallback MIME type for UTF-8 text and source code attachments.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const MIME_TEXT_PLAIN: &str = "text/plain";
 
+/// Lowercase MIME prefix matching image resources.
+pub(crate) const MIME_PREFIX_IMAGE: &str = "image/";
+
+/// Lowercase MIME prefix matching video resources.
+pub(crate) const MIME_PREFIX_VIDEO: &str = "video/";
+
+/// Lowercase MIME prefix matching audio resources.
+pub(crate) const MIME_PREFIX_AUDIO: &str = "audio/";
+
+/// Lowercase MIME prefix matching plain text resources.
+pub(crate) const MIME_PREFIX_TEXT: &str = "text/";
+
 /// Lowercase file extension for PNG images.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const EXT_PNG: &str = "png";
 
 /// Lowercase file extension for JPG images.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const EXT_JPG: &str = "jpg";
 
 /// Lowercase file extension for JPEG images.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const EXT_JPEG: &str = "jpeg";
 
 /// Lowercase file extension for GIF images.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const EXT_GIF: &str = "gif";
 
 /// Lowercase file extension for WebP images.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const EXT_WEBP: &str = "webp";
+
+/// Lowercase file extension for BMP images.
+pub(crate) const EXT_BMP: &str = "bmp";
+
+/// Lowercase file extension for AVIF images.
+pub(crate) const EXT_AVIF: &str = "avif";
+
+/// Lowercase file extension for SVG images.
+pub(crate) const EXT_SVG: &str = "svg";
+
+/// Lowercase file extension for MP4 videos.
+pub(crate) const EXT_MP4: &str = "mp4";
+
+/// Lowercase file extension for QuickTime MOV videos.
+pub(crate) const EXT_MOV: &str = "mov";
+
+/// Lowercase file extension for WebM videos.
+pub(crate) const EXT_WEBM: &str = "webm";
+
+/// Lowercase file extension for Matroska MKV videos.
+pub(crate) const EXT_MKV: &str = "mkv";
+
+/// Lowercase file extension for AVI videos.
+pub(crate) const EXT_AVI: &str = "avi";
+
+/// Lowercase file extension for M4V videos.
+pub(crate) const EXT_M4V: &str = "m4v";
+
+/// Lowercase file extension for MP3 audio files.
+pub(crate) const EXT_MP3: &str = "mp3";
+
+/// Lowercase file extension for WAV audio files.
+pub(crate) const EXT_WAV: &str = "wav";
+
+/// Lowercase file extension for M4A audio files.
+pub(crate) const EXT_M4A: &str = "m4a";
+
+/// Lowercase file extension for Ogg audio files.
+pub(crate) const EXT_OGG: &str = "ogg";
+
+/// Lowercase file extension for FLAC audio files.
+pub(crate) const EXT_FLAC: &str = "flac";
+
+/// Lowercase file extension for AAC audio files.
+pub(crate) const EXT_AAC: &str = "aac";
+
+/// Lowercase file extension for PDF documents.
+pub(crate) const EXT_PDF: &str = "pdf";
+
+/// Lowercase file extension for ZIP archives.
+pub(crate) const EXT_ZIP: &str = "zip";
+
+/// Lowercase file extension for TAR archives.
+pub(crate) const EXT_TAR: &str = "tar";
+
+/// Lowercase file extension for GZIP archives.
+pub(crate) const EXT_GZ: &str = "gz";
+
+/// Lowercase file extension for macOS disk images.
+pub(crate) const EXT_DMG: &str = "dmg";
+
+/// Lowercase file extension for Windows executables.
+pub(crate) const EXT_EXE: &str = "exe";
+
+/// Lowercase file extension for raw binary payloads.
+pub(crate) const EXT_BIN: &str = "bin";
+
+/// Lowercase file extension for WebAssembly binaries.
+pub(crate) const EXT_WASM: &str = "wasm";
+
+/// Lowercase file extension for 7-Zip archives.
+pub(crate) const EXT_7Z: &str = "7z";
+
+/// Structured descriptor tag for video attachments.
+pub(crate) const ATTACHMENT_KIND_LABEL_VIDEO: &str = "Video";
+
+/// Structured descriptor tag for audio attachments.
+pub(crate) const ATTACHMENT_KIND_LABEL_AUDIO: &str = "Audio";
+
+/// Structured descriptor tag for PDF document attachments.
+pub(crate) const ATTACHMENT_KIND_LABEL_PDF: &str = "PDF";
+
+/// Structured descriptor tag for generic binary file attachments.
+pub(crate) const ATTACHMENT_KIND_LABEL_BINARY: &str = "Binary File";
+
+/// Maximum prefix byte window inspected when classifying unknown file extensions as UTF-8 text versus binary.
+pub(crate) const ATTACHMENT_BINARY_SNIFF_BYTES: usize = 8 * 1024;
+
+/// URI scheme prefix for local file paths in `text/uri-list` and pasteboard payloads.
+#[cfg(any(test, target_os = "macos", target_os = "linux"))]
+pub(crate) const FILE_URI_PREFIX: &str = "file://";
+
+/// Localhost authority prefix stripped from RFC 8089 local file URIs.
+#[cfg(any(test, target_os = "macos", target_os = "linux"))]
+pub(crate) const FILE_URI_LOCALHOST_PREFIX: &str = "file://localhost";
+
+/// Default display filename used for raw PNG images pasted from the OS clipboard.
+#[cfg(any(test, target_os = "macos", target_os = "windows", target_os = "linux"))]
+pub(crate) const CLIPBOARD_PASTED_IMAGE_PNG_NAME: &str = "pasted-image.png";
+
+/// Default display filename used for raw JPEG images pasted from the OS clipboard.
+#[cfg(any(test, target_os = "macos", target_os = "linux"))]
+pub(crate) const CLIPBOARD_PASTED_IMAGE_JPG_NAME: &str = "pasted-image.jpg";
+
+/// Default display filename used for raw WebP images pasted from the Linux clipboard.
+#[cfg(any(test, target_os = "linux"))]
+pub(crate) const CLIPBOARD_PASTED_IMAGE_WEBP_NAME: &str = "pasted-image.webp";
+
+/// Default display filename used for raw DIB/BMP images pasted from the Windows clipboard.
+#[cfg(target_os = "windows")]
+pub(crate) const CLIPBOARD_PASTED_IMAGE_BMP_NAME: &str = "pasted-image.bmp";
+
+/// Objective-C class name for `NSPasteboard`.
+#[cfg(target_os = "macos")]
+pub(crate) const MACOS_CLASS_NS_PASTEBOARD: &[u8] = b"NSPasteboard\0";
+
+/// Objective-C class name for `NSString`.
+#[cfg(target_os = "macos")]
+pub(crate) const MACOS_CLASS_NS_STRING: &[u8] = b"NSString\0";
+
+/// Objective-C class name for `NSBitmapImageRep`.
+#[cfg(target_os = "macos")]
+pub(crate) const MACOS_CLASS_NS_BITMAP_IMAGE_REP: &[u8] = b"NSBitmapImageRep\0";
+
+/// Objective-C class name for `NSDictionary`.
+#[cfg(target_os = "macos")]
+pub(crate) const MACOS_CLASS_NS_DICTIONARY: &[u8] = b"NSDictionary\0";
+
+/// Objective-C selector for `+[NSPasteboard generalPasteboard]`.
+#[cfg(target_os = "macos")]
+pub(crate) const MACOS_SEL_GENERAL_PASTEBOARD: &[u8] = b"generalPasteboard\0";
+
+/// Objective-C selector for `+[NSString stringWithUTF8String:]`.
+#[cfg(target_os = "macos")]
+pub(crate) const MACOS_SEL_STRING_WITH_UTF8: &[u8] = b"stringWithUTF8String:\0";
+
+/// Objective-C selector for `-[NSPasteboard propertyListForType:]`.
+#[cfg(target_os = "macos")]
+pub(crate) const MACOS_SEL_PROPERTY_LIST_FOR_TYPE: &[u8] = b"propertyListForType:\0";
+
+/// Objective-C selector for `-[NSPasteboard dataForType:]`.
+#[cfg(target_os = "macos")]
+pub(crate) const MACOS_SEL_DATA_FOR_TYPE: &[u8] = b"dataForType:\0";
+
+/// Objective-C selector for `-[NSArray count]`.
+#[cfg(target_os = "macos")]
+pub(crate) const MACOS_SEL_COUNT: &[u8] = b"count\0";
+
+/// Objective-C selector for `-[NSArray objectAtIndex:]`.
+#[cfg(target_os = "macos")]
+pub(crate) const MACOS_SEL_OBJECT_AT_INDEX: &[u8] = b"objectAtIndex:\0";
+
+/// Objective-C selector for `-[NSString UTF8String]`.
+#[cfg(target_os = "macos")]
+pub(crate) const MACOS_SEL_UTF8_STRING: &[u8] = b"UTF8String\0";
+
+/// Objective-C selector for `-[NSData bytes]`.
+#[cfg(target_os = "macos")]
+pub(crate) const MACOS_SEL_BYTES: &[u8] = b"bytes\0";
+
+/// Objective-C selector for `-[NSData length]`.
+#[cfg(target_os = "macos")]
+pub(crate) const MACOS_SEL_LENGTH: &[u8] = b"length\0";
+
+/// Objective-C selector for `+[NSBitmapImageRep imageRepWithData:]`.
+#[cfg(target_os = "macos")]
+pub(crate) const MACOS_SEL_IMAGE_REP_WITH_DATA: &[u8] = b"imageRepWithData:\0";
+
+/// Objective-C selector for `-[NSBitmapImageRep representationUsingType:properties:]`.
+#[cfg(target_os = "macos")]
+pub(crate) const MACOS_SEL_REPRESENTATION_USING_TYPE: &[u8] =
+    b"representationUsingType:properties:\0";
+
+/// Objective-C selector for `+[NSDictionary dictionary]`.
+#[cfg(target_os = "macos")]
+pub(crate) const MACOS_SEL_DICTIONARY: &[u8] = b"dictionary\0";
+
+/// AppKit pasteboard type carrying copied Finder file path arrays.
+#[cfg(target_os = "macos")]
+pub(crate) const MACOS_PB_TYPE_FILENAMES: &[u8] = b"NSFilenamesPboardType\0";
+
+/// Uniform Type Identifier carrying copied file URLs on macOS pasteboard.
+#[cfg(target_os = "macos")]
+pub(crate) const MACOS_PB_TYPE_FILE_URL: &[u8] = b"public.file-url\0";
+
+/// Uniform Type Identifier carrying raw PNG image data on macOS pasteboard.
+#[cfg(target_os = "macos")]
+pub(crate) const MACOS_PB_TYPE_PNG: &[u8] = b"public.png\0";
+
+/// Uniform Type Identifier carrying raw JPEG image data on macOS pasteboard.
+#[cfg(target_os = "macos")]
+pub(crate) const MACOS_PB_TYPE_JPEG: &[u8] = b"public.jpeg\0";
+
+/// Uniform Type Identifier carrying raw TIFF image data on macOS pasteboard (converted to PNG).
+#[cfg(target_os = "macos")]
+pub(crate) const MACOS_PB_TYPE_TIFF: &[u8] = b"public.tiff\0";
+
+/// AppKit `NSBitmapImageFileTypePNG` enum discriminant (`4`).
+#[cfg(target_os = "macos")]
+pub(crate) const MACOS_NS_BITMAP_IMAGE_FILE_TYPE_PNG: usize = 4;
+
+/// Win32 clipboard format identifier for `CF_DIB` (`8`).
+#[cfg(target_os = "windows")]
+pub(crate) const WIN_CF_DIB: u32 = 8;
+
+/// Win32 clipboard format identifier for `CF_HDROP` (`15`).
+#[cfg(target_os = "windows")]
+pub(crate) const WIN_CF_HDROP: u32 = 15;
+
+/// UTF-16 null-terminated registered clipboard format name for `"PNG"` on Windows.
+#[cfg(target_os = "windows")]
+pub(crate) const WIN_CLIPBOARD_FMT_PNG_UTF16: [u16; 4] = [b'P' as u16, b'N' as u16, b'G' as u16, 0];
+
+/// Win32 `BITMAPFILEHEADER` byte length (`14`).
+#[cfg(target_os = "windows")]
+pub(crate) const WIN_BMP_FILE_HEADER_SIZE: usize = 14;
+
+/// Minimum Win32 `BITMAPINFOHEADER` byte length (`40`).
+#[cfg(target_os = "windows")]
+pub(crate) const WIN_BMP_MIN_INFO_HEADER_SIZE: usize = 40;
+
+/// Linux Wayland clipboard reader binary.
+#[cfg(target_os = "linux")]
+pub(crate) const LINUX_TOOL_WL_PASTE: &str = "wl-paste";
+
+/// Linux X11 clipboard reader binary.
+#[cfg(target_os = "linux")]
+pub(crate) const LINUX_TOOL_XCLIP: &str = "xclip";
+
+/// CLI flag listing advertised Wayland clipboard MIME targets.
+#[cfg(any(all(test, unix), target_os = "linux"))]
+pub(crate) const LINUX_ARG_LIST_TYPES: &str = "--list-types";
+
+/// CLI flag selecting an explicit clipboard MIME target.
+#[cfg(any(all(test, unix), target_os = "linux"))]
+pub(crate) const LINUX_ARG_TYPE_FLAG: &str = "-t";
+
+/// CLI flag selecting an X11 clipboard buffer.
+#[cfg(any(all(test, unix), target_os = "linux"))]
+pub(crate) const LINUX_ARG_SELECTION: &str = "-selection";
+
+/// X11 clipboard selection name.
+#[cfg(any(all(test, unix), target_os = "linux"))]
+pub(crate) const LINUX_ARG_CLIPBOARD: &str = "clipboard";
+
+/// X11 MIME target query token.
+#[cfg(any(all(test, unix), target_os = "linux"))]
+pub(crate) const LINUX_ARG_TARGETS: &str = "TARGETS";
+
+/// X11 output flag for `xclip`.
+#[cfg(any(all(test, unix), target_os = "linux"))]
+pub(crate) const LINUX_ARG_OUT_FLAG: &str = "-o";
+
+/// Standard freedesktop MIME type for copied file URI lists.
+#[cfg(any(test, target_os = "linux"))]
+pub(crate) const LINUX_MIME_URI_LIST: &str = "text/uri-list";
 
 /// Export format selector token for JSON conversation export.
 pub(crate) const EXPORT_FMT_JSON: &str = "json";
@@ -1385,7 +1702,6 @@ pub(crate) const OS_TOOL_KDIALOG: &str = "kdialog";
 pub(crate) const OS_TOOL_POWERSHELL: &str = "powershell";
 
 /// Fallback filename used when an attached filesystem path has no UTF-8 basename.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const DEFAULT_ATTACHMENT_FILENAME: &str = "attachment";
 
 /// Linux `zenity` flag enabling single file selection mode.
@@ -1632,6 +1948,7 @@ pub(crate) const WAV_SUBCHUNK_FMT: &[u8; 4] = b"fmt ";
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const WAV_SUBCHUNK_DATA: &[u8; 4] = b"data";
 
+/// JSON snapshot key indicating command execution success.
 pub(crate) const CC_SNAP_KEY_OK: &str = "ok";
 pub(crate) const CC_SNAP_KEY_ID: &str = "id";
 pub(crate) const CC_SNAP_KEY_NAME: &str = "name";
@@ -2114,3 +2431,43 @@ pub(crate) const SIGNAL_STATUS_CLOSED_PREFIX: &str = "Network closed: ";
 /// Status prefix shown when a signaling error arrives from the server or transport.
 #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub(crate) const SIGNAL_STATUS_ERROR_PREFIX: &str = "Signaling error: ";
+
+/// Desktop right-edge scrollbar gutter clearance in logical pixels (`12.0px`, clearing `euv-core`'s `8.0px` overlay scrollbar strip).
+pub(crate) const DESKTOP_SCROLLBAR_GUTTER_PX: f32 = 12.0;
+
+/// Machine-readable signaling server error code indicating an `Auth` reconnect targeted a pruned or unknown `node_id`.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+pub(crate) const SIGNAL_ERR_CODE_NODE_NOT_FOUND: &str = "NODE_NOT_FOUND";
+
+/// Status prefix shown when a peer node transitions online or reconnects cleanly in the signaling network.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+pub(crate) const SIGNAL_STATUS_NODE_ONLINE_PREFIX: &str = "Node online: ";
+
+/// Status prefix shown when a peer node drops into offline reconnect grace in the signaling network.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+pub(crate) const SIGNAL_STATUS_NODE_OFFLINE_PREFIX: &str = "Node offline: ";
+
+/// Status prefix shown when a peer node updates its metadata inside the signaling network.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+pub(crate) const SIGNAL_STATUS_NODE_UPDATED_PREFIX: &str = "Node updated: ";
+
+/// Status notice emitted while automatically falling back from a `NODE_NOT_FOUND` auth failure to saved invite rejoin.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+pub(crate) const SIGNAL_STATUS_RECONNECT_FALLBACK: &str =
+    "Rejoining signaling network via saved invite…";
+
+/// Live status caption displayed while connecting asynchronously to a remote peer bridge endpoint.
+pub(crate) const PEER_STATUS_CONNECTING: &str = "Connecting…";
+
+/// Live status prefix displayed when connected to a remote peer bridge endpoint.
+pub(crate) const PEER_STATUS_CONNECTED_PREFIX: &str = "Connected: ";
+
+/// Live status caption displayed when no legacy remote peer bridge connection is active.
+pub(crate) const PEER_STATUS_DISCONNECTED: &str = "Disconnected";
+
+/// Live status prefix displayed when a remote peer bridge handshake fails.
+pub(crate) const PEER_STATUS_ERROR_PREFIX: &str = "Error: ";
+
+/// Diagnostic error returned when an async workspace tree refresh cannot find the paired remote PC.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const ERR_PAIRED_PC_NOT_FOUND_EN: &str = "Paired remote PC not found";

@@ -394,3 +394,36 @@ fn signal_enum_tokens_indices_uri_edge_cases_and_store_update() {
 
     assert!(ClientControlAction::from_tool_call(TOOL_CLIENT_SIGNAL_MESH, "{}").is_err());
 }
+
+#[test]
+fn convert_http_to_ws_url_does_not_duplicate_existing_ws_path() {
+    assert_eq!(
+        SignalInviteQrPayload::http_to_ws_url(
+            "https://devhub.vip/api/signal/v1/ws",
+            SIGNAL_WS_PATH
+        )
+        .unwrap(),
+        "wss://devhub.vip/api/signal/v1/ws"
+    );
+    assert_eq!(
+        SignalInviteQrPayload::http_to_ws_url(
+            "https://devhub.vip/api/signal/v1/ws/",
+            SIGNAL_WS_PATH
+        )
+        .unwrap(),
+        "wss://devhub.vip/api/signal/v1/ws"
+    );
+    assert_eq!(
+        SignalInviteQrPayload::http_to_ws_url("wss://devhub.vip/api/signal/v1/ws", SIGNAL_WS_PATH)
+            .unwrap(),
+        "wss://devhub.vip/api/signal/v1/ws"
+    );
+    assert_eq!(
+        SignalInviteQrPayload::http_to_ws_url(
+            "http://127.0.0.1:8080/api/signal/v1/ws",
+            SIGNAL_WS_PATH
+        )
+        .unwrap(),
+        "ws://127.0.0.1:8080/api/signal/v1/ws"
+    );
+}

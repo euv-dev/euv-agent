@@ -36,6 +36,24 @@ pub enum SignalClientEvent {
         /// Machine-readable departure reason.
         reason: String,
     },
+    /// A peer member node transitioned online, reconnected, or entered offline reconnect grace.
+    NodePresenceChanged {
+        /// Current topology epoch.
+        epoch: u64,
+        /// Target member node identifier.
+        node_id: String,
+        /// Member node role.
+        role: SignalNodeRole,
+        /// Whether the peer node is currently online.
+        online: bool,
+    },
+    /// A peer member node updated its live metadata or endpoints.
+    NodeUpdated {
+        /// Current topology epoch.
+        epoch: u64,
+        /// Updated member node snapshot.
+        node: SignalNodeInfo,
+    },
     /// A new invite was minted by a hub node.
     InviteCreated(SignalInviteInfo),
     /// A distributed relay message arrived from a peer node.

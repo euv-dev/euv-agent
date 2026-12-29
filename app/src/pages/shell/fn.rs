@@ -3446,6 +3446,7 @@ fn mount_new_chat_target_picker_overlay(state: &AgentClientState, tokens: ThemeT
             (),
         );
         option_nodes.push(local_row);
+        let health_snap: BTreeMap<String, bool> = st_build.get_remote_peer_health().get();
         for pc in pcs.into_iter() {
             let pc_id: String = pc.get_id().clone();
             let pc_name: String = pc.get_name().clone();
@@ -3455,7 +3456,10 @@ fn mount_new_chat_target_picker_overlay(state: &AgentClientState, tokens: ThemeT
             } else {
                 I18nLabels::workspace_display_name(picker_loc, &ws_name)
             };
-            let is_online: bool = pc.get_online();
+            let is_online: bool = health_snap
+                .get(pc_id.as_str())
+                .copied()
+                .unwrap_or_else(|| pc.get_online());
             let dot_col: Color = if is_online {
                 lp.get_success()
             } else {
@@ -4442,7 +4446,7 @@ fn mount_header_overflow_popover(
         Width::Size(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Column)
         Space::Gap(Length::Number(2.0))
-        Space::Padding(Edges::all(SPACE_XS))
+        Space::Padding(Edges::new(SPACE_XS, DESKTOP_SCROLLBAR_GUTTER_PX, SPACE_XS, SPACE_XS))
         Flex::Shrink(FlexFactor::None)
     };
     let card_style: Style = style! {
@@ -6090,6 +6094,7 @@ fn mount_attach_modal_body(state: &AgentClientState, tokens: ThemeTokens) -> Nod
         Height::Min(Length::Number(80.0))
         Flex::Direction(FlexDirection::Column)
         Space::Gap(Length::Number(4.0))
+        Space::Padding(Edges::new(0.0, DESKTOP_SCROLLBAR_GUTTER_PX, 0.0, 0.0))
         Layout::Overflow(Overflow::Scroll)
         Interact::StopScroll(Toggle::On)
         Flex::Shrink(FlexFactor::None)
@@ -7883,7 +7888,7 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
                         on_toggle_mute: move |_: &Event| st_mute_c.toggle_voice_call_mute()
                         on_download_models: move |_: &Event| {
                             let mut snap: VoiceCallSnapshot =
-                                st_dl_c.get_voice_call_snapshot().get_untracked();
+                            st_dl_c.get_voice_call_snapshot().get_untracked();
                             let dl_loc: AppLocale = st_dl_c.active_locale_untracked();
                             let _: &mut VoiceCallSnapshot = snap.set_status_hint(
                                 t(dl_loc, I18N_KEY_SHELL_VCALL_DOWNLOADING).to_string(),

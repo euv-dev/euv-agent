@@ -615,6 +615,49 @@ fn full_app_hot_swap_state_envelope_roundtrip_and_stream_handle_preservation() {
 }
 
 #[test]
+fn guest_hot_swap_disables_auto_rollback_and_relocate_same_dir_skips_double_restore() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let home: PathBuf = make_app_temp_dir("fix4-hotswap-home");
+    let ws: PathBuf = make_app_temp_dir("fix4-hotswap-ws");
+    seed_sample_workspace(&ws);
+    ReactiveRuntime::reset();
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        800,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (_app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home.clone())).unwrap();
+    assert!(
+        !state
+            .get_guest_hot_swap()
+            .borrow()
+            .get_config()
+            .get_auto_rollback(),
+        "GuestRuntimeConfig must explicitly set auto_rollback = false"
+    );
+    let active_json_path: PathBuf = home
+        .join(AGENT_CONFIG_DIR_NAME)
+        .join("updates")
+        .join("hot_app")
+        .join("active-app.json");
+    fs::create_dir_all(active_json_path.parent().unwrap()).unwrap();
+    let initial_meta: &str = r#"{"active_version":"0.10.9","active_sha256":"deadbeef","pending_boot_count":1,"health_confirmed":false}"#;
+    fs::write(&active_json_path, initial_meta).unwrap();
+    let _: String = state.relocate_persistent_home(&home).unwrap();
+    let meta_after_same_home: String = fs::read_to_string(&active_json_path).unwrap();
+    assert_eq!(
+        meta_after_same_home, initial_meta,
+        "relocate_persistent_home to the same data dir must not re-run restore_persisted_app_wasm"
+    );
+    let _: Result<(), io::Error> = fs::remove_dir_all(&home);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
 fn full_app_hot_swap_i18n_keys_present_across_all_eleven_locales() {
     let locales: &[AppLocale] = AppLocale::all_concrete();
     assert_eq!(locales.len(), 11);

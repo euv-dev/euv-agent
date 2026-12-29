@@ -938,6 +938,50 @@ impl ProviderStepResponse {
         )
     }
 
+    /// Returns `true` when `model_id` matches an OpenAI GPT-5, o-series reasoning, or Codex model requiring `max_completion_tokens` and default temperature on `/chat/completions`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Configured model identifier string.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when proactive OpenAI reasoning/GPT-5 compatibility applies.
+    #[must_use]
+    pub fn is_openai_reasoning_or_gpt5_model(model_id: &str) -> bool {
+        is_openai_reasoning_or_gpt5_model(model_id)
+    }
+
+    /// Applies cached in-process endpoint and per-model compatibility overrides to an outgoing JSON request payload.
+    ///
+    /// # Arguments
+    ///
+    /// - `&ModelProviderProfile` - Target provider profile.
+    /// - `&mut Value` - Outgoing JSON request payload object.
+    pub fn apply_cached_provider_param_compat(profile: &ModelProviderProfile, payload: &mut Value) {
+        apply_cached_provider_param_compat(profile, payload);
+    }
+
+    /// Mutates `payload` and records compatibility flags when `err_msg` is an HTTP 400 or 422 rejection of `max_tokens`, `max_completion_tokens`, `temperature`, or `prompt_cache_key`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&ModelProviderProfile` - Target provider profile.
+    /// - `&mut Value` - Outgoing JSON request payload object.
+    /// - `&str` - Formatted upstream HTTP error diagnostic.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when `payload` was updated for a safe compatibility retry.
+    #[must_use]
+    pub fn try_mutate_payload_for_param_error(
+        profile: &ModelProviderProfile,
+        payload: &mut Value,
+        err_msg: &str,
+    ) -> bool {
+        try_mutate_payload_for_param_error(profile, payload, err_msg)
+    }
+
     /// Derives an epoch-scoped OpenAI `prompt_cache_key` mixing `prompt_epoch` and `prefix_fingerprint`.
     ///
     /// # Arguments

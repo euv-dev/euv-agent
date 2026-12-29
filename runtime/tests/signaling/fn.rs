@@ -794,7 +794,9 @@ fn signaling_ws_worker_handles_all_server_messages_fragmented_masked_and_close_f
                 SignalClientEvent::Error { .. } => saw_error = true,
                 SignalClientEvent::NetworkClosed { .. } => saw_closed = true,
                 SignalClientEvent::Disconnected(_) => saw_disconnected = true,
-                SignalClientEvent::RelayReceived { .. } => {}
+                SignalClientEvent::NodePresenceChanged { .. }
+                | SignalClientEvent::NodeUpdated { .. }
+                | SignalClientEvent::RelayReceived { .. } => {}
             }
         }
         if saw_disconnected {
@@ -829,4 +831,244 @@ fn signaling_ws_worker_handles_all_server_messages_fragmented_masked_and_close_f
     assert!(saw_eof_disc);
     sess2.stop();
     server.join().unwrap();
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn signaling_close_frame_decodes_rfc6455_reason_presence_updates_and_stop_returns_immediately() {
+    let listener: TcpListener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr: SocketAddr = listener.local_addr().unwrap();
+    let server: JoinHandle<()> = spawn(move || {
+        let (mut stream, _): (TcpStream, SocketAddr) = listener.accept().unwrap();
+        let _: io::Result<()> = stream.set_read_timeout(Some(Duration::from_secs(5)));
+        let mut req_buf: Vec<u8> = Vec::new();
+        let mut chunk: [u8; 256] = [0u8; 256];
+        loop {
+            let n: usize = stream.read(&mut chunk).unwrap();
+            if n == 0 {
+                return;
+            }
+            req_buf.extend_from_slice(&chunk[..n]);
+            if req_buf.windows(4).any(|w: &[u8]| w == b"\r\n\r\n") {
+                break;
+            }
+        }
+        let req_text: String = String::from_utf8_lossy(&req_buf).into_owned();
+        let ws_key: String = req_text
+            .lines()
+            .find_map(|line: &str| {
+                let (k, v): (&str, &str) = line.split_once(':')?;
+                if k.trim().eq_ignore_ascii_case("sec-websocket-key") {
+                    Some(v.trim().to_string())
+                } else {
+                    None
+                }
+            })
+            .unwrap();
+        let accept: String = SignalMeshClient::compute_ws_accept_key(&ws_key);
+        let resp: String = format!(
+            "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n"
+        );
+        stream.write_all(resp.as_bytes()).unwrap();
+        stream.flush().unwrap();
+        let _: Option<(u8, Vec<u8>)> = read_masked_client_ws_frame(&mut stream);
+        let mut peer_node: SignalNodeInfo = SignalNodeInfo::default();
+        let mut peer_meta: SignalNodeMetadata = SignalNodeMetadata::default();
+        let _: &mut SignalNodeMetadata = peer_meta
+            .set_device_id("dev-peer-1".to_string())
+            .set_device_name("Peer Node".to_string());
+        let _: &mut SignalNodeInfo = peer_node
+            .set_node_id("node-peer-1".to_string())
+            .set_role(SignalNodeRole::Worker)
+            .set_online(false)
+            .set_metadata(peer_meta);
+        let mut topo: SignalTopologySnapshot = SignalTopologySnapshot::default();
+        let _: &mut SignalTopologySnapshot = topo
+            .set_network_id("net-close".to_string())
+            .set_topology_mode(SignalTopologyMode::Mesh)
+            .set_epoch(1)
+            .set_nodes(vec![peer_node]);
+        let authed: SignalServerMessage = SignalServerMessage::Authenticated {
+            network_id: "net-close".to_string(),
+            node_id: "node-self".to_string(),
+            role: SignalNodeRole::Hub,
+            topology: topo,
+        };
+        write_unmasked_server_ws_frame(&mut stream, 0x1, &to_vec(&authed).unwrap());
+        let online_msg: SignalServerMessage = SignalServerMessage::NodeOnline {
+            network_id: "net-close".to_string(),
+            epoch: 2,
+            node_id: "node-peer-1".to_string(),
+            role: SignalNodeRole::Worker,
+            device_id: "dev-peer-1".to_string(),
+        };
+        write_unmasked_server_ws_frame(&mut stream, 0x1, &to_vec(&online_msg).unwrap());
+        let mut close_payload: Vec<u8> = Vec::new();
+        close_payload.extend_from_slice(&1008u16.to_be_bytes());
+        close_payload.extend_from_slice(b"policy_node_evicted");
+        write_unmasked_server_ws_frame(&mut stream, 0x8, &close_payload);
+    });
+    let auth_cmd: SignalClientMessage = SignalClientMessage::Auth {
+        network_id: "net-close".to_string(),
+        node_id: "node-self".to_string(),
+        secret: "sec-1".to_string(),
+        device_id: "dev-self".to_string(),
+        public_key: None,
+        capabilities: None,
+        direct_endpoints: None,
+    };
+    let mut sess: SignalMeshSession = SignalMeshSession::connect(
+        format!("http://{addr}"),
+        auth_cmd,
+        Some("sec-1".to_string()),
+    )
+    .unwrap();
+    let mut disc_reason: Option<String> = None;
+    let mut saw_online: bool = false;
+    for _ in 0..100 {
+        for ev in sess.poll_events() {
+            if let SignalClientEvent::Disconnected(reason) = ev {
+                disc_reason = Some(reason);
+            }
+        }
+        if let Some(topo) = sess.snapshot().try_get_topology().as_ref()
+            && topo
+                .find_node("node-peer-1")
+                .is_some_and(|n: &SignalNodeInfo| n.get_online())
+        {
+            saw_online = true;
+        }
+        if disc_reason.is_some() {
+            break;
+        }
+        sleep(Duration::from_millis(15));
+    }
+    assert!(saw_online, "NodeOnline must flip peer online in snapshot");
+    let reason_str: String = disc_reason.expect("must receive Disconnected event");
+    assert!(
+        reason_str.contains("1008") && reason_str.contains("policy_node_evicted"),
+        "expected RFC 6455 close code & reason, got `{reason_str}`"
+    );
+    sess.stop();
+    server.join().unwrap();
+
+    let stall_listener: TcpListener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let stall_addr: SocketAddr = stall_listener.local_addr().unwrap();
+    let release_stall: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+    let release_clone: Arc<AtomicBool> = Arc::clone(&release_stall);
+    let stall_server: JoinHandle<()> = spawn(move || {
+        let Ok((stream, _)) = stall_listener.accept() else {
+            return;
+        };
+        while !release_clone.load(Ordering::Acquire) {
+            sleep(Duration::from_millis(10));
+        }
+        drop(stream);
+    });
+    let mut stalled: SignalMeshSession = SignalMeshSession::connect(
+        format!("http://{stall_addr}"),
+        SignalClientMessage::QueryTopology {
+            network_id: "net-stall-fast".to_string(),
+        },
+        None,
+    )
+    .unwrap();
+    sleep(Duration::from_millis(20));
+    let stop_started: Instant = Instant::now();
+    stalled.stop();
+    let elapsed_ms: u128 = stop_started.elapsed().as_millis();
+    assert!(
+        elapsed_ms < 50,
+        "SignalMeshSession::stop must not sleep 120ms on caller thread; took {elapsed_ms}ms"
+    );
+    release_stall.store(true, Ordering::Release);
+    stall_server.join().unwrap();
+
+    let mut init_topo: SignalTopologySnapshot = SignalTopologySnapshot::default();
+    let mut existing_node: SignalNodeInfo = SignalNodeInfo::default();
+    let _: &mut SignalNodeInfo = existing_node
+        .set_node_id("node-a".to_string())
+        .set_role(SignalNodeRole::Agent)
+        .set_online(false);
+    let _: &mut SignalTopologySnapshot = init_topo
+        .set_network_id("net-unit".to_string())
+        .set_epoch(1)
+        .set_nodes(vec![existing_node]);
+    let mut snap: SignalSessionSnapshot = SignalSessionSnapshot::default();
+    let _: &mut SignalSessionSnapshot = snap.set_topology(Some(init_topo));
+    let shared_state: Arc<Mutex<SignalSessionSnapshot>> = Arc::new(Mutex::new(snap));
+    let (ev_tx, ev_rx): (Sender<SignalClientEvent>, Receiver<SignalClientEvent>) = channel();
+    handle_inbound_signal_message(
+        &shared_state,
+        &ev_tx,
+        SignalServerMessage::NodeReconnected {
+            network_id: "net-unit".to_string(),
+            epoch: 2,
+            node_id: "node-a".to_string(),
+            role: SignalNodeRole::Worker,
+            device_id: "dev-a".to_string(),
+        },
+    );
+    handle_inbound_signal_message(
+        &shared_state,
+        &ev_tx,
+        SignalServerMessage::NodeOffline {
+            network_id: "net-unit".to_string(),
+            epoch: 3,
+            node_id: "node-a".to_string(),
+            role: SignalNodeRole::Worker,
+            device_id: "dev-a".to_string(),
+            grace_secs: 0,
+        },
+    );
+    let mut updated_existing: SignalNodeInfo = SignalNodeInfo::default();
+    let _: &mut SignalNodeInfo = updated_existing
+        .set_node_id("node-a".to_string())
+        .set_role(SignalNodeRole::Hub)
+        .set_online(true);
+    handle_inbound_signal_message(
+        &shared_state,
+        &ev_tx,
+        SignalServerMessage::NodeUpdated {
+            network_id: "net-unit".to_string(),
+            epoch: 4,
+            node: updated_existing,
+        },
+    );
+    let mut brand_new: SignalNodeInfo = SignalNodeInfo::default();
+    let _: &mut SignalNodeInfo = brand_new
+        .set_node_id("node-b".to_string())
+        .set_role(SignalNodeRole::Agent)
+        .set_online(true);
+    handle_inbound_signal_message(
+        &shared_state,
+        &ev_tx,
+        SignalServerMessage::NodeUpdated {
+            network_id: "net-unit".to_string(),
+            epoch: 5,
+            node: brand_new,
+        },
+    );
+    handle_inbound_signal_message(
+        &shared_state,
+        &ev_tx,
+        SignalServerMessage::Pong {
+            ts: Some(123),
+            server_ts_ms: 456,
+        },
+    );
+    let mut received: Vec<SignalClientEvent> = Vec::new();
+    while let Ok(ev) = ev_rx.try_recv() {
+        received.push(ev);
+    }
+    assert_eq!(received.len(), 4);
+    let guard: MutexGuard<'_, SignalSessionSnapshot> = shared_state.lock().unwrap();
+    let topo_after: &SignalTopologySnapshot = guard.try_get_topology().as_ref().unwrap();
+    assert_eq!(topo_after.get_epoch(), 5);
+    assert_eq!(topo_after.get_nodes().len(), 2);
+    assert_eq!(
+        topo_after.find_node("node-a").unwrap().get_role(),
+        SignalNodeRole::Hub
+    );
+    assert!(topo_after.find_node("node-b").is_some());
 }

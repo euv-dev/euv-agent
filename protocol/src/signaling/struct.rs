@@ -413,6 +413,10 @@ pub struct SignalNetworkStore {
     pub(crate) version: u32,
     /// Ordered list of saved signaling network memberships.
     pub(crate) networks: Vec<SavedSignalNetworkProfile>,
+    /// Stable persisted local device identifier reused across signaling sessions on this host.
+    #[new(skip)]
+    #[serde(default)]
+    pub(crate) device_id: String,
 }
 
 /// Structured message summary emitted into the client activity feed for incoming/outgoing mesh relays.

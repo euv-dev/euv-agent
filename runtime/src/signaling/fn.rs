@@ -468,7 +468,7 @@ pub(crate) fn write_ws_frame(
     stream.flush()
 }
 
-/// Ensures at least `needed` bytes reside in `buf`, returning `Ok(false)` on clean timeout with zero buffered bytes.
+/// Ensures at least `needed` bytes reside in `buf`, honoring cooperative `shutdown` and a frame-read deadline so half-open TCP links never spin indefinitely.
 ///
 /// # Arguments
 ///
@@ -476,6 +476,8 @@ pub(crate) fn write_ws_frame(
 /// - `&mut Vec<u8>` - Persistent inbound byte buffer.
 /// - `usize` - Minimum required byte count.
 /// - `bool` - When `true`, a timeout with an empty buffer yields `Ok(false)` instead of looping.
+/// - `&AtomicBool` - Cooperative shutdown flag checked before and between read slices.
+/// - `Instant` - Absolute deadline bounding partial frame assembly.
 ///
 /// # Returns
 ///
@@ -486,17 +488,28 @@ fn ensure_ws_bytes(
     buf: &mut Vec<u8>,
     needed: usize,
     allow_idle_timeout: bool,
+    shutdown: &AtomicBool,
+    deadline: Instant,
 ) -> io::Result<bool> {
     let mut chunk: [u8; 4096] = [0u8; 4096];
     while buf.len() < needed {
+        if shutdown.load(Ordering::Acquire) {
+            return Err(io::Error::new(ErrorKind::Interrupted, ERR_WS_SHUTDOWN));
+        }
         match stream.read(&mut chunk) {
             Ok(0) => return Err(io::Error::from(ErrorKind::UnexpectedEof)),
             Ok(n) => buf.extend_from_slice(&chunk[..n]),
             Err(err)
                 if err.kind() == ErrorKind::WouldBlock || err.kind() == ErrorKind::TimedOut =>
             {
+                if shutdown.load(Ordering::Acquire) {
+                    return Err(io::Error::new(ErrorKind::Interrupted, ERR_WS_SHUTDOWN));
+                }
                 if allow_idle_timeout && buf.is_empty() {
                     return Ok(false);
+                }
+                if Instant::now() >= deadline {
+                    return Err(io::Error::new(ErrorKind::TimedOut, ERR_WS_FRAME_TIMEOUT));
                 }
             }
             Err(err) => return Err(err),
@@ -505,12 +518,38 @@ fn ensure_ws_bytes(
     Ok(true)
 }
 
+/// Decodes an RFC 6455 close control frame payload into an optional 16-bit close status code and human-readable disconnect reason.
+///
+/// # Arguments
+///
+/// - `&[u8]` - Raw close frame payload bytes.
+///
+/// # Returns
+///
+/// - `(Option<u16>, String)` - Optional close code and formatted disconnect reason string.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+fn decode_ws_close_reason(payload: &[u8]) -> (Option<u16>, String) {
+    if payload.len() >= 2 {
+        let code: u16 = u16::from_be_bytes([payload[0], payload[1]]);
+        let reason_text: &str = from_utf8(&payload[2..]).unwrap_or("").trim();
+        let formatted: String = if reason_text.is_empty() {
+            format!("close {code}")
+        } else {
+            format!("close {code}: {reason_text}")
+        };
+        return (Some(code), formatted);
+    }
+    (None, SIGNAL_REASON_CLIENT_DISCONNECT.to_string())
+}
+
 /// Reads the next complete RFC 6455 frame from `stream`, returning `Ok(None)` when no frame arrived during the poll slice.
 ///
 /// # Arguments
 ///
 /// - `&mut SignalWsStream` - Connected native WebSocket stream.
 /// - `&mut Vec<u8>` - Persistent inbound byte buffer preserving partial frames.
+/// - `&AtomicBool` - Cooperative shutdown flag bounding partial frame reads.
 ///
 /// # Returns
 ///
@@ -519,8 +558,10 @@ fn ensure_ws_bytes(
 fn read_ws_frame(
     stream: &mut SignalWsStream,
     buf: &mut Vec<u8>,
+    shutdown: &AtomicBool,
 ) -> io::Result<Option<(bool, u8, Vec<u8>)>> {
-    if !ensure_ws_bytes(stream, buf, 2, true)? {
+    let deadline: Instant = Instant::now() + Duration::from_secs(SIGNAL_FRAME_READ_TIMEOUT_SECS);
+    if !ensure_ws_bytes(stream, buf, 2, true, shutdown, deadline)? {
         return Ok(None);
     }
     let fin: bool = (buf[0] & 0x80) != 0;
@@ -531,11 +572,11 @@ fn read_ws_frame(
     let payload_len: usize = if len_code < 126 {
         usize::from(len_code)
     } else if len_code == 126 {
-        let _: bool = ensure_ws_bytes(stream, buf, 4, false)?;
+        let _: bool = ensure_ws_bytes(stream, buf, 4, false, shutdown, deadline)?;
         header_len = 4;
         usize::from(u16::from_be_bytes([buf[2], buf[3]]))
     } else {
-        let _: bool = ensure_ws_bytes(stream, buf, 10, false)?;
+        let _: bool = ensure_ws_bytes(stream, buf, 10, false, shutdown, deadline)?;
         header_len = 10;
         let len_u64: u64 = u64::from_be_bytes([
             buf[2], buf[3], buf[4], buf[5], buf[6], buf[7], buf[8], buf[9],
@@ -554,7 +595,7 @@ fn read_ws_frame(
         header_len += 4;
     }
     let total_len: usize = header_len.saturating_add(payload_len);
-    let _: bool = ensure_ws_bytes(stream, buf, total_len, false)?;
+    let _: bool = ensure_ws_bytes(stream, buf, total_len, false, shutdown, deadline)?;
     let mut payload: Vec<u8> = buf[header_len..total_len].to_vec();
     if masked {
         let mask: [u8; 4] = [
@@ -579,7 +620,7 @@ fn read_ws_frame(
 /// - `&Sender<SignalClientEvent>` - Event channel read by the UI thread.
 /// - `SignalServerMessage` - Decoded server signaling message.
 #[cfg(not(target_arch = "wasm32"))]
-fn handle_inbound_signal_message(
+pub(crate) fn handle_inbound_signal_message(
     state: &Arc<Mutex<SignalSessionSnapshot>>,
     event_tx: &Sender<SignalClientEvent>,
     msg: SignalServerMessage,
@@ -772,11 +813,91 @@ fn handle_inbound_signal_message(
                 .send(SignalClientEvent::Error { code, message })
                 .is_ok();
         }
-        SignalServerMessage::NodeOnline { .. }
-        | SignalServerMessage::NodeReconnected { .. }
-        | SignalServerMessage::NodeOffline { .. }
-        | SignalServerMessage::NodeUpdated { .. }
-        | SignalServerMessage::Offer { .. }
+        SignalServerMessage::NodeOnline {
+            epoch,
+            node_id,
+            role,
+            ..
+        }
+        | SignalServerMessage::NodeReconnected {
+            epoch,
+            node_id,
+            role,
+            ..
+        } => {
+            if let Ok(mut guard) = state.lock()
+                && let Some(topo) = guard.get_mut_topology().as_mut()
+            {
+                let next_epoch: u64 = topo.get_epoch().max(epoch);
+                let _: &mut SignalTopologySnapshot = topo.set_epoch(next_epoch);
+                if let Some(node) = topo
+                    .get_mut_nodes()
+                    .iter_mut()
+                    .find(|n: &&mut SignalNodeInfo| n.get_node_id().as_str() == node_id.as_str())
+                {
+                    let _: &mut SignalNodeInfo = node.set_online(true).set_role(role);
+                }
+            }
+            let _: bool = event_tx
+                .send(SignalClientEvent::NodePresenceChanged {
+                    epoch,
+                    node_id,
+                    role,
+                    online: true,
+                })
+                .is_ok();
+        }
+        SignalServerMessage::NodeOffline {
+            epoch,
+            node_id,
+            role,
+            ..
+        } => {
+            if let Ok(mut guard) = state.lock()
+                && let Some(topo) = guard.get_mut_topology().as_mut()
+            {
+                let next_epoch: u64 = topo.get_epoch().max(epoch);
+                let _: &mut SignalTopologySnapshot = topo.set_epoch(next_epoch);
+                if let Some(node) = topo
+                    .get_mut_nodes()
+                    .iter_mut()
+                    .find(|n: &&mut SignalNodeInfo| n.get_node_id().as_str() == node_id.as_str())
+                {
+                    let _: &mut SignalNodeInfo = node.set_online(false).set_role(role);
+                }
+            }
+            let _: bool = event_tx
+                .send(SignalClientEvent::NodePresenceChanged {
+                    epoch,
+                    node_id,
+                    role,
+                    online: false,
+                })
+                .is_ok();
+        }
+        SignalServerMessage::NodeUpdated { epoch, node, .. } => {
+            if let Ok(mut guard) = state.lock()
+                && let Some(topo) = guard.get_mut_topology().as_mut()
+            {
+                let next_epoch: u64 = topo.get_epoch().max(epoch);
+                let _: &mut SignalTopologySnapshot = topo.set_epoch(next_epoch);
+                if let Some(existing) =
+                    topo.get_mut_nodes()
+                        .iter_mut()
+                        .find(|n: &&mut SignalNodeInfo| {
+                            n.get_node_id().as_str() == node.get_node_id().as_str()
+                        })
+                {
+                    *existing = node.clone();
+                } else {
+                    topo.get_mut_nodes().push(node.clone());
+                }
+            }
+            let _: bool = event_tx
+                .send(SignalClientEvent::NodeUpdated { epoch, node })
+                .is_ok();
+        }
+        SignalServerMessage::Offer { .. }
         | SignalServerMessage::Answer { .. }
         | SignalServerMessage::IceCandidate { .. }
         | SignalServerMessage::Ack { .. }
@@ -845,7 +966,9 @@ pub(crate) fn run_signal_ws_worker(
     let mut frag_buf: Vec<u8> = Vec::new();
     let mut in_frag: bool = false;
     let mut last_ping: Instant = Instant::now();
+    let mut awaiting_pong_since: Option<Instant> = None;
     let ping_interval: Duration = Duration::from_secs(SIGNAL_CLIENT_PING_INTERVAL_SECS);
+    let pong_timeout: Duration = Duration::from_secs(SIGNAL_CLIENT_PONG_TIMEOUT_SECS);
     while !shutdown.load(Ordering::Acquire) {
         while let Ok(cmd) = cmd_rx.try_recv() {
             if let Ok(bytes) = to_vec(&cmd)
@@ -860,69 +983,110 @@ pub(crate) fn run_signal_ws_worker(
                 return;
             }
         }
+        if awaiting_pong_since.is_some_and(|since: Instant| since.elapsed() >= pong_timeout) {
+            let msg: String = ERR_WS_HEARTBEAT_TIMEOUT.to_string();
+            if let Ok(mut guard) = state.lock() {
+                let _: &mut SignalSessionSnapshot =
+                    guard.set_connected(false).set_last_error(msg.clone());
+            }
+            let _: bool = event_tx.send(SignalClientEvent::Disconnected(msg)).is_ok();
+            return;
+        }
         if last_ping.elapsed() >= ping_interval {
             last_ping = Instant::now();
             let ping_msg: SignalClientMessage = SignalClientMessage::Ping {
                 ts: Some(current_pairing_epoch_secs().saturating_mul(1_000)),
             };
             if let Ok(bytes) = to_vec(&ping_msg) {
-                let _: io::Result<()> = write_ws_frame(&mut stream, WS_OPCODE_TEXT, &bytes);
-            }
-        }
-        match read_ws_frame(&mut stream, &mut rx_buf) {
-            Ok(None) => {}
-            Ok(Some((fin, opcode, payload))) => match opcode {
-                WS_OPCODE_PING => {
-                    let _: io::Result<()> = write_ws_frame(&mut stream, WS_OPCODE_PONG, &payload);
-                }
-                WS_OPCODE_PONG => {}
-                WS_OPCODE_CLOSE => {
-                    let _: io::Result<()> = write_ws_frame(&mut stream, WS_OPCODE_CLOSE, &[]);
+                if let Err(err) = write_ws_frame(&mut stream, WS_OPCODE_TEXT, &bytes) {
+                    let msg: String = format!("send signaling heartbeat failed: {err}");
                     if let Ok(mut guard) = state.lock() {
-                        let _: &mut SignalSessionSnapshot = guard.set_connected(false);
+                        let _: &mut SignalSessionSnapshot =
+                            guard.set_connected(false).set_last_error(msg.clone());
                     }
-                    let _: bool = event_tx
-                        .send(SignalClientEvent::Disconnected(
-                            SIGNAL_REASON_CLIENT_DISCONNECT.to_string(),
-                        ))
-                        .is_ok();
+                    let _: bool = event_tx.send(SignalClientEvent::Disconnected(msg)).is_ok();
                     return;
                 }
-                WS_OPCODE_TEXT => {
-                    if fin && !in_frag {
-                        if let Ok(parsed) = from_slice::<SignalServerMessage>(&payload) {
-                            handle_inbound_signal_message(&state, &event_tx, parsed);
-                        }
-                    } else {
-                        frag_buf.clear();
-                        frag_buf.extend_from_slice(&payload);
-                        in_frag = true;
-                        if fin {
-                            in_frag = false;
-                            if let Ok(parsed) = from_slice::<SignalServerMessage>(&frag_buf) {
-                                handle_inbound_signal_message(&state, &event_tx, parsed);
+                let _: &mut Instant = awaiting_pong_since.get_or_insert_with(Instant::now);
+            }
+        }
+        match read_ws_frame(&mut stream, &mut rx_buf, &shutdown) {
+            Ok(None) => {}
+            Ok(Some((fin, opcode, payload))) => {
+                awaiting_pong_since = None;
+                match opcode {
+                    WS_OPCODE_PING => {
+                        if let Err(err) = write_ws_frame(&mut stream, WS_OPCODE_PONG, &payload) {
+                            let msg: String = format!("send signaling pong failed: {err}");
+                            if let Ok(mut guard) = state.lock() {
+                                let _: &mut SignalSessionSnapshot =
+                                    guard.set_connected(false).set_last_error(msg.clone());
                             }
-                            frag_buf.clear();
+                            let _: bool =
+                                event_tx.send(SignalClientEvent::Disconnected(msg)).is_ok();
+                            return;
                         }
                     }
-                }
-                WS_OPCODE_CONT if in_frag => {
-                    if frag_buf.len().saturating_add(payload.len()) <= SIGNAL_MAX_FRAME_BYTES {
-                        frag_buf.extend_from_slice(&payload);
-                        if fin {
-                            in_frag = false;
-                            if let Ok(parsed) = from_slice::<SignalServerMessage>(&frag_buf) {
+                    WS_OPCODE_PONG => {}
+                    WS_OPCODE_CLOSE => {
+                        let (close_code, close_reason): (Option<u16>, String) =
+                            decode_ws_close_reason(&payload);
+                        let _: io::Result<()> = write_ws_frame(&mut stream, WS_OPCODE_CLOSE, &[]);
+                        if let Ok(mut guard) = state.lock() {
+                            let _: &mut SignalSessionSnapshot = guard.set_connected(false);
+                            if close_code.is_some_and(|c: u16| c != 1000)
+                                && guard.get_last_error().is_empty()
+                            {
+                                let _: &mut SignalSessionSnapshot =
+                                    guard.set_last_error(close_reason.clone());
+                            }
+                        }
+                        let _: bool = event_tx
+                            .send(SignalClientEvent::Disconnected(close_reason))
+                            .is_ok();
+                        return;
+                    }
+                    WS_OPCODE_TEXT => {
+                        if fin && !in_frag {
+                            if let Ok(parsed) = from_slice::<SignalServerMessage>(&payload) {
                                 handle_inbound_signal_message(&state, &event_tx, parsed);
                             }
+                        } else {
                             frag_buf.clear();
+                            frag_buf.extend_from_slice(&payload);
+                            in_frag = true;
+                            if fin {
+                                in_frag = false;
+                                if let Ok(parsed) = from_slice::<SignalServerMessage>(&frag_buf) {
+                                    handle_inbound_signal_message(&state, &event_tx, parsed);
+                                }
+                                frag_buf.clear();
+                            }
                         }
-                    } else {
-                        frag_buf.clear();
-                        in_frag = false;
                     }
+                    WS_OPCODE_CONT if in_frag => {
+                        if frag_buf.len().saturating_add(payload.len()) <= SIGNAL_MAX_FRAME_BYTES {
+                            frag_buf.extend_from_slice(&payload);
+                            if fin {
+                                in_frag = false;
+                                if let Ok(parsed) = from_slice::<SignalServerMessage>(&frag_buf) {
+                                    handle_inbound_signal_message(&state, &event_tx, parsed);
+                                }
+                                frag_buf.clear();
+                            }
+                        } else {
+                            frag_buf.clear();
+                            in_frag = false;
+                        }
+                    }
+                    _ => {}
                 }
-                _ => {}
-            },
+            }
+            Err(err)
+                if shutdown.load(Ordering::Acquire) && err.kind() == ErrorKind::Interrupted =>
+            {
+                break;
+            }
             Err(err) => {
                 let msg: String = format!("signaling socket closed: {err}");
                 if let Ok(mut guard) = state.lock() {
@@ -964,7 +1128,12 @@ pub(crate) fn send_signal_http_request(
     bearer_token: Option<&str>,
     body: Option<&[u8]>,
 ) -> Result<Vec<u8>, String> {
-    let client: HttpClient = HttpClient::default();
+    let client: HttpClient = HttpClient::builder()
+        .timeout(SIGNAL_HTTP_TIMEOUT_MS)
+        .connect_timeout(SIGNAL_HTTP_CONNECT_TIMEOUT_MS)
+        .keep_alive(false)
+        .decode(true)
+        .build();
     let mut req: RequestBuilder = match method {
         "POST" => {
             let mut b: RequestBuilder = client.post(url);

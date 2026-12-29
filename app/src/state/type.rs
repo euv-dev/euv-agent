@@ -76,6 +76,19 @@ pub(crate) type RemoteMirrorChannel = (Sender<RemoteMirrorTurn>, Receiver<Remote
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) type RemoteEventsPollReceiver = Rc<RefCell<Option<Receiver<Vec<PeerSyncEvent>>>>>;
 
+/// Result pair `(pc_id, is_online)` emitted by a non-blocking remote peer health probe worker.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) type RemoteHealthProbeOutcome = (String, bool);
+
+/// Non-blocking UI-thread queue of in-flight remote peer health probe receivers tagged with their `pc_id`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) type RemoteHealthProbeReceivers =
+    Rc<RefCell<Vec<(String, Receiver<RemoteHealthProbeOutcome>)>>>;
+
+/// Non-blocking UI-thread queue of in-flight off-thread remote peer RPC and handshake receivers.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) type RemoteAsyncRpcReceivers = Rc<RefCell<Vec<Receiver<RemoteAsyncRpcOutcome>>>>;
+
 /// Pending off-thread computer-use command result `(emit_to_chat, command_result)` executed without holding the registry write lock.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) type PendingComputerUseOutcome = (bool, Option<PluginCommandResult>);

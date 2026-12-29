@@ -6014,12 +6014,31 @@ pub(crate) fn build_provider_request_payload_with_scope(
                 };
                 wire_msgs.push(encoded);
             }
+            let proactive_reasoning: bool =
+                is_openai_reasoning_or_gpt5_model(profile.get_model_id());
+            let cached_compat: ProviderParamCompatFlags = load_provider_param_compat(profile);
+            let use_max_completion_tokens: bool = if cached_compat.get_force_max_tokens() {
+                false
+            } else if cached_compat.get_force_max_completion_tokens() {
+                true
+            } else {
+                proactive_reasoning
+            };
+            let omit_temperature: bool =
+                proactive_reasoning || cached_compat.get_omit_temperature();
+            let token_key: &str = if use_max_completion_tokens {
+                JKEY_MAX_COMPLETION_TOKENS
+            } else {
+                JKEY_MAX_TOKENS
+            };
             let mut body_entries: Vec<(&str, Value)> = vec![
                 (JKEY_MODEL, jstr(profile.get_model_id())),
                 (JKEY_MESSAGES, Value::Array(wire_msgs)),
-                (JKEY_MAX_TOKENS, Value::from(max_tokens)),
-                (JKEY_TEMPERATURE, Value::from(profile.get_temperature())),
+                (token_key, Value::from(max_tokens)),
             ];
+            if !omit_temperature {
+                body_entries.push((JKEY_TEMPERATURE, Value::from(profile.get_temperature())));
+            }
             if !tools.is_empty() {
                 body_entries.push((JKEY_TOOLS, Value::Array(tools.to_vec())));
             }
@@ -7497,14 +7516,51 @@ where
     )
 }
 
+/// Returns `true` when `model_id` belongs to an OpenAI GPT-5, o-series reasoning, or Codex model family requiring `max_completion_tokens` and default temperature on `/chat/completions`.
+///
+/// # Arguments
+///
+/// - `&str` - Raw configured model identifier, optionally prefixed with a provider namespace such as `openai/gpt-5`.
+///
+/// # Returns
+///
+/// - `bool` - `true` when proactive OpenAI reasoning/GPT-5 payload compatibility applies.
+#[must_use]
+pub(crate) fn is_openai_reasoning_or_gpt5_model(model_id: &str) -> bool {
+    let trimmed: &str = model_id.trim();
+    let base: &str = trimmed
+        .rsplit_once('/')
+        .map(|(_, tail): (&str, &str)| tail)
+        .unwrap_or(trimmed);
+    let norm: String = base.to_ascii_lowercase();
+    norm == OPENAI_MODEL_GPT5_EXACT
+        || norm.starts_with(OPENAI_MODEL_GPT5_DASH_PREFIX)
+        || norm.starts_with(OPENAI_MODEL_GPT5_DOT_PREFIX)
+        || norm == OPENAI_MODEL_O1_EXACT
+        || norm.starts_with(OPENAI_MODEL_O1_DASH_PREFIX)
+        || norm == OPENAI_MODEL_O3_EXACT
+        || norm.starts_with(OPENAI_MODEL_O3_DASH_PREFIX)
+        || norm == OPENAI_MODEL_O4_EXACT
+        || norm.starts_with(OPENAI_MODEL_O4_DASH_PREFIX)
+        || norm.starts_with(OPENAI_MODEL_CODEX_PREFIX)
+}
+
 /// Returns the shared process-wide registry of `(base_url, wire_api)` endpoints that rejected `prompt_cache_key`.
 ///
 /// # Returns
 ///
 /// - `&'static RwLock<HashSet<String>>` - Shared lock guarding unsupported endpoint identifiers.
-#[cfg(not(target_arch = "wasm32"))]
 fn unsupported_prompt_cache_key_endpoints() -> &'static RwLock<HashSet<String>> {
     UNSUPPORTED_PROMPT_CACHE_KEY_ENDPOINTS.get_or_init(|| RwLock::new(HashSet::new()))
+}
+
+/// Returns the shared process-wide registry of `(base_url, wire_api, model_id)` parameter-compatibility flags.
+///
+/// # Returns
+///
+/// - `&'static RwLock<HashMap<String, ProviderParamCompatFlags>>` - Shared lock guarding cached parameter flags.
+fn provider_param_compat_cache() -> &'static RwLock<HashMap<String, ProviderParamCompatFlags>> {
+    PROVIDER_PARAM_COMPAT_CACHE.get_or_init(|| RwLock::new(HashMap::new()))
 }
 
 /// Builds the normalized `(base_url, wire_api)` identifier keying in-process `prompt_cache_key` fallback decisions.
@@ -7516,13 +7572,63 @@ fn unsupported_prompt_cache_key_endpoints() -> &'static RwLock<HashSet<String>> 
 /// # Returns
 ///
 /// - `String` - Normalized lowercase endpoint and wire-API key.
-#[cfg(not(target_arch = "wasm32"))]
 fn prompt_cache_key_endpoint_id(profile: &ModelProviderProfile) -> String {
     format!(
         "{}|{}",
         profile.normalized_base_url().to_ascii_lowercase(),
         profile.get_wire_api().display_label()
     )
+}
+
+/// Builds the normalized `(base_url, wire_api, model_id)` identifier keying in-process parameter-compatibility flags.
+///
+/// # Arguments
+///
+/// - `&ModelProviderProfile` - Target provider profile.
+///
+/// # Returns
+///
+/// - `String` - Normalized lowercase endpoint, wire-API, and model key.
+fn provider_param_compat_key(profile: &ModelProviderProfile) -> String {
+    format!(
+        "{}|{}|{}",
+        profile.normalized_base_url().to_ascii_lowercase(),
+        profile.get_wire_api().display_label(),
+        profile.get_model_id().trim().to_ascii_lowercase()
+    )
+}
+
+/// Loads cached parameter-compatibility flags for `profile`, defaulting when none are recorded.
+///
+/// # Arguments
+///
+/// - `&ModelProviderProfile` - Target provider profile.
+///
+/// # Returns
+///
+/// - `ProviderParamCompatFlags` - Cached compatibility override flags.
+fn load_provider_param_compat(profile: &ModelProviderProfile) -> ProviderParamCompatFlags {
+    let key: String = provider_param_compat_key(profile);
+    let guard: RwLockReadGuard<'_, HashMap<String, ProviderParamCompatFlags>> =
+        safe_rwlock_read(provider_param_compat_cache());
+    guard.get(&key).copied().unwrap_or_default()
+}
+
+/// Updates cached parameter-compatibility flags for `profile` in place.
+///
+/// # Arguments
+///
+/// - `&ModelProviderProfile` - Target provider profile.
+/// - `UpdateFn` - Mutator closure updating the cached flags entry.
+fn update_provider_param_compat<UpdateFn>(profile: &ModelProviderProfile, update: UpdateFn)
+where
+    UpdateFn: FnOnce(&mut ProviderParamCompatFlags),
+{
+    let key: String = provider_param_compat_key(profile);
+    let mut guard: RwLockWriteGuard<'_, HashMap<String, ProviderParamCompatFlags>> =
+        safe_rwlock_write(provider_param_compat_cache());
+    let entry: &mut ProviderParamCompatFlags = guard.entry(key).or_default();
+    update(entry);
 }
 
 /// Returns `true` when `endpoint_id` previously rejected `prompt_cache_key` in this process.
@@ -7534,7 +7640,6 @@ fn prompt_cache_key_endpoint_id(profile: &ModelProviderProfile) -> String {
 /// # Returns
 ///
 /// - `bool` - `true` when `prompt_cache_key` should be omitted proactively.
-#[cfg(not(target_arch = "wasm32"))]
 fn endpoint_rejects_prompt_cache_key(endpoint_id: &str) -> bool {
     let guard: RwLockReadGuard<'_, HashSet<String>> =
         safe_rwlock_read(unsupported_prompt_cache_key_endpoints());
@@ -7546,11 +7651,23 @@ fn endpoint_rejects_prompt_cache_key(endpoint_id: &str) -> bool {
 /// # Arguments
 ///
 /// - `&str` - Normalized endpoint identifier from `prompt_cache_key_endpoint_id`.
-#[cfg(not(target_arch = "wasm32"))]
 fn mark_endpoint_rejects_prompt_cache_key(endpoint_id: &str) {
     let mut guard: RwLockWriteGuard<'_, HashSet<String>> =
         safe_rwlock_write(unsupported_prompt_cache_key_endpoints());
     let _: bool = guard.insert(endpoint_id.to_string());
+}
+
+/// Returns `true` when `lower_err` represents an HTTP 400 or HTTP 422 upstream client rejection.
+///
+/// # Arguments
+///
+/// - `&str` - Lowercased upstream provider error string.
+///
+/// # Returns
+///
+/// - `bool` - `true` when status 400 or 422 is present.
+fn is_http_400_or_422_lower(lower_err: &str) -> bool {
+    lower_err.contains(HTTP_STATUS_400_MARKER) || lower_err.contains(HTTP_STATUS_422_MARKER)
 }
 
 /// Returns `true` when `err` represents an HTTP 400 or 422 response rejecting `prompt_cache_key` as an unsupported field.
@@ -7562,16 +7679,160 @@ fn mark_endpoint_rejects_prompt_cache_key(endpoint_id: &str) {
 /// # Returns
 ///
 /// - `bool` - `true` when retrying once without `prompt_cache_key` is safe.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn is_prompt_cache_key_rejected_error(err: &str) -> bool {
     let lower: String = err.to_ascii_lowercase();
-    let is_client_reject: bool =
-        lower.contains(HTTP_STATUS_400_MARKER) || lower.contains(HTTP_STATUS_422_MARKER);
-    is_client_reject
+    is_http_400_or_422_lower(&lower)
         && lower.contains(JKEY_PROMPT_CACHE_KEY)
         && PROMPT_CACHE_KEY_REJECT_MARKERS
             .iter()
             .any(|marker: &&str| lower.contains(*marker))
+}
+
+/// Returns `true` when `err` represents an HTTP 400 or 422 response rejecting `max_tokens` in favor of `max_completion_tokens`.
+///
+/// # Arguments
+///
+/// - `&str` - Formatted upstream provider error string.
+///
+/// # Returns
+///
+/// - `bool` - `true` when swapping `max_tokens` to `max_completion_tokens` is safe.
+pub(crate) fn is_max_tokens_rejected_error(err: &str) -> bool {
+    let lower: String = err.to_ascii_lowercase();
+    is_http_400_or_422_lower(&lower)
+        && lower.contains(JKEY_MAX_TOKENS)
+        && (lower.contains(JKEY_MAX_COMPLETION_TOKENS)
+            || LLM_PARAM_REJECT_MARKERS
+                .iter()
+                .any(|marker: &&str| lower.contains(*marker)))
+}
+
+/// Returns `true` when `err` represents an HTTP 400 or 422 response rejecting `max_completion_tokens` in favor of `max_tokens`.
+///
+/// # Arguments
+///
+/// - `&str` - Formatted upstream provider error string.
+///
+/// # Returns
+///
+/// - `bool` - `true` when swapping `max_completion_tokens` back to `max_tokens` is safe.
+pub(crate) fn is_max_completion_tokens_rejected_error(err: &str) -> bool {
+    let lower: String = err.to_ascii_lowercase();
+    is_http_400_or_422_lower(&lower)
+        && lower.contains(JKEY_MAX_COMPLETION_TOKENS)
+        && (lower.contains(JKEY_MAX_TOKENS)
+            || LLM_PARAM_REJECT_MARKERS
+                .iter()
+                .any(|marker: &&str| lower.contains(*marker)))
+}
+
+/// Returns `true` when `err` represents an HTTP 400 or 422 response rejecting `temperature` or its configured value.
+///
+/// # Arguments
+///
+/// - `&str` - Formatted upstream provider error string.
+///
+/// # Returns
+///
+/// - `bool` - `true` when retrying without `temperature` is safe.
+pub(crate) fn is_temperature_rejected_error(err: &str) -> bool {
+    let lower: String = err.to_ascii_lowercase();
+    is_http_400_or_422_lower(&lower)
+        && lower.contains(JKEY_TEMPERATURE)
+        && LLM_PARAM_REJECT_MARKERS
+            .iter()
+            .any(|marker: &&str| lower.contains(*marker))
+}
+
+/// Applies cached endpoint and per-model compatibility overrides to an outgoing JSON request payload before transmission.
+///
+/// # Arguments
+///
+/// - `&ModelProviderProfile` - Target provider profile.
+/// - `&mut Value` - Mutable outgoing JSON payload object.
+pub(crate) fn apply_cached_provider_param_compat(
+    profile: &ModelProviderProfile,
+    payload: &mut Value,
+) {
+    let endpoint_id: String = prompt_cache_key_endpoint_id(profile);
+    let cached: ProviderParamCompatFlags = load_provider_param_compat(profile);
+    let Some(obj) = payload.as_object_mut() else {
+        return;
+    };
+    if endpoint_rejects_prompt_cache_key(&endpoint_id) {
+        let _: Option<Value> = obj.remove(JKEY_PROMPT_CACHE_KEY);
+    }
+    if cached.get_force_max_completion_tokens()
+        && let Some(val) = obj.remove(JKEY_MAX_TOKENS)
+    {
+        let _: Option<Value> = obj.insert(JKEY_MAX_COMPLETION_TOKENS.to_string(), val);
+    } else if cached.get_force_max_tokens()
+        && let Some(val) = obj.remove(JKEY_MAX_COMPLETION_TOKENS)
+    {
+        let _: Option<Value> = obj.insert(JKEY_MAX_TOKENS.to_string(), val);
+    }
+    if cached.get_omit_temperature() {
+        let _: Option<Value> = obj.remove(JKEY_TEMPERATURE);
+    }
+}
+
+/// Mutates `payload` in place and caches compatibility flags when `err_msg` is an HTTP 400/422 rejection of `max_tokens`, `max_completion_tokens`, `temperature`, or `prompt_cache_key`.
+///
+/// # Arguments
+///
+/// - `&ModelProviderProfile` - Target provider profile.
+/// - `&mut Value` - Mutable outgoing JSON payload object to adjust for retry.
+/// - `&str` - Formatted upstream HTTP error diagnostic.
+///
+/// # Returns
+///
+/// - `bool` - `true` when at least one incompatible parameter was adjusted and retrying is safe.
+pub(crate) fn try_mutate_payload_for_param_error(
+    profile: &ModelProviderProfile,
+    payload: &mut Value,
+    err_msg: &str,
+) -> bool {
+    let Some(obj) = payload.as_object_mut() else {
+        return false;
+    };
+    let mut mutated: bool = false;
+    if obj.contains_key(JKEY_MAX_TOKENS)
+        && is_max_tokens_rejected_error(err_msg)
+        && let Some(val) = obj.remove(JKEY_MAX_TOKENS)
+    {
+        let _: Option<Value> = obj.insert(JKEY_MAX_COMPLETION_TOKENS.to_string(), val);
+        update_provider_param_compat(profile, |flags: &mut ProviderParamCompatFlags| {
+            let _: &mut ProviderParamCompatFlags = flags
+                .set_force_max_completion_tokens(true)
+                .set_force_max_tokens(false);
+        });
+        mutated = true;
+    } else if obj.contains_key(JKEY_MAX_COMPLETION_TOKENS)
+        && is_max_completion_tokens_rejected_error(err_msg)
+        && let Some(val) = obj.remove(JKEY_MAX_COMPLETION_TOKENS)
+    {
+        let _: Option<Value> = obj.insert(JKEY_MAX_TOKENS.to_string(), val);
+        update_provider_param_compat(profile, |flags: &mut ProviderParamCompatFlags| {
+            let _: &mut ProviderParamCompatFlags = flags
+                .set_force_max_tokens(true)
+                .set_force_max_completion_tokens(false);
+        });
+        mutated = true;
+    }
+    if obj.contains_key(JKEY_TEMPERATURE) && is_temperature_rejected_error(err_msg) {
+        let _: Option<Value> = obj.remove(JKEY_TEMPERATURE);
+        update_provider_param_compat(profile, |flags: &mut ProviderParamCompatFlags| {
+            let _: &mut ProviderParamCompatFlags = flags.set_omit_temperature(true);
+        });
+        mutated = true;
+    }
+    if obj.contains_key(JKEY_PROMPT_CACHE_KEY) && is_prompt_cache_key_rejected_error(err_msg) {
+        let _: Option<Value> = obj.remove(JKEY_PROMPT_CACHE_KEY);
+        let endpoint_id: String = prompt_cache_key_endpoint_id(profile);
+        mark_endpoint_rejects_prompt_cache_key(&endpoint_id);
+        mutated = true;
+    }
+    mutated
 }
 
 /// Sends an already-encoded JSON payload to `url` over either the live HTTP/1.1 streaming transport or the buffered retryable HTTP client.
@@ -7699,52 +7960,30 @@ where
         epoch_meta,
         thread_id,
     );
-    let endpoint_id: String = prompt_cache_key_endpoint_id(profile);
-    let had_cache_key: bool =
-        payload
-            .as_object_mut()
-            .is_some_and(|obj: &mut Map<String, Value>| {
-                if endpoint_rejects_prompt_cache_key(&endpoint_id) {
-                    let _: Option<Value> = obj.remove(JKEY_PROMPT_CACHE_KEY);
-                    false
-                } else {
-                    obj.contains_key(JKEY_PROMPT_CACHE_KEY)
-                }
-            });
-    let req_bytes: Vec<u8> =
-        to_vec(&payload).map_err(|err: Error| format!("encode LLM payload failed: {err}"))?;
-    let first_res: Result<ProviderStepResponse, String> = send_encoded_provider_payload(
-        client,
-        profile,
-        resolved_key,
-        &url,
-        &req_bytes,
-        (request_stream, cancel_flag),
-        on_chunk,
-    );
-    match first_res {
-        Err(err_msg)
-            if had_cache_key
-                && !cancel_flag.load(Ordering::Acquire)
-                && is_prompt_cache_key_rejected_error(&err_msg) =>
-        {
-            mark_endpoint_rejects_prompt_cache_key(&endpoint_id);
-            if let Some(obj) = payload.as_object_mut() {
-                let _: Option<Value> = obj.remove(JKEY_PROMPT_CACHE_KEY);
+    apply_cached_provider_param_compat(profile, &mut payload);
+    let mut attempt: usize = 0;
+    loop {
+        let req_bytes: Vec<u8> =
+            to_vec(&payload).map_err(|err: Error| format!("encode LLM payload failed: {err}"))?;
+        let step_res: Result<ProviderStepResponse, String> = send_encoded_provider_payload(
+            client,
+            profile,
+            resolved_key,
+            &url,
+            &req_bytes,
+            (request_stream, cancel_flag),
+            on_chunk,
+        );
+        match step_res {
+            Err(err_msg)
+                if attempt < LLM_COMPAT_MAX_MUTATIONS
+                    && !cancel_flag.load(Ordering::Acquire)
+                    && try_mutate_payload_for_param_error(profile, &mut payload, &err_msg) =>
+            {
+                attempt = attempt.saturating_add(1);
             }
-            let stripped_bytes: Vec<u8> = to_vec(&payload)
-                .map_err(|err: Error| format!("encode LLM payload failed: {err}"))?;
-            send_encoded_provider_payload(
-                client,
-                profile,
-                resolved_key,
-                &url,
-                &stripped_bytes,
-                (request_stream, cancel_flag),
-                on_chunk,
-            )
+            other => return other,
         }
-        other => other,
     }
 }
 

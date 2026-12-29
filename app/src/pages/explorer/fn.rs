@@ -472,7 +472,7 @@ pub(crate) fn render_code_tree_pane(state: &AgentClientState, tokens: ThemeToken
         let exp_loc: AppLocale = exp_locale_sig.get();
         let st_refresh: AgentClientState = st_pane.clone();
         let on_refresh = move |_: &Event| {
-            st_refresh.refresh_workspace_tree();
+            st_refresh.refresh_workspace_tree_async();
         };
         let refresh_btn: NodeId = mount_icon_action_btn(
             AppIconGlyph::Refresh,
@@ -916,10 +916,15 @@ pub(crate) fn render_code_tree_pane(state: &AgentClientState, tokens: ThemeToken
             .get()
             .get_bottom()
             .max(0.0);
+        let exp_right_gutter: f32 = if st_pane.active_device_platform().is_mobile() {
+            0.0
+        } else {
+            DESKTOP_SCROLLBAR_GUTTER_PX
+        };
         let inner_col_style: Style = style! {
             Width::Size(Length::Percent(100.0))
             Height::Min(Length::Percent(100.0))
-            Space::Padding(Edges::new(0.0, 0.0, safe_bottom_exp, 0.0))
+            Space::Padding(Edges::new(0.0, exp_right_gutter, safe_bottom_exp, 0.0))
             Flex::Direction(FlexDirection::Column)
             Paint::Background(vsc.get_sidebar_bg())
             Flex::Shrink(FlexFactor::None)
@@ -1459,8 +1464,8 @@ pub(crate) fn render_code_editor_surface(
                                     small()
                                     on_click: move |_: &Event| {
                                         let _: bool = st_prev_btn
-                                            .get_code_stage_mode()
-                                            .set_if_changed(CodeStageMode::Preview);
+                                        .get_code_stage_mode()
+                                        .set_if_changed(CodeStageMode::Preview);
                                     }
                                 }
                             };

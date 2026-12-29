@@ -371,6 +371,54 @@ pub(crate) const WEB_EVENT_KEY_UP: &str = "keyup";
 #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_EVENT_PASTE: &str = "paste";
 
+/// DOM event name for file drag-over on the browser window.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_EVENT_DRAG_OVER: &str = "dragover";
+
+/// DOM event name for external file drop on the browser window.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_EVENT_DROP: &str = "drop";
+
+/// DOM event name fired when a browser `FileReader` finishes reading pasted or dropped bytes.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_BOOT_EVENT_LOADEND: &str = "loadend";
+
+/// JavaScript property name for `DragEvent.dataTransfer`.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_PROP_DATA_TRANSFER: &str = "dataTransfer";
+
+/// JavaScript property name for `DataTransfer.dropEffect`.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_PROP_DROP_EFFECT: &str = "dropEffect";
+
+/// Copy cursor feedback value assigned to `DataTransfer.dropEffect`.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_DROP_EFFECT_COPY: &str = "copy";
+
+/// JavaScript property name for `DataTransfer.files`.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_PROP_FILES: &str = "files";
+
+/// JavaScript property name for `DataTransfer.items`.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_PROP_ITEMS: &str = "items";
+
+/// JavaScript property name for `DataTransferItem.kind`.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_PROP_KIND: &str = "kind";
+
+/// Expected `DataTransferItem.kind` value for file or media items.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_ITEM_KIND_FILE: &str = "file";
+
+/// JavaScript method name invoked on `DataTransferItem` to obtain its underlying `File`.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_METHOD_GET_AS_FILE: &str = "getAsFile";
+
+/// JavaScript property name for array-like collection length.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_PROP_LENGTH: &str = "length";
+
 /// DOM event name for window or visualViewport resize.
 #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_EVENT_RESIZE: &str = "resize";

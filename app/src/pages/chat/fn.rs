@@ -1385,6 +1385,51 @@ fn draw_tree_connector_gutter(
     }
 }
 
+/// Collapses newlines, tabs, and repeated whitespace into a single-line bounded summary with trailing ellipsis when truncated.
+///
+/// # Arguments
+///
+/// - `&str` - Raw text that may span multiple lines.
+/// - `usize` - Maximum UTF-8 characters retained before appending an ellipsis.
+///
+/// # Returns
+///
+/// - `String` - Strict single-line summary string guaranteed to contain no `\r` or `\n`.
+#[must_use]
+pub(crate) fn collapse_single_line_summary(raw: &str, max_chars: usize) -> String {
+    let mut collapsed: String = String::with_capacity(raw.len().min(max_chars.saturating_add(4)));
+    let mut prev_space: bool = true;
+    let mut char_count: usize = 0;
+    let mut truncated: bool = false;
+    for ch in raw.chars() {
+        if ch.is_whitespace() {
+            if !prev_space {
+                if char_count >= max_chars {
+                    truncated = true;
+                    break;
+                }
+                collapsed.push(' ');
+                char_count = char_count.saturating_add(1);
+                prev_space = true;
+            }
+        } else {
+            if char_count >= max_chars {
+                truncated = true;
+                break;
+            }
+            collapsed.push(ch);
+            char_count = char_count.saturating_add(1);
+            prev_space = false;
+        }
+    }
+    let trimmed: &str = collapsed.trim_end();
+    if truncated {
+        format!("{trimmed}…")
+    } else {
+        trimmed.to_string()
+    }
+}
+
 /// Splits a call record's display target into a primary action verb and an optional secondary muted detail string for two-tone single-row typography.
 ///
 /// # Arguments
@@ -1393,17 +1438,26 @@ fn draw_tree_connector_gutter(
 ///
 /// # Returns
 ///
-/// - `(String, String)` - Pair of `(primary_verb, secondary_detail)`.
+/// - `(String, String)` - Pair of single-line `(primary_verb, secondary_detail)`.
 #[must_use]
-fn split_call_verb_and_detail(record: &AgentCallRecord) -> (String, String) {
+pub(crate) fn split_call_verb_and_detail(record: &AgentCallRecord) -> (String, String) {
     let full: String = format_call_record_display_target(record);
     if let Some((left, right)) = full.split_once(CHAT_CALL_TARGET_SEP) {
-        return (left.trim().to_string(), right.trim().to_string());
+        return (
+            collapse_single_line_summary(left, CHAT_CALL_HEADER_DETAIL_MAX_CHARS),
+            collapse_single_line_summary(right, CHAT_CALL_HEADER_DETAIL_MAX_CHARS),
+        );
     }
     if let Some((left, right)) = full.split_once(' ') {
-        return (left.trim().to_string(), right.trim().to_string());
+        return (
+            collapse_single_line_summary(left, CHAT_CALL_HEADER_DETAIL_MAX_CHARS),
+            collapse_single_line_summary(right, CHAT_CALL_HEADER_DETAIL_MAX_CHARS),
+        );
     }
-    (full, String::new())
+    (
+        collapse_single_line_summary(&full, CHAT_CALL_HEADER_DETAIL_MAX_CHARS),
+        String::new(),
+    )
 }
 
 /// Extracts a concise single-line green/red outcome preview from a completed or failed [`AgentCallRecord`] for inline tree scanning.
@@ -4189,17 +4243,18 @@ fn pretty_format_trace_payload_typed(
 ///
 /// - `String` - Concise header target label (e.g. `run_command · $ cargo test` or `$ echo hi`).
 #[must_use]
-fn format_call_record_display_target(record: &AgentCallRecord) -> String {
-    let base: String = record.display_target();
+pub(crate) fn format_call_record_display_target(record: &AgentCallRecord) -> String {
+    let base: String =
+        collapse_single_line_summary(&record.display_target(), CHAT_CALL_HEADER_DETAIL_MAX_CHARS);
     if record.get_name().as_str() == TOOL_RUN_COMMAND
         && let Ok(val) = from_str::<Value>(record.get_arguments_json().trim())
         && let Some(cmd) = val
             .get(JKEY_COMMAND)
             .and_then(|v: &Value| v.as_str())
-            .map(str::trim)
-            .filter(|s: &&str| !s.is_empty())
+            .map(|s: &str| collapse_single_line_summary(s, CHAT_CALL_HEADER_DETAIL_MAX_CHARS))
+            .filter(|s: &String| !s.is_empty())
     {
-        return format!("{base} · $ {cmd}");
+        return format!("{base}{CHAT_CALL_TARGET_SEP}$ {cmd}");
     }
     base
 }
@@ -4658,6 +4713,7 @@ fn mount_call_record_branch(
     let header_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Row)
+        Flex::Wrap(FlexWrap::NoWrap)
         Flex::AlignItems(AlignItems::Center)
         Space::Gap(Length::Number(7.0))
         Space::Padding(header_pad)
@@ -4773,23 +4829,29 @@ fn mount_call_record_branch(
         };
         let cat_display: &str =
             I18nLabels::agent_call_category_display(detail_loc, owned_record.get_category());
-        let detail_target: String = format_call_record_display_target(&owned_record);
+        let compact_target: String = collapse_single_line_summary(
+            &owned_record.display_target(),
+            CHAT_CALL_HEADER_DETAIL_MAX_CHARS,
+        );
         let meta_caption: String = if owned_record.get_timestamp().trim().is_empty() {
             format!(
-                "{cat_display} · {} · {detail_target}",
+                "{cat_display}{CHAT_CALL_TARGET_SEP}{}{CHAT_CALL_TARGET_SEP}{compact_target}",
                 owned_record.get_source_label()
             )
         } else {
             format!(
-                "{cat_display} · {} · {detail_target} · {}",
+                "{cat_display}{CHAT_CALL_TARGET_SEP}{}{CHAT_CALL_TARGET_SEP}{compact_target}{CHAT_CALL_TARGET_SEP}{}",
                 owned_record.get_source_label(),
                 owned_record.get_timestamp()
             )
         };
         let meta_style: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Width::Min(Length::Number(0.0))
             Text::Size(Length::Number(11.0))
             Text::Color(lp.get_muted_foreground())
-            Text::Overflow(TextOverflow::Wrap)
+            Layout::Overflow(Overflow::Hidden)
+            Text::Overflow(TextOverflow::Ellipsis)
             Text::SelectMode(TextSelectMode::SelectAndCopy)
         };
         let sec_lbl_style: Style = style! {
@@ -6075,7 +6137,7 @@ fn mount_primary_chat_message_bubble(
                 tool_calls: msg.get_tool_calls().clone()
                 token_usage: usage_str
                 code_blocks_collapsed_by_default: true
-                full_width_bubble: false
+                full_width_bubble: msg.get_role() != ChatRole::User
                 style: msg_item_style
                 citations: citations_sig
                 on_copy: on_copy_msg
@@ -6096,7 +6158,7 @@ fn mount_primary_chat_message_bubble(
                 tool_calls: msg.get_tool_calls().clone()
                 token_usage: usage_str
                 code_blocks_collapsed_by_default: true
-                full_width_bubble: false
+                full_width_bubble: msg.get_role() != ChatRole::User
                 style: msg_item_style
                 on_copy: on_copy_msg
                 on_regenerate: on_regen_msg
@@ -6557,7 +6619,7 @@ fn mount_timeline_continuation_bubble_reactive(
     let init_has_prose: bool = !prose_sig.get_untracked().trim().is_empty();
     let bubble_style: Style = style! {
         Layout::Display(if init_has_prose { Display::Flex } else { Display::None })
-        Width::Size(Length::FitContent)
+        Width::Size(Length::Percent(100.0))
         Width::Max(Length::Percent(100.0))
         Width::Min(Length::Number(44.0))
         Flex::Direction(FlexDirection::Column)
@@ -9713,7 +9775,7 @@ fn mount_chat_inspector_drawer_inner(
                     small()
                     on_click: move |_: &Event| {
                         let _: Option<SessionSnapshotSummary> = st_save
-                            .capture_active_session_snapshot("", SessionSnapshotTrigger::Manual);
+                        .capture_active_session_snapshot("", SessionSnapshotTrigger::Manual);
                     }
                 }
             };
@@ -9763,7 +9825,7 @@ fn mount_chat_inspector_drawer_inner(
                             small()
                             on_click: move |_: &Event| {
                                 let _: Result<SessionSnapshotSummary, String> =
-                                    st_res.rollback_active_session_to_snapshot(&res_id);
+                                st_res.rollback_active_session_to_snapshot(&res_id);
                             }
                         }
                     };
@@ -9777,7 +9839,7 @@ fn mount_chat_inspector_drawer_inner(
                             small()
                             on_click: move |_: &Event| {
                                 let _: Result<SessionSnapshotSummary, String> =
-                                    st_del.delete_active_session_snapshot(&del_id);
+                                st_del.delete_active_session_snapshot(&del_id);
                             }
                         }
                     };
@@ -9978,6 +10040,7 @@ fn mount_chat_inspector_drawer_inner(
             Width::Size(Length::Percent(100.0))
             Height::Max(Length::Number(max_body_px))
             Flex::Direction(FlexDirection::Column)
+            Space::Padding(Edges::new(0.0, DESKTOP_SCROLLBAR_GUTTER_PX, 0.0, 0.0))
             Layout::Overflow(Overflow::Scroll)
         };
         view! {
@@ -10542,7 +10605,12 @@ fn mount_composer_plus_menu(
         Width::Size(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Column)
         Space::Gap(Length::Number(2.0))
-        Space::Padding(Edges::all(4.0))
+        Space::Padding(Edges::new(
+            4.0,
+            if is_compact { 4.0 } else { DESKTOP_SCROLLBAR_GUTTER_PX },
+            4.0,
+            4.0,
+        ))
         Layout::Overflow(Overflow::Scroll)
         Interact::StopScroll(Toggle::On)
         Height::Min(Length::Number(0.0))
@@ -10827,8 +10895,8 @@ fn mount_composer_model_picker_menu(
     let tray_style: Style = style! {
         Width::Size(if is_compact {
             Length::Percent(100.0)
-        } else {
-            Length::Number(CHAT_MODEL_PICKER_WIDTH_DESKTOP_PX)
+            } else {
+                Length::Number(CHAT_MODEL_PICKER_WIDTH_DESKTOP_PX)
         })
         Height::Max(Length::Number(cap_h))
         Height::Min(Length::Number(0.0))
@@ -10847,7 +10915,12 @@ fn mount_composer_model_picker_menu(
         Flex::Shrink(FlexFactor::One)
         Flex::Direction(FlexDirection::Column)
         Space::Gap(Length::Number(2.0))
-        Space::Padding(Edges::all(4.0))
+        Space::Padding(Edges::new(
+            4.0,
+            if is_compact { 4.0 } else { DESKTOP_SCROLLBAR_GUTTER_PX },
+            4.0,
+            4.0,
+        ))
         Layout::Overflow(Overflow::Scroll)
         Interact::StopScroll(Toggle::On)
     };
@@ -11616,6 +11689,8 @@ pub(crate) fn render_chat_panel(
         let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let paired_pcs_snap: Vec<PairedPcProfile> = paired_pcs_sig.get();
         let peer_health_snap: BTreeMap<String, bool> = st_remote_bar.get_remote_peer_health().get();
+        let reconn_set_snap: BTreeSet<String> = st_remote_bar.get_reconnecting_remote_pcs().get();
+        let is_reconnecting: bool = reconn_set_snap.contains(pc_id.as_str());
         let is_offline: bool = peer_health_snap.get(pc_id.as_str()).copied() == Some(false);
         let cur_loc: AppLocale = locale_sig.get();
         let lp: ThemePalette = live_tok.get_palette();
@@ -11699,15 +11774,23 @@ pub(crate) fn render_chat_panel(
         let action_cluster: NodeId = if is_offline {
             let st_reconn: AgentClientState = st_remote_bar.clone();
             let reconn_pc_id: String = pc_id.clone();
+            let reconn_label: String = if is_reconnecting {
+                PEER_STATUS_CONNECTING.to_string()
+            } else {
+                t(cur_loc, I18N_KEY_CHAT_REMOTE_RECONNECT).to_string()
+            };
             let reconn_btn: NodeId = view! {
                 EuvButton {
-                    label: t(cur_loc, I18N_KEY_CHAT_REMOTE_RECONNECT).to_string()
+                    label: reconn_label
                     tokens: live_tok
                     outline()
                     small()
+                    disabled: is_reconnecting
                     style: return_btn_style
                     on_click: move |_: &Event| {
-                        st_reconn.probe_remote_peer_health(&reconn_pc_id);
+                        if !is_reconnecting {
+                            st_reconn.probe_remote_peer_health(&reconn_pc_id);
+                        }
                     }
                 }
             };
@@ -12299,7 +12382,7 @@ pub(crate) fn render_chat_panel(
                                                 style: live_item_style
                                                 on_copy: move |raw: &str| {
                                                     let copy_loc: AppLocale =
-                                                        st_copy.active_locale_untracked();
+                                                    st_copy.active_locale_untracked();
                                                     handle_chat_copy_snippet(
                                                         &st_copy,
                                                         raw,
@@ -12548,8 +12631,8 @@ pub(crate) fn render_chat_panel(
     let streaming_host_style: Style = style! {
         Layout::Display(if streaming_sig.get_untracked() {
             Display::Flex
-        } else {
-            Display::None
+            } else {
+                Display::None
         })
         Width::Size(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Column)
@@ -12882,7 +12965,12 @@ pub(crate) fn render_chat_panel(
             Flex::Shrink(FlexFactor::One)
             Flex::Direction(FlexDirection::Column)
             Space::Gap(Length::Number(2.0))
-            Space::Padding(Edges::all(4.0))
+            Space::Padding(Edges::new(
+                4.0,
+                if is_compact { 4.0 } else { DESKTOP_SCROLLBAR_GUTTER_PX },
+                4.0,
+                4.0,
+            ))
             Layout::Overflow(Overflow::Scroll)
             Interact::StopScroll(Toggle::On)
         };
@@ -13717,7 +13805,7 @@ pub(crate) fn render_chat_panel(
             on_click: move |_: &Event| {
                 if st_ctx_ring.context_occupancy_pct() > 0 {
                     let _: bool =
-                        st_ctx_ring.compact_active_conversation(SET_COMPACT_TRIGGER_MANUAL);
+                    st_ctx_ring.compact_active_conversation(SET_COMPACT_TRIGGER_MANUAL);
                 } else {
                     st_ctx_ring.toggle_chat_inspector_tab(ChatInspectorTab::Charter);
                 }
@@ -13833,10 +13921,19 @@ pub(crate) fn render_chat_panel(
         for (att_idx, att) in staged_attachments.iter().enumerate() {
             let st_rm: AgentClientState = st_toolbar.clone();
             let short_name: String = take_graphemes(att.get_filename(), 18).to_string();
+            let chip_label: String =
+                if att.is_image() || att.is_video() || att.is_audio() || att.is_pdf() {
+                    format!(
+                        "{}{CHAT_CALL_TARGET_SEP}{short_name}",
+                        att.media_badge_label()
+                    )
+                } else {
+                    short_name
+                };
             let remove_label: String = format!("{remove_prefix}: {}", att.get_filename());
             let att_chip: NodeId = mount_dismissible_composer_chip(
                 ICON_KEY_FILES,
-                &short_name,
+                &chip_label,
                 &remove_label,
                 ComposerChipTone::AccentQueue,
                 live_tok,
@@ -14278,6 +14375,13 @@ pub(crate) fn render_chat_panel(
                         && model_picker_open_sig.get_untracked()
                     {
                         let _: bool = model_picker_open_sig.set_if_changed(false);
+                        return;
+                    }
+                    if matches!(code, KeyCode::Character('v' | 'V'))
+                        && (mods.get_meta() || mods.get_ctrl())
+                        && !mods.get_alt()
+                        && st_slash_key.try_paste_clipboard_media()
+                    {
                         return;
                     }
                     let raw_draft: String = draft_key_sig.get_untracked();
@@ -14764,11 +14868,21 @@ pub(crate) fn render_chat_panel(
         Space::Gap(Length::Number(init_msg_gap))
         Flex::Shrink(FlexFactor::None)
     };
+    let init_stream_right_pad: f32 = if is_compact {
+        init_lane_pad
+    } else {
+        init_lane_pad.max(DESKTOP_SCROLLBAR_GUTTER_PX)
+    };
+    let init_stream_left_pad: f32 = if is_compact {
+        init_lane_pad
+    } else {
+        init_stream_right_pad
+    };
     let stream_inner_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Column)
         Space::Gap(Length::Number(init_msg_gap))
-        Space::Padding(Edges::new(0.0, 0.0, 0.0, 0.0))
+        Space::Padding(Edges::new(0.0, init_stream_right_pad, 0.0, init_stream_left_pad))
         Flex::Shrink(FlexFactor::None)
     };
     let stream_scroll_style: Style = style! {
@@ -16108,7 +16222,13 @@ pub(crate) fn render_chat_panel(
                 eff_kb_open,
                 safe.get_bottom().max(0.0),
             );
-            let next_inner_pad: Edges = Edges::new(0.0, 0.0, 0.0, 0.0);
+            let next_right_pad: f32 = if is_compact {
+                lane_pad
+            } else {
+                lane_pad.max(DESKTOP_SCROLLBAR_GUTTER_PX)
+            };
+            let next_left_pad: f32 = if is_compact { lane_pad } else { next_right_pad };
+            let next_inner_pad: Edges = Edges::new(0.0, next_right_pad, 0.0, next_left_pad);
             let vp_mode_now: WorkspaceViewportMode =
                 AgentClientState::classify_viewport(vp_now.get_width());
             let (next_hdr_h, _, _, _): (f32, Edges, f32, f32) =

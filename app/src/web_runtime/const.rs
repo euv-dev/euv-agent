@@ -72,41 +72,17 @@ pub(crate) const WEB_EXPORT_EXT_JSON: &str = "json";
 #[cfg(any(test, all(target_arch = "wasm32", not(feature = "guest-wasm"))))]
 pub(crate) const WEB_EXPORT_FALLBACK_SLUG: &str = "session";
 
-/// MIME prefix matching browser image attachments encoded as base64 multimodal blocks.
-#[cfg(any(test, all(target_arch = "wasm32", not(feature = "guest-wasm"))))]
-pub(crate) const WEB_MIME_PREFIX_IMAGE: &str = "image/";
-
 /// Default MIME type assigned to plain-text and source-code browser file attachments.
 #[cfg(any(test, all(target_arch = "wasm32", not(feature = "guest-wasm"))))]
 pub(crate) const WEB_ATTACHMENT_MIME_TEXT_PLAIN: &str = "text/plain";
 
 /// Default MIME type assigned to JPEG vision captures encoded from HTML5 `<canvas>`.
-#[cfg(any(test, all(target_arch = "wasm32", not(feature = "guest-wasm"))))]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_MIME_IMAGE_JPEG: &str = "image/jpeg";
-
-/// Default MIME type assigned to PNG image attachments inferred by filename extension.
-#[cfg(any(test, all(target_arch = "wasm32", not(feature = "guest-wasm"))))]
-pub(crate) const WEB_MIME_IMAGE_PNG: &str = "image/png";
-
-/// Default MIME type assigned to WebP image attachments inferred by filename extension.
-#[cfg(any(test, all(target_arch = "wasm32", not(feature = "guest-wasm"))))]
-pub(crate) const WEB_MIME_IMAGE_WEBP: &str = "image/webp";
-
-/// Default MIME type assigned to GIF image attachments inferred by filename extension.
-#[cfg(any(test, all(target_arch = "wasm32", not(feature = "guest-wasm"))))]
-pub(crate) const WEB_MIME_IMAGE_GIF: &str = "image/gif";
 
 /// Default MIME type assigned to unrecognized binary browser attachments.
 #[cfg(any(test, all(target_arch = "wasm32", not(feature = "guest-wasm"))))]
 pub(crate) const WEB_MIME_OCTET_STREAM: &str = "application/octet-stream";
-
-/// Lowercase image file extensions inferred when browser `File.type` is empty.
-#[cfg(any(test, all(target_arch = "wasm32", not(feature = "guest-wasm"))))]
-pub(crate) const WEB_IMAGE_EXT_JPEG: &str = "jpeg";
-
-/// Lowercase WebP image extension inferred when browser `File.type` is empty.
-#[cfg(any(test, all(target_arch = "wasm32", not(feature = "guest-wasm"))))]
-pub(crate) const WEB_IMAGE_EXT_WEBP: &str = "webp";
 
 /// JavaScript property name for `video.srcObject`.
 #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]

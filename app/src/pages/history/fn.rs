@@ -1478,10 +1478,16 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
         Flex::Shrink(FlexFactor::One)
         Layout::Overflow(Overflow::Scroll)
     };
+    let hist_right_gutter: f32 = if state.active_device_platform().is_mobile() {
+        0.0
+    } else {
+        DESKTOP_SCROLLBAR_GUTTER_PX
+    };
     let nav_rows_host_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Column)
         Space::Gap(Length::Number(2.0))
+        Space::Padding(Edges::new(0.0, hist_right_gutter, 0.0, 0.0))
         Flex::Shrink(FlexFactor::None)
     };
     let mut nav_scroll_node: NodeId = NodeId::default();
@@ -2404,6 +2410,7 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
     let pane_inner_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Column)
+        Space::Padding(Edges::new(0.0, hist_right_gutter, 0.0, 0.0))
         Flex::Shrink(FlexFactor::None)
     };
     let pane_scroll_style: Style = style! {

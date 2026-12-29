@@ -90,6 +90,13 @@ use std::{
         atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering},
     },
 };
+#[cfg(target_os = "windows")]
+use std::{ffi::c_void, ptr::null_mut};
+#[cfg(target_os = "macos")]
+use std::{
+    ffi::{CStr, c_char, c_void},
+    mem::transmute,
+};
 #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 use wasm_bindgen::{JsCast, JsValue, closure::Closure, prelude::wasm_bindgen};
 #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
@@ -99,12 +106,13 @@ use web_sys::{
     AbortController, AnalyserNode, AudioBuffer, AudioBufferSourceNode, AudioContext,
     AudioContextState, AudioDestinationNode, AudioNode, AudioScheduledSourceNode, Blob,
     BlobPropertyBag, CanvasRenderingContext2d, CloseEvent, Document, DomRect, Element, ErrorEvent,
-    EventTarget, FileList, FileReader, Headers, HtmlAnchorElement, HtmlCanvasElement, HtmlElement,
-    HtmlInputElement, HtmlVideoElement, ImageData, KeyboardEvent, MediaDevices, MediaQueryList,
-    MediaStream, MediaStreamAudioSourceNode, MediaStreamConstraints, MediaStreamTrack,
-    MessageEvent, MouseEvent, Navigator, Node, Performance, ReadableStreamDefaultReader, Request,
-    RequestInit, RequestMode, Response, SpeechSynthesis, SpeechSynthesisUtterance,
-    SpeechSynthesisVoice, Storage, Url, WebSocket, WheelEvent, Window, window,
+    EventTarget, File, FileList, FileReader, Headers, HtmlAnchorElement, HtmlCanvasElement,
+    HtmlElement, HtmlInputElement, HtmlVideoElement, ImageData, KeyboardEvent, MediaDevices,
+    MediaQueryList, MediaStream, MediaStreamAudioSourceNode, MediaStreamConstraints,
+    MediaStreamTrack, MessageEvent, MouseEvent, Navigator, Node, Performance,
+    ReadableStreamDefaultReader, Request, RequestInit, RequestMode, Response, SpeechSynthesis,
+    SpeechSynthesisUtterance, SpeechSynthesisVoice, Storage, Url, WebSocket, WheelEvent, Window,
+    window,
 };
 use {
     euv::*,

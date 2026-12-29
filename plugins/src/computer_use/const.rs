@@ -124,12 +124,26 @@ pub const CU_ZOOM_MAX_EDGE_PX: u32 = 2048;
 /// Machine-readable status string emitted when a 3-boundary safety escalation pauses an action.
 pub const CU_STATUS_REQUIRES_CONFIRMATION: &str = "requires_confirmation";
 
+/// macOS System Settings deep link opening Accessibility / Device Control permissions.
+pub const CU_MACOS_URL_ACCESSIBILITY: &str =
+    "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
+
+/// macOS System Settings deep link opening Screen & System Audio Recording permissions.
+pub const CU_MACOS_URL_SCREEN_CAPTURE: &str =
+    "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture";
+
+/// Minimum macOS major version requiring Screen Recording permission for `xa11y` window content reads.
+pub const CU_MACOS_MIN_SCREEN_REC_MAJOR: u32 = 26;
+
 pub(crate) const CU_SUBCMD_APPS: &str = "apps";
 pub(crate) const CU_SUBCMD_STATUS: &str = "status";
 pub(crate) const CU_SUBCMD_TREE: &str = "tree";
 pub(crate) const CU_SUBCMD_FIND: &str = "find";
 pub(crate) const CU_SUBCMD_ACT: &str = "act";
-
+pub(crate) const CU_SUBCMD_GRANT: &str = "grant";
+pub(crate) const CU_SUBCMD_PERMISSIONS: &str = "permissions";
+#[cfg(any(test, target_os = "macos", target_os = "windows", target_os = "linux"))]
+pub(crate) const CU_MAX_SUGGESTED_APPS: usize = 12;
 pub(crate) const CU_JSON_KEY_APP_NAME: &str = "app_name";
 pub(crate) const CU_JSON_KEY_PID: &str = "pid";
 pub(crate) const CU_JSON_KEY_SELECTOR: &str = "selector";
@@ -150,7 +164,6 @@ pub(crate) const CU_JSON_KEY_FRAME_WIDTH: &str = "frame_width";
 pub(crate) const CU_JSON_KEY_FRAME_HEIGHT: &str = "frame_height";
 pub(crate) const CU_JSON_KEY_SCALE: &str = "scale";
 pub(crate) const CU_JSON_KEY_CONFIRMED: &str = "confirmed";
-
 pub(crate) const CU_ACT_PRESS: &str = "press";
 pub(crate) const CU_ACT_CLICK: &str = "click";
 pub(crate) const CU_ACT_FOCUS: &str = "focus";
@@ -176,7 +189,6 @@ pub(crate) const CU_BACKEND_LINUX: &str = "Linux AT-SPI2 (xa11y)";
 #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
 pub(crate) const CU_BACKEND_UNSUPPORTED: &str =
     "Desktop Accessibility Required (non-desktop target)";
-
 pub(crate) const CU_METRIC_TITLE: &str = "Accessibility Computer Use";
 pub(crate) const CU_LABEL_BACKEND: &str = "A11y Backend";
 pub(crate) const CU_LABEL_APPS: &str = "Accessible Apps";
@@ -186,7 +198,6 @@ pub(crate) const CU_DELTA_NATIVE_TREE: &str = "Zero Screenshots";
 pub(crate) const CU_DELTA_LIVE: &str = "OS Tree";
 pub(crate) const CU_DELTA_BOUNDED: &str = "Bounded";
 pub(crate) const CU_VALUE_NO_SCREENSHOT: &str = "A11y Tree Only";
-
 pub(crate) const CU_TABLE_APPS_TITLE: &str = "Running Accessible Applications";
 pub(crate) const CU_TABLE_NODES_TITLE: &str = "Accessibility Elements";
 pub(crate) const CU_COL_APP: &str = "Application";
@@ -274,11 +285,15 @@ pub(crate) const CU_BOUNDARY_REASON_IRREVERSIBLE: &str =
     "Target crosses irreversible submit or delete boundary; explicit user confirmation required.";
 pub(crate) const CU_STEP_OK_MSG: &str = "Executed.";
 #[cfg(target_os = "macos")]
-pub(crate) const CU_MACOS_PERM_HINT: &str = "Permission denied: macOS Accessibility trust is not active for this process. Open System Settings -> Privacy & Security -> Accessibility and enable Euv Agent (or the terminal/launcher hosting it). If it is already toggled ON after reinstalling or updating, remove the stale entry with '-' and re-add it with '+', then retry.";
+pub(crate) const CU_MACOS_STALE_GRANT_TIP: &str = "If Euv Agent is already toggled ON after an update or reinstall, remove the stale entry with '-' and re-add Euv Agent with '+', then retry.";
 #[cfg(target_os = "macos")]
-pub(crate) const CU_MACOS_SCREEN_REC_HINT: &str = "Permission denied: macOS Screen Recording trust is required by this action. Open System Settings -> Privacy & Security -> Screen Recording and enable Euv Agent (or the terminal/launcher hosting it), then restart and retry.";
+pub(crate) const CU_MACOS_SCREEN_REC_RESTART_TIP: &str = "After enabling Euv Agent in Screen & System Audio Recording, quit and reopen Euv Agent so macOS refreshes the grant.";
+#[cfg(target_os = "macos")]
+pub(crate) const CU_MACOS_SYSCTL_OS_VERSION: &[u8] = b"kern.osproductversion\0";
 #[cfg(target_os = "macos")]
 pub(crate) const CU_ERR_MARKER_SCREEN_REC: &str = "screen recording";
+#[cfg(target_os = "macos")]
+pub(crate) const CU_ERR_MARKER_SCREEN_AUDIO: &str = "screen & system audio recording";
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub(crate) const CU_ERR_CTX_LIST_APPS: &str = "Could not list accessible apps";
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
@@ -289,3 +304,10 @@ pub(crate) const CU_ERR_CTX_FIND_ELEMENTS: &str = "Could not query accessibility
 pub(crate) const CU_ERR_CTX_ACTION: &str = "Could not execute accessibility action";
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub(crate) const CU_ERR_CTX_FOREGROUND: &str = "Could not resolve foreground app";
+pub(crate) const CU_ROLE_PREFIX_AX: &str = "ax";
+pub(crate) const CU_MISSING_A11Y_MACOS27: &str =
+    "Accessibility (Privacy & Security -> Device Control and Data Access)";
+pub(crate) const CU_MISSING_A11Y_LEGACY: &str =
+    "Accessibility (Privacy & Security -> Accessibility)";
+pub(crate) const CU_MISSING_SCREEN_REC: &str = "Screen Recording (Privacy & Security -> Screen & System Audio Recording, then restart Euv Agent)";
+pub(crate) const CU_MISSING_JOIN_SEP: &str = "; ";

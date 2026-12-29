@@ -401,6 +401,65 @@ impl LlmMediaAttachment {
             && !self.get_base64_data().trim().is_empty()
     }
 
+    /// Returns `true` when this attachment carries a video MIME type (`video/*`).
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` for video attachments.
+    #[must_use]
+    pub fn is_video(&self) -> bool {
+        self.get_mime_type()
+            .trim()
+            .to_ascii_lowercase()
+            .starts_with(MEDIA_MIME_VIDEO_PREFIX)
+    }
+
+    /// Returns `true` when this attachment carries an audio MIME type (`audio/*`).
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` for audio attachments.
+    #[must_use]
+    pub fn is_audio(&self) -> bool {
+        self.get_mime_type()
+            .trim()
+            .to_ascii_lowercase()
+            .starts_with(MEDIA_MIME_AUDIO_PREFIX)
+    }
+
+    /// Returns `true` when this attachment carries a PDF MIME type (`application/pdf`).
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` for PDF attachments.
+    #[must_use]
+    pub fn is_pdf(&self) -> bool {
+        self.get_mime_type()
+            .trim()
+            .eq_ignore_ascii_case(MEDIA_MIME_PDF)
+    }
+
+    /// Returns a compact uppercase media kind badge (`IMG`, `VID`, `AUD`, `PDF`, or `FILE`) for attachment pills.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Compact media type badge label.
+    #[must_use]
+    pub fn media_badge_label(&self) -> &'static str {
+        let lower: String = self.get_mime_type().trim().to_ascii_lowercase();
+        if lower.starts_with(MEDIA_MIME_IMAGE_PREFIX) {
+            MEDIA_BADGE_IMG
+        } else if lower.starts_with(MEDIA_MIME_VIDEO_PREFIX) {
+            MEDIA_BADGE_VID
+        } else if lower.starts_with(MEDIA_MIME_AUDIO_PREFIX) {
+            MEDIA_BADGE_AUD
+        } else if lower == MEDIA_MIME_PDF {
+            MEDIA_BADGE_PDF
+        } else {
+            MEDIA_BADGE_FILE
+        }
+    }
+
     /// Formats a `data:<mime>;base64,<payload>` URI for OpenAI-compatible multimodal image blocks.
     ///
     /// # Returns
