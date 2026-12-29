@@ -1578,27 +1578,27 @@ pub(crate) const LINUX_TOOL_WL_PASTE: &str = "wl-paste";
 pub(crate) const LINUX_TOOL_XCLIP: &str = "xclip";
 
 /// CLI flag listing advertised Wayland clipboard MIME targets.
-#[cfg(target_os = "linux")]
+#[cfg(any(all(test, unix), target_os = "linux"))]
 pub(crate) const LINUX_ARG_LIST_TYPES: &str = "--list-types";
 
 /// CLI flag selecting an explicit clipboard MIME target.
-#[cfg(target_os = "linux")]
+#[cfg(any(all(test, unix), target_os = "linux"))]
 pub(crate) const LINUX_ARG_TYPE_FLAG: &str = "-t";
 
 /// CLI flag selecting an X11 clipboard buffer.
-#[cfg(target_os = "linux")]
+#[cfg(any(all(test, unix), target_os = "linux"))]
 pub(crate) const LINUX_ARG_SELECTION: &str = "-selection";
 
 /// X11 clipboard selection name.
-#[cfg(target_os = "linux")]
+#[cfg(any(all(test, unix), target_os = "linux"))]
 pub(crate) const LINUX_ARG_CLIPBOARD: &str = "clipboard";
 
 /// X11 MIME target query token.
-#[cfg(target_os = "linux")]
+#[cfg(any(all(test, unix), target_os = "linux"))]
 pub(crate) const LINUX_ARG_TARGETS: &str = "TARGETS";
 
 /// X11 output flag for `xclip`.
-#[cfg(target_os = "linux")]
+#[cfg(any(all(test, unix), target_os = "linux"))]
 pub(crate) const LINUX_ARG_OUT_FLAG: &str = "-o";
 
 /// Standard freedesktop MIME type for copied file URI lists.

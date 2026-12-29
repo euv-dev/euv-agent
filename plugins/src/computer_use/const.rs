@@ -284,15 +284,15 @@ pub(crate) const CU_BOUNDARY_REASON_PAYMENT: &str =
 pub(crate) const CU_BOUNDARY_REASON_IRREVERSIBLE: &str =
     "Target crosses irreversible submit or delete boundary; explicit user confirmation required.";
 pub(crate) const CU_STEP_OK_MSG: &str = "Executed.";
-#[cfg(any(test, target_os = "macos"))]
+#[cfg(target_os = "macos")]
 pub(crate) const CU_MACOS_STALE_GRANT_TIP: &str = "If Euv Agent is already toggled ON after an update or reinstall, remove the stale entry with '-' and re-add Euv Agent with '+', then retry.";
-#[cfg(any(test, target_os = "macos"))]
+#[cfg(target_os = "macos")]
 pub(crate) const CU_MACOS_SCREEN_REC_RESTART_TIP: &str = "After enabling Euv Agent in Screen & System Audio Recording, quit and reopen Euv Agent so macOS refreshes the grant.";
 #[cfg(target_os = "macos")]
 pub(crate) const CU_MACOS_SYSCTL_OS_VERSION: &[u8] = b"kern.osproductversion\0";
-#[cfg(any(test, target_os = "macos"))]
+#[cfg(target_os = "macos")]
 pub(crate) const CU_ERR_MARKER_SCREEN_REC: &str = "screen recording";
-#[cfg(any(test, target_os = "macos"))]
+#[cfg(target_os = "macos")]
 pub(crate) const CU_ERR_MARKER_SCREEN_AUDIO: &str = "screen & system audio recording";
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub(crate) const CU_ERR_CTX_LIST_APPS: &str = "Could not list accessible apps";

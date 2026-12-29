@@ -633,3 +633,59 @@ fn macos_clipboard_reader_extracts_filenames_file_url_png_jpeg_and_tiff_from_uni
         msg0_void(pb, sel_release);
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn linux_clipboard_reader_exercises_wl_paste_and_xclip_fallback() {
+    let dir: PathBuf = make_app_temp_dir("linux-clip-bins");
+    let wl_uri: PathBuf = dir.join("wl_uri.sh");
+    let wl_txt: PathBuf = dir.join("wl_txt.sh");
+    let xclip_png: PathBuf = dir.join("xclip_png.sh");
+    let missing: PathBuf = dir.join("nonexistent-clipboard-bin");
+    fs::write(
+        &wl_uri,
+        "#!/bin/sh\nif [ \"$1\" = \"--list-types\" ]; then printf 'text/uri-list\\ntext/plain\\n'; else printf 'file:///tmp/way%%20clip.mp4\\n'; fi\n",
+    )
+    .unwrap();
+    fs::write(
+        &wl_txt,
+        "#!/bin/sh\nif [ \"$1\" = \"--list-types\" ]; then printf 'text/plain\\n'; fi\n",
+    )
+    .unwrap();
+    fs::write(
+        &xclip_png,
+        "#!/bin/sh\nfor a in \"$@\"; do if [ \"$a\" = \"TARGETS\" ]; then printf 'image/png\\n'; exit 0; fi; done\nprintf '\\211PNG'\n",
+    )
+    .unwrap();
+    for script in [&wl_uri, &wl_txt, &xclip_png] {
+        let mut perms: fs::Permissions = fs::metadata(script).unwrap().permissions();
+        perms.set_mode(0o755);
+        fs::set_permissions(script, perms).unwrap();
+    }
+    let wl_uri_s: String = wl_uri.to_string_lossy().into_owned();
+    let wl_txt_s: String = wl_txt.to_string_lossy().into_owned();
+    let xclip_png_s: String = xclip_png.to_string_lossy().into_owned();
+    let missing_s: String = missing.to_string_lossy().into_owned();
+
+    assert_eq!(
+        read_linux_clipboard_media_with_bins(&wl_uri_s, &xclip_png_s),
+        NativeClipboardMedia::Files(vec![PathBuf::from("/tmp/way clip.mp4")])
+    );
+    assert_eq!(
+        read_linux_clipboard_media_with_bins(&wl_txt_s, &xclip_png_s),
+        NativeClipboardMedia::None
+    );
+    assert_eq!(
+        read_linux_clipboard_media_with_bins(&missing_s, &xclip_png_s),
+        NativeClipboardMedia::Binary {
+            filename: "pasted-image.png".to_string(),
+            mime_type: "image/png".to_string(),
+            bytes: vec![0x89, b'P', b'N', b'G'],
+        }
+    );
+    assert_eq!(
+        read_linux_clipboard_media_with_bins(&missing_s, &missing_s),
+        NativeClipboardMedia::None
+    );
+    let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
+}

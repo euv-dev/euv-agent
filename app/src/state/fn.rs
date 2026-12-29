@@ -2852,21 +2852,30 @@ pub(crate) fn decode_linux_clipboard_payload(
     }
 }
 
-/// Reads copied files or raw image payloads from Wayland (`wl-paste`) or X11 (`xclip`) clipboards on Linux.
+/// Reads copied files or raw image payloads via caller-supplied `wl-paste` and `xclip` binary paths.
+///
+/// # Arguments
+///
+/// - `&str` - Wayland `wl-paste` executable name or path.
+/// - `&str` - X11 `xclip` executable name or path.
 ///
 /// # Returns
 ///
 /// - `NativeClipboardMedia` - Extracted file list, binary image payload, or `NativeClipboardMedia::None`.
-#[cfg(target_os = "linux")]
-fn read_linux_clipboard_media() -> NativeClipboardMedia {
-    if let Ok(list_out) = Command::new(LINUX_TOOL_WL_PASTE)
+#[cfg(any(all(test, unix), target_os = "linux"))]
+#[must_use]
+pub(crate) fn read_linux_clipboard_media_with_bins(
+    wl_paste_bin: &str,
+    xclip_bin: &str,
+) -> NativeClipboardMedia {
+    if let Ok(list_out) = Command::new(wl_paste_bin)
         .arg(LINUX_ARG_LIST_TYPES)
         .output()
         && list_out.status.success()
     {
         let targets: String = String::from_utf8_lossy(&list_out.stdout).into_owned();
         if let Some((mime, name)) = select_linux_clipboard_mime_and_name(&targets)
-            && let Ok(out) = Command::new(LINUX_TOOL_WL_PASTE)
+            && let Ok(out) = Command::new(wl_paste_bin)
                 .arg(LINUX_ARG_TYPE_FLAG)
                 .arg(mime)
                 .output()
@@ -2876,7 +2885,7 @@ fn read_linux_clipboard_media() -> NativeClipboardMedia {
         }
         return NativeClipboardMedia::None;
     }
-    if let Ok(list_out) = Command::new(LINUX_TOOL_XCLIP)
+    if let Ok(list_out) = Command::new(xclip_bin)
         .args([
             LINUX_ARG_SELECTION,
             LINUX_ARG_CLIPBOARD,
@@ -2889,7 +2898,7 @@ fn read_linux_clipboard_media() -> NativeClipboardMedia {
     {
         let targets: String = String::from_utf8_lossy(&list_out.stdout).into_owned();
         if let Some((mime, name)) = select_linux_clipboard_mime_and_name(&targets)
-            && let Ok(out) = Command::new(LINUX_TOOL_XCLIP)
+            && let Ok(out) = Command::new(xclip_bin)
                 .args([
                     LINUX_ARG_SELECTION,
                     LINUX_ARG_CLIPBOARD,
@@ -2904,6 +2913,16 @@ fn read_linux_clipboard_media() -> NativeClipboardMedia {
         }
     }
     NativeClipboardMedia::None
+}
+
+/// Reads copied files or raw image payloads from Wayland (`wl-paste`) or X11 (`xclip`) clipboards on Linux.
+///
+/// # Returns
+///
+/// - `NativeClipboardMedia` - Extracted file list, binary image payload, or `NativeClipboardMedia::None`.
+#[cfg(target_os = "linux")]
+fn read_linux_clipboard_media() -> NativeClipboardMedia {
+    read_linux_clipboard_media_with_bins(LINUX_TOOL_WL_PASTE, LINUX_TOOL_XCLIP)
 }
 
 /// Reads copied files, images, videos, or media items from the native desktop OS clipboard when available.
