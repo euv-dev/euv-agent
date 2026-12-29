@@ -923,7 +923,7 @@ pub(crate) fn render_terminal_panel(state: &AgentClientState, tokens: ThemeToken
     let approval_wrap_style: Style = style! {
         Flex::Grow(FlexFactor::One)
         Flex::Shrink(FlexFactor::One)
-        Flex::Basis(Length::Number(150.0))
+        Flex::Basis(Length::Number(216.0))
         Width::Min(Length::Number(0.0))
         Width::Max(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Column)
@@ -970,8 +970,9 @@ pub(crate) fn render_terminal_panel(state: &AgentClientState, tokens: ThemeToken
     let policy_right_style: Style = style! {
         Flex::Grow(FlexFactor::One)
         Flex::Shrink(FlexFactor::One)
-        Flex::Basis(Length::Number(180.0))
+        Flex::Basis(Length::Number(224.0))
         Width::Min(Length::Number(0.0))
+        Width::Max(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Row)
         Flex::Wrap(FlexWrap::Wrap)
         Flex::AlignItems(AlignItems::Center)

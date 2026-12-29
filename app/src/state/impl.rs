@@ -395,9 +395,10 @@ impl AgentClientState {
             }
             #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
             {
-                let (b, v): (ClientConfigBundle, SecretVaultStore) =
-                    AgentConfigStore::load_bundle(&client_config_path);
-                (b, v, user_home.is_some(), false, None)
+                let kv: KeyValueStore = guest_kv_store();
+                let (b, v): (ClientConfigBundle, SecretVaultStore) = load_bundle_from_kv(&kv);
+                let has_saved: bool = kv.get(GUEST_KV_KEY_BUNDLE).is_some();
+                (b, v, has_saved, false, None)
             }
             #[cfg(not(target_arch = "wasm32"))]
             {
@@ -653,7 +654,8 @@ impl AgentClientState {
             }
             #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
             {
-                Vec::new()
+                let kv: KeyValueStore = guest_kv_store();
+                load_paired_pcs_from_kv(&kv).get_peers().clone()
             }
             #[cfg(not(target_arch = "wasm32"))]
             {
@@ -906,10 +908,11 @@ impl AgentClientState {
         let _: &mut GuestRuntimeConfig = guest_cfg.set_auto_rollback(false);
         let guest_hot_swap: GuestHotSwapManagerSlot = Rc::new(RefCell::new(
             GuestHotSwapManager::new(guest_cfg)
-                .with_persistence(GuestPersistenceStore::new(initial_updater_dir)),
+                .with_persistence(GuestPersistenceStore::new(initial_updater_dir.clone())),
         ));
         let mut release_ctrl: ReleaseUpdateController =
             ReleaseUpdateController::new(AGENT_RELEASE_REPO_SLUG.to_string(), release_version);
+        release_ctrl.set_download_dir(initial_updater_dir);
         release_ctrl.set_notification_target(AGENT_DEEP_LINK_UPDATES.to_string());
         release_ctrl.bind_guest_hot_swap(Rc::clone(&guest_hot_swap));
         let release_update_snapshot: Signal<ReleaseUpdateSnapshot> =
@@ -1353,6 +1356,10 @@ impl AgentClientState {
             hot_update_status: Signal::new(HOT_UPDATE_STATUS_IDLE.to_string()),
             hot_update_explicitly_disconnected: Rc::new(Cell::new(false)),
             hot_update_last_notified_seq: Rc::new(Cell::new(0)),
+            hot_update_seen_sse_live: Rc::new(Cell::new(false)),
+            guest_active_llm_streams: Rc::new(RefCell::new(BTreeMap::new())),
+            guest_pending_http_probes: Rc::new(RefCell::new(BTreeMap::new())),
+            guest_storage_hydrated: Rc::new(Cell::new(config_loaded_from_disk)),
         };
         client.set_release_update_download_dir(resolve_agent_updates_dir(
             &client.active_persistent_data_dir(),
@@ -4223,7 +4230,7 @@ impl AgentClientState {
         }
         #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
         {
-            let _: ModelProviderProfile = profile;
+            self.start_guest_http_model_probe(&profile, false);
         }
     }
 
@@ -4255,7 +4262,7 @@ impl AgentClientState {
         }
         #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
         {
-            let _: ModelProviderProfile = profile;
+            self.start_guest_http_model_probe(&profile, true);
         }
     }
 
@@ -4357,7 +4364,11 @@ impl AgentClientState {
         }
         #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
         {
-            false
+            let Self {
+                guest_active_llm_streams,
+                ..
+            } = self;
+            !guest_active_llm_streams.borrow().is_empty()
         }
     }
 
@@ -4586,6 +4597,22 @@ impl AgentClientState {
         if self.poll_signal_mesh_events() {
             changed = true;
         }
+        let resumed_updater_snap: Option<ReleaseUpdateSnapshot> = {
+            let Self {
+                release_updater, ..
+            } = self;
+            release_updater
+                .try_borrow_mut()
+                .ok()
+                .and_then(|mut ctrl: RefMut<'_, ReleaseUpdateController>| ctrl.on_foreground())
+        };
+        if let Some(snap) = resumed_updater_snap {
+            let _: bool = self.get_release_update_snapshot().set(snap);
+            changed = true;
+        }
+        if self.poll_release_updater() {
+            changed = true;
+        }
         if self.get_peer_connection().get_untracked().get_connected()
             && self.poll_remote_events() > 0
         {
@@ -4619,10 +4646,21 @@ impl AgentClientState {
             } = self;
             active_thread_runs.borrow().contains_key(thread_id)
         }
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
         {
             let _: &str = thread_id;
             false
+        }
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        {
+            let Self {
+                guest_active_llm_streams,
+                ..
+            } = self;
+            guest_active_llm_streams
+                .borrow()
+                .values()
+                .any(|s: &GuestActiveLlmStream| s.thread_id.as_str() == thread_id)
         }
     }
 
@@ -5008,7 +5046,31 @@ impl AgentClientState {
         }
         #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
         {
-            let _: &str = thread_id;
+            let removed_ids: Vec<u64> = {
+                let Self {
+                    guest_active_llm_streams,
+                    ..
+                } = self;
+                let mut map: RefMut<'_, BTreeMap<u64, GuestActiveLlmStream>> =
+                    guest_active_llm_streams.borrow_mut();
+                let ids: Vec<u64> = map
+                    .iter()
+                    .filter(|(_, s): &(&u64, &GuestActiveLlmStream)| {
+                        s.thread_id.as_str() == thread_id
+                    })
+                    .map(|(id, _): (&u64, &GuestActiveLlmStream)| *id)
+                    .collect();
+                for req_id in ids.iter() {
+                    let _: Option<GuestActiveLlmStream> = map.remove(req_id);
+                }
+                ids
+            };
+            for req_id in removed_ids {
+                GuestSdkHost::host_http_cancel(req_id);
+                if self.get_active_llm_stream_handle().get_untracked() == req_id {
+                    let _: bool = self.get_active_llm_stream_handle().set_if_changed(0);
+                }
+            }
         }
         next_gen
     }
@@ -5660,7 +5722,38 @@ impl AgentClientState {
             })
         };
         #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
-        let extracted: Option<CancelledRunPayload> = None;
+        let extracted: Option<CancelledRunPayload> = {
+            let removed_stream: Option<GuestActiveLlmStream> = {
+                let Self {
+                    guest_active_llm_streams,
+                    ..
+                } = self;
+                let mut map: RefMut<'_, BTreeMap<u64, GuestActiveLlmStream>> =
+                    guest_active_llm_streams.borrow_mut();
+                let target_id: Option<u64> = map
+                    .iter()
+                    .find(|(_, s): &(&u64, &GuestActiveLlmStream)| {
+                        s.thread_id.as_str() == thread_id
+                    })
+                    .map(|(id, _): (&u64, &GuestActiveLlmStream)| *id);
+                target_id.and_then(|req_id: u64| map.remove(&req_id))
+            };
+            removed_stream.map(|stream: GuestActiveLlmStream| {
+                GuestSdkHost::host_http_cancel(stream.request_id);
+                if self.get_active_llm_stream_handle().get_untracked() == stream.request_id {
+                    let _: bool = self.get_active_llm_stream_handle().set_if_changed(0);
+                }
+                (
+                    (
+                        stream.author,
+                        stream.streaming_text,
+                        stream.streaming_reasoning,
+                    ),
+                    (Vec::new(), Vec::new(), Vec::new()),
+                    false,
+                )
+            })
+        };
         let Some((text_parts, (mut call_records, dynamic_blocks, timeline), voice_call_bound)) =
             extracted
         else {
@@ -5867,15 +5960,53 @@ impl AgentClientState {
             Vec<DynamicUiBlock>,
             Vec<ChatTimelineSegment>,
             bool,
-        ) = (
-            self.get_streaming_msg_author().get_untracked(),
-            self.get_streaming_msg_content().get_untracked(),
-            self.get_streaming_reasoning_content().get_untracked(),
-            self.get_streaming_call_records().get_untracked(),
-            self.get_streaming_dynamic_blocks().get_untracked(),
-            self.get_streaming_timeline().get_untracked(),
-            false,
-        );
+        ) = {
+            let removed_stream: Option<GuestActiveLlmStream> = {
+                let Self {
+                    guest_active_llm_streams,
+                    ..
+                } = self;
+                let mut map: RefMut<'_, BTreeMap<u64, GuestActiveLlmStream>> =
+                    guest_active_llm_streams.borrow_mut();
+                let target_id: Option<u64> = map
+                    .iter()
+                    .find(|(_, s): &(&u64, &GuestActiveLlmStream)| {
+                        s.thread_id.as_str() == active_id.as_str()
+                    })
+                    .map(|(id, _): (&u64, &GuestActiveLlmStream)| *id);
+                target_id.and_then(|req_id: u64| map.remove(&req_id))
+            };
+            if let Some(stream) = removed_stream {
+                GuestSdkHost::host_http_cancel(stream.request_id);
+                if self.get_active_llm_stream_handle().get_untracked() == stream.request_id {
+                    let _: bool = self.get_active_llm_stream_handle().set_if_changed(0);
+                }
+                (
+                    stream.author,
+                    stream.streaming_text,
+                    stream.streaming_reasoning,
+                    Vec::new(),
+                    Vec::new(),
+                    Vec::new(),
+                    false,
+                )
+            } else {
+                let live_handle: u64 = self.get_active_llm_stream_handle().get_untracked();
+                if live_handle != 0 {
+                    GuestSdkHost::host_http_cancel(live_handle);
+                    let _: bool = self.get_active_llm_stream_handle().set_if_changed(0);
+                }
+                (
+                    self.get_streaming_msg_author().get_untracked(),
+                    self.get_streaming_msg_content().get_untracked(),
+                    self.get_streaming_reasoning_content().get_untracked(),
+                    self.get_streaming_call_records().get_untracked(),
+                    self.get_streaming_dynamic_blocks().get_untracked(),
+                    self.get_streaming_timeline().get_untracked(),
+                    false,
+                )
+            }
+        };
         Self::mark_in_flight_calls_cancelled(&mut live_call_records);
         let mut active_records: Vec<AgentCallRecord> =
             self.get_thread_call_records().get_untracked();
@@ -5996,7 +6127,17 @@ impl AgentClientState {
         }
         #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
         {
-            0
+            let active_id: String = self.get_active_thread_id().get_untracked();
+            let Self {
+                guest_active_llm_streams,
+                ..
+            } = self;
+            guest_active_llm_streams
+                .borrow()
+                .values()
+                .find(|s: &&GuestActiveLlmStream| s.thread_id.as_str() == active_id.as_str())
+                .map(|s: &GuestActiveLlmStream| current_epoch_ms().saturating_sub(s.started_at_ms))
+                .unwrap_or(0)
         }
     }
 
@@ -11412,8 +11553,9 @@ impl AgentClientState {
             }
             #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
             {
-                let _: (&Path, &PairedPcStore) = (paired_path.as_path(), &store);
-                Ok(())
+                let _: &Path = paired_path.as_path();
+                let kv: KeyValueStore = guest_kv_store();
+                save_paired_pcs_to_kv(&kv, &store)
             }
             #[cfg(not(target_arch = "wasm32"))]
             {
@@ -14383,8 +14525,36 @@ impl AgentClientState {
         }
         #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
         {
-            let _: (&str, ModelProviderProfile, Vec<LlmChatMessage>, Vec<String>) =
-                (thread_id, profile, llm_history, carry_queued_prompts);
+            let _: Vec<String> = carry_queued_prompts;
+            let _: u64 = self.bump_llm_generation_and_cancel_thread(thread_id);
+            let resolved_key: String = ProviderStepResponse::resolve_profile_api_key(&profile);
+            match Self::build_guest_llm_http_request(&profile, &resolved_key, &llm_history, &[]) {
+                Ok((url, req_bytes)) => {
+                    let stream_id: u64 = GuestSdkHost::host_http_start(&req_bytes);
+                    if stream_id == 0 {
+                        let _: String = self.append_message_to_thread_returning_id(
+                            thread_id,
+                            ChatRole::Assistant,
+                            CHAT_AUTHOR_CLIENT,
+                            (GUEST_ERR_HOST_HTTP_UNAVAILABLE.to_string(), String::new()),
+                            Vec::new(),
+                            None,
+                        );
+                    } else {
+                        self.register_guest_llm_stream(stream_id, thread_id, &profile, url);
+                    }
+                }
+                Err(err_msg) => {
+                    let _: String = self.append_message_to_thread_returning_id(
+                        thread_id,
+                        ChatRole::Assistant,
+                        CHAT_AUTHOR_CLIENT,
+                        (err_msg, String::new()),
+                        Vec::new(),
+                        None,
+                    );
+                }
+            }
         }
     }
 
@@ -20127,6 +20297,14 @@ impl AgentClientState {
                 }
             }
         }
+        let reloaded_hot_url: String = reloaded_prefs
+            .get_hot_update_url()
+            .trim()
+            .trim_end_matches('/')
+            .to_string();
+        let _: bool = self
+            .get_hot_update_url_input()
+            .set_if_changed(reloaded_hot_url.clone());
         if old_data_dir != target_data_dir {
             self.set_release_update_download_dir(resolve_agent_updates_dir(&target_data_dir));
             let _: bool = self.restore_persisted_release_wasm();
@@ -20136,6 +20314,26 @@ impl AgentClientState {
                 );
             if !guest_active_or_staging {
                 let _: bool = self.restore_persisted_app_wasm();
+            }
+            {
+                let Self {
+                    hot_update_explicitly_disconnected,
+                    hot_update_last_notified_seq,
+                    hot_update_seen_sse_live,
+                    ..
+                } = self;
+                hot_update_explicitly_disconnected.set(false);
+                hot_update_last_notified_seq.set(0);
+                hot_update_seen_sse_live.set(false);
+            }
+            if !reloaded_hot_url.is_empty() {
+                let _: bool = self.connect_hot_update_target(
+                    &reloaded_hot_url,
+                    reloaded_prefs.get_hot_update_project(),
+                    reloaded_prefs.get_hot_update_channel(),
+                );
+            } else if resolve_hot_update_env_url().is_none() {
+                self.disconnect_hot_updates();
             }
         }
         self.refresh_active_thread_snapshots();
@@ -20194,7 +20392,8 @@ impl AgentClientState {
         }
         #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
         {
-            raw.to_string()
+            let kv: KeyValueStore = guest_kv_store();
+            resolve_secret_from_kv(&kv, raw)
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -20245,7 +20444,8 @@ impl AgentClientState {
             #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
             {
                 let _: &Path = cfg_path.as_path();
-                Ok((bundle.clone(), SecretVaultStore::default()))
+                let kv: KeyValueStore = guest_kv_store();
+                save_bundle_to_kv(&kv, &bundle)
             }
             #[cfg(not(target_arch = "wasm32"))]
             {
@@ -24977,6 +25177,13 @@ impl AgentClientState {
     ///
     /// - `bool` - `true` when a persisted dynamic `.wasm` update was verified and mounted.
     pub fn restore_persisted_release_wasm(&self) -> bool {
+        let full_app_busy_or_active: bool = self.is_guest_hot_swap_active()
+            || self.get_guest_hot_swap().try_borrow().is_ok_and(
+                |mgr: Ref<'_, GuestHotSwapManager>| mgr.is_staging() || mgr.has_staged_ready(),
+            );
+        if full_app_busy_or_active {
+            return false;
+        }
         let Self {
             release_updater,
             wasm_dynamic_manager,
@@ -25080,11 +25287,29 @@ impl AgentClientState {
         if let Some(hub) = hub_opt {
             let live_status: HotUpdateLiveStatus = hub.hot_update_status_signal().get_untracked();
             let active_seq: u64 = live_status.get_active_release_seq();
+            let last_err: &str = live_status.get_last_error().trim();
+            let sse_live: bool = live_status.get_sse_live();
+            let is_connected: bool = live_status.get_connected();
+            let server_url: &str = live_status.get_server_url().trim();
             let Self {
                 hot_update_last_notified_seq,
+                hot_update_seen_sse_live,
+                hot_update_explicitly_disconnected,
                 ..
             } = self;
-            if active_seq > hot_update_last_notified_seq.get() {
+            if sse_live {
+                hot_update_seen_sse_live.set(true);
+            }
+            if !last_err.is_empty() {
+                let err_text: String = format!("{HOT_UPDATE_STATUS_ERROR_PREFIX}{last_err}");
+                if self
+                    .get_hot_update_status()
+                    .set_if_changed(err_text.clone())
+                {
+                    self.push_log(LogLevel::Warn, LOG_SRC_HOT_UPDATE, err_text);
+                    changed = true;
+                }
+            } else if active_seq > hot_update_last_notified_seq.get() {
                 hot_update_last_notified_seq.set(active_seq);
                 let status_text: String =
                     format!("{HOT_UPDATE_STATUS_APPLIED_PREFIX}r{active_seq}");
@@ -25094,6 +25319,43 @@ impl AgentClientState {
                 self.show_clickable_notice(status_text.clone(), AGENT_DEEP_LINK_UPDATES);
                 self.push_log(LogLevel::Info, LOG_SRC_HOT_UPDATE, status_text);
                 changed = true;
+            } else if is_connected && sse_live {
+                let cur_status: String = self.get_hot_update_status().get_untracked();
+                if (cur_status.starts_with(HOT_UPDATE_STATUS_ERROR_PREFIX)
+                    || cur_status.starts_with(HOT_UPDATE_STATUS_DISCONNECTED_PREFIX)
+                    || cur_status == HOT_UPDATE_STATUS_DISCONNECTED
+                    || cur_status == HOT_UPDATE_STATUS_IDLE)
+                    && !server_url.is_empty()
+                {
+                    let recovered: String =
+                        format!("{HOT_UPDATE_STATUS_CONNECTED_PREFIX}{server_url}");
+                    if self.get_hot_update_status().set_if_changed(recovered) {
+                        changed = true;
+                    }
+                }
+            } else if is_connected && !sse_live && hot_update_seen_sse_live.get() {
+                let drop_text: String = if server_url.is_empty() {
+                    HOT_UPDATE_STATUS_DISCONNECTED.to_string()
+                } else {
+                    format!("{HOT_UPDATE_STATUS_DISCONNECTED_PREFIX}{server_url}")
+                };
+                if self.get_hot_update_status().set_if_changed(drop_text) {
+                    changed = true;
+                }
+            } else if !is_connected && !hot_update_explicitly_disconnected.get() {
+                let cur_status: String = self.get_hot_update_status().get_untracked();
+                if cur_status.starts_with(HOT_UPDATE_STATUS_CONNECTED_PREFIX)
+                    || cur_status.starts_with(HOT_UPDATE_STATUS_APPLIED_PREFIX)
+                {
+                    let drop_text: String = if server_url.is_empty() {
+                        HOT_UPDATE_STATUS_DISCONNECTED.to_string()
+                    } else {
+                        format!("{HOT_UPDATE_STATUS_DISCONNECTED_PREFIX}{server_url}")
+                    };
+                    if self.get_hot_update_status().set_if_changed(drop_text) {
+                        changed = true;
+                    }
+                }
             }
         }
         if changed {
@@ -25273,9 +25535,23 @@ impl AgentClientState {
     /// - `GuestUpdaterSyncState` - Combined updater snapshot ready to push to the active guest.
     #[must_use]
     pub fn build_guest_updater_sync_state(&self) -> GuestUpdaterSyncState {
+        let hot_status: HotUpdateLiveStatus = {
+            let Self {
+                bound_dynamic_hub, ..
+            } = self;
+            bound_dynamic_hub
+                .try_borrow()
+                .ok()
+                .and_then(|guard: Ref<'_, Option<DynamicUpdateHub>>| {
+                    guard.as_ref().map(|hub: &DynamicUpdateHub| {
+                        hub.hot_update_status_signal().get_untracked()
+                    })
+                })
+                .unwrap_or_default()
+        };
         GuestUpdaterSyncState::new(
             self.get_release_update_snapshot().get_untracked(),
-            HotUpdateLiveStatus::default(),
+            hot_status,
         )
     }
 
@@ -25383,11 +25659,49 @@ impl AgentClientState {
         let mut snap: AgentHotSwapStateV1 = AgentHotSwapStateV1::default();
         let scheme: DesignScheme = self.get_theme().get_scheme().get_untracked();
         let pref: ThemeModePreference = self.get_theme().get_mode_preference().get_untracked();
-        let route_ids: Vec<String> = self
-            .get_route_stack()
+        let route_entries: Vec<RouteEntry> = self.get_route_stack().get_untracked();
+        let route_ids: Vec<String> = route_entries
+            .iter()
+            .map(|entry: &RouteEntry| entry.get_view_id().clone())
+            .collect();
+        let route_panes: Vec<u8> = route_entries
+            .iter()
+            .map(|entry: &RouteEntry| {
+                AgentHotSwapStateV1::mobile_pane_to_u8(entry.get_mobile_pane())
+            })
+            .collect();
+        let active_mobile_pane: u8 =
+            AgentHotSwapStateV1::mobile_pane_to_u8(self.get_mobile_pane().get_untracked());
+        let workspace_root: String = self
+            .get_engine()
+            .workspace_root()
+            .to_string_lossy()
+            .into_owned();
+        let all_msgs: Vec<ChatMessageData> = self.get_chat_messages().get_untracked();
+        let msg_skip: usize = all_msgs.len().saturating_sub(AGENT_HOT_SWAP_MAX_MESSAGES);
+        let compact_msgs: Vec<AgentHotSwapMessageV1> = all_msgs
+            .into_iter()
+            .skip(msg_skip)
+            .map(|msg: ChatMessageData| {
+                let raw_content: &str = msg.get_content().as_str();
+                let mut end_idx: usize = raw_content.len().min(AGENT_HOT_SWAP_MAX_MSG_BYTES);
+                while end_idx > 0 && !raw_content.is_char_boundary(end_idx) {
+                    end_idx -= 1;
+                }
+                AgentHotSwapMessageV1::new(
+                    AgentHotSwapStateV1::chat_role_to_u8(msg.get_role()),
+                    msg.get_author().clone(),
+                    raw_content[..end_idx].to_string(),
+                )
+            })
+            .collect();
+        let att_paths: Vec<String> = self
+            .get_pending_attachments()
             .get_untracked()
             .into_iter()
-            .map(|entry: RouteEntry| entry.get_view_id().clone())
+            .take(AGENT_HOT_SWAP_MAX_ATTACHMENTS)
+            .map(|att: LlmMediaAttachment| att.get_filename().clone())
+            .filter(|name: &String| !name.trim().is_empty())
             .collect();
         let raw_scroll_y: f32 = self.get_chat_scroll_offset().get_untracked();
         let safe_scroll_y: f32 = if raw_scroll_y.is_finite() {
@@ -25434,7 +25748,12 @@ impl AgentClientState {
             )
             .set_chat_scroll_offset(safe_scroll_y)
             .set_active_overlay(top_overlay_key)
-            .set_focused_target(focus_target);
+            .set_focused_target(focus_target)
+            .set_route_stack_panes(route_panes)
+            .set_active_mobile_pane(active_mobile_pane)
+            .set_workspace_root(workspace_root)
+            .set_active_thread_messages(compact_msgs)
+            .set_pending_attachment_paths(att_paths);
         snap
     }
 
@@ -25459,6 +25778,63 @@ impl AgentClientState {
                     .set_if_changed(target_tid.to_string());
             }
         }
+        let target_ws: &str = snap.get_workspace_root().trim();
+        if !target_ws.is_empty() {
+            let ws_path: PathBuf = PathBuf::from(target_ws);
+            if self.get_engine().workspace_root() != ws_path {
+                self.get_engine().set_workspace_root(ws_path.clone());
+                self.sync_sandbox_workspace_root(&ws_path);
+            }
+        }
+        if !snap.get_active_thread_messages().is_empty()
+            && self.get_chat_messages().get_untracked().is_empty()
+        {
+            let restored_msgs: Vec<ChatMessageData> = snap
+                .get_active_thread_messages()
+                .iter()
+                .enumerate()
+                .map(|(idx, item): (usize, &AgentHotSwapMessageV1)| {
+                    ChatMessageData::new(
+                        format!("{TURN_MSG_ID_PREFIX}{}", idx.saturating_add(1)),
+                        AgentHotSwapStateV1::u8_to_chat_role(item.get_role_tag()),
+                        item.get_author().clone(),
+                        AgentRuntimeEngine::current_timestamp(),
+                        item.get_content().clone(),
+                    )
+                })
+                .collect();
+            let _: bool = self.get_chat_messages().set(restored_msgs);
+            self.sync_active_thread_snapshot();
+        }
+        if !snap.get_pending_attachment_paths().is_empty()
+            && self.get_pending_attachments().get_untracked().is_empty()
+        {
+            let mut restored_atts: Vec<LlmMediaAttachment> = Vec::new();
+            for raw_att in snap
+                .get_pending_attachment_paths()
+                .iter()
+                .take(AGENT_HOT_SWAP_MAX_ATTACHMENTS)
+            {
+                let trimmed_att: &str = raw_att.trim();
+                if trimmed_att.is_empty() {
+                    continue;
+                }
+                if self.attach_file_from_path(trimmed_att).is_err() {
+                    restored_atts.push(LlmMediaAttachment::new(
+                        MIME_APPLICATION_OCTET_STREAM.to_string(),
+                        trimmed_att.to_string(),
+                        String::new(),
+                        String::new(),
+                    ));
+                }
+            }
+            if !restored_atts.is_empty() {
+                let mut merged_atts: Vec<LlmMediaAttachment> =
+                    self.get_pending_attachments().get_untracked();
+                merged_atts.extend(restored_atts);
+                let _: bool = self.get_pending_attachments().set(merged_atts);
+            }
+        }
         let target_route: &str = snap.get_active_route().as_str();
         if !target_route.is_empty() {
             let _: bool = self
@@ -25468,11 +25844,23 @@ impl AgentClientState {
         let restored_stack: Vec<RouteEntry> = snap
             .get_route_stack()
             .iter()
-            .map(|view_id: &String| {
-                RouteEntry::new(view_id.clone(), MobileWorkspacePane::Chat, view_id.clone())
+            .enumerate()
+            .map(|(idx, view_id): (usize, &String)| {
+                let pane: MobileWorkspacePane = snap
+                    .get_route_stack_panes()
+                    .get(idx)
+                    .copied()
+                    .and_then(|tag: u8| AgentHotSwapStateV1::u8_to_mobile_pane(tag).ok())
+                    .unwrap_or(MobileWorkspacePane::Chat);
+                RouteEntry::new(view_id.clone(), pane, view_id.clone())
             })
             .collect();
         let _: bool = self.get_route_stack().set_if_changed(restored_stack);
+        if let Ok(active_pane) =
+            AgentHotSwapStateV1::u8_to_mobile_pane(snap.get_active_mobile_pane())
+        {
+            let _: bool = self.get_mobile_pane().set_if_changed(active_pane);
+        }
         let target_profile: &str = snap.get_active_model_profile_id().as_str();
         if !target_profile.is_empty() && !self.select_thread_model_profile(target_profile) {
             let _: bool = self
@@ -26954,6 +27342,8 @@ impl AgentClientState {
             self.cancel_release_download();
         } else if word.eq_ignore_ascii_case(UPD_SUBCMD_RESTORE) {
             self.restore_release_wasm();
+        } else if word.eq_ignore_ascii_case(UPD_SUBCMD_ROLLBACK) {
+            self.rollback_release_app_wasm();
         } else if !word.eq_ignore_ascii_case(UPD_SUBCMD_STATUS) {
             self.push_chat_turn(
                 ChatRole::Assistant,
@@ -26964,6 +27354,8 @@ impl AgentClientState {
             return;
         }
         let snap: ReleaseUpdateSnapshot = self.get_release_update_snapshot().get_untracked();
+        let eff_ver: String = self.effective_app_version();
+        let display_ver: &str = eff_ver.trim().trim_start_matches('v');
         let latest_str: &str = if snap.get_latest_version().is_empty() {
             "-"
         } else {
@@ -26986,8 +27378,7 @@ impl AgentClientState {
         let block: DynamicUiBlock = DynamicUiBlock::Callout {
             title: t(upd_loc, I18N_KEY_SETTINGS_SEC_UPDATES).to_string(),
             description: format!(
-                "v{} -> {latest_str} · {:?} · {localized_detail}",
-                snap.get_current_version(),
+                "v{display_ver} -> {latest_str} · {:?} · {localized_detail}",
                 snap.get_phase()
             ),
             tone: match snap.get_phase() {
@@ -33429,30 +33820,71 @@ impl AgentClientState {
         self.persist_unified_client_config();
         let Self {
             hot_update_explicitly_disconnected,
+            hot_update_last_notified_seq,
+            hot_update_seen_sse_live,
             ..
         } = self;
+        hot_update_last_notified_seq.set(0);
+        hot_update_seen_sse_live.set(false);
         if clean_url.is_empty() {
             hot_update_explicitly_disconnected.set(true);
             self.disconnect_hot_updates();
             return;
         }
         hot_update_explicitly_disconnected.set(false);
-        let _: bool = self.connect_hot_update_target(&clean_url, &clean_project, &clean_channel);
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        {
+            let _: &str = clean_project.as_str();
+            let _: bool =
+                GuestSdkHost::host_send_updater_command(&GuestUpdaterCommand::ConnectProxy {
+                    server_url: clean_url.clone(),
+                    proxy_url: String::new(),
+                    channel: clean_channel.clone(),
+                });
+            let status_str: String = format!("{HOT_UPDATE_STATUS_CONNECTED_PREFIX}{clean_url}");
+            let _: bool = self.get_hot_update_status().set_if_changed(status_str);
+            Context::notify_frame_needed();
+        }
+        #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+        {
+            let _: bool =
+                self.connect_hot_update_target(&clean_url, &clean_project, &clean_channel);
+        }
     }
 
     /// Explicitly disconnects any live CLI hot-update SSE subscription and resets status to Idle without falling back to `EUV_UPDATE_URL`.
     pub fn disconnect_hot_updates(&self) {
-        let hub_opt: Option<DynamicUpdateHub> = {
+        {
             let Self {
-                bound_dynamic_hub, ..
+                hot_update_explicitly_disconnected,
+                hot_update_last_notified_seq,
+                hot_update_seen_sse_live,
+                ..
             } = self;
-            bound_dynamic_hub
-                .try_borrow()
-                .ok()
-                .and_then(|guard: Ref<'_, Option<DynamicUpdateHub>>| guard.clone())
-        };
-        if let Some(hub) = hub_opt {
-            hub.disconnect_hot_updates();
+            hot_update_explicitly_disconnected.set(true);
+            hot_update_last_notified_seq.set(0);
+            hot_update_seen_sse_live.set(false);
+        }
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        {
+            let _: bool =
+                GuestSdkHost::host_send_updater_command(&GuestUpdaterCommand::DisconnectProxy);
+            Context::notify_frame_needed();
+        }
+        #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+        {
+            let hub_opt: Option<DynamicUpdateHub> = {
+                let Self {
+                    bound_dynamic_hub, ..
+                } = self;
+                bound_dynamic_hub
+                    .try_borrow()
+                    .ok()
+                    .and_then(|guard: Ref<'_, Option<DynamicUpdateHub>>| guard.clone())
+            };
+            if let Some(hub) = hub_opt {
+                hub.disconnect_hot_updates();
+            }
         }
         let _: bool = self
             .get_hot_update_status()
@@ -33516,6 +33948,15 @@ impl AgentClientState {
     ///
     /// - `bool` - `true` when the hub started the hot-update subscription cleanly.
     fn connect_hot_update_target(&self, effective_url: &str, project: &str, channel: &str) -> bool {
+        {
+            let Self {
+                hot_update_last_notified_seq,
+                hot_update_seen_sse_live,
+                ..
+            } = self;
+            hot_update_last_notified_seq.set(0);
+            hot_update_seen_sse_live.set(false);
+        }
         let hub_opt: Option<DynamicUpdateHub> = {
             let Self {
                 bound_dynamic_hub, ..
@@ -34980,6 +35421,905 @@ impl AgentClientState {
                 json!(self.get_signal_relay_log().get_untracked().len()),
             ),
         ])
+    }
+
+    /// Records any in-flight release download on background entry and durably flushes persistent application state.
+    pub fn on_background_pause(&self) {
+        {
+            let Self {
+                release_updater, ..
+            } = self;
+            if let Ok(mut ctrl) = release_updater.try_borrow_mut() {
+                ctrl.on_background();
+            }
+        }
+        self.flush_persistent_state_for_lifecycle();
+    }
+
+    /// Mobile host lifecycle entrypoint recording in-flight release downloads and flushing persistent state before OS background suspension.
+    pub fn on_mobile_background_pause(&self) {
+        self.on_background_pause();
+    }
+
+    /// Returns a stable identity key for the currently active Full-App guest WASM instance so Guest v1 -> Guest v2 swaps always push an initial updater sync snapshot.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Active guest SHA-256 digest when mounted, or effective version fallback.
+    #[must_use]
+    pub fn active_guest_sync_identity(&self) -> String {
+        let sha: String = self
+            .get_guest_hot_swap()
+            .try_borrow()
+            .map(|mgr: Ref<'_, GuestHotSwapManager>| mgr.active_sha256().to_string())
+            .unwrap_or_default();
+        if !sha.trim().is_empty() {
+            return sha;
+        }
+        let snap: ReleaseUpdateSnapshot = self.get_release_update_snapshot().get_untracked();
+        if !snap.get_active_sha256().trim().is_empty() {
+            return snap.get_active_sha256().clone();
+        }
+        self.effective_app_version()
+    }
+
+    /// Switches the active Full-App guest WASM runtime to an installed historical version by `sha256` (forwarding to the host under `guest-wasm`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Lowercase SHA-256 hex digest of the target installed version.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), String>` - `Ok(())` when staged cleanly or forwarded to host, or diagnostic error.
+    pub fn switch_release_wasm_version(&self, sha256: &str) -> Result<(), String> {
+        let clean_sha: &str = sha256.trim();
+        if clean_sha.is_empty() {
+            return Err("empty target version sha256".to_string());
+        }
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        {
+            let _: bool =
+                GuestSdkHost::host_send_updater_command(&GuestUpdaterCommand::SwitchVersion {
+                    sha256: clean_sha.to_string(),
+                });
+            Context::notify_frame_needed();
+            Ok(())
+        }
+        #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+        {
+            let Self {
+                release_updater, ..
+            } = self;
+            let res: Result<ReleaseUpdateSnapshot, String> = release_updater
+                .try_borrow_mut()
+                .map_err(|_| "release updater busy".to_string())
+                .and_then(|mut ctrl: RefMut<'_, ReleaseUpdateController>| {
+                    ctrl.switch_to_version(clean_sha)
+                });
+            match res {
+                Ok(snap) => {
+                    let _: bool = self.get_release_update_snapshot().set(snap);
+                    Context::notify_frame_needed();
+                    Ok(())
+                }
+                Err(err) => Err(err),
+            }
+        }
+    }
+
+    /// Requests an immediate manifest reconciliation pull on the active CLI hot-update SSE worker (or forwards `PullProxy` to the host under `guest-wasm`).
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the reconcile request was dispatched to an active worker or host.
+    pub fn pull_hot_updates_now(&self) -> bool {
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        {
+            let ok: bool = GuestSdkHost::host_send_updater_command(&GuestUpdaterCommand::PullProxy);
+            Context::notify_frame_needed();
+            ok
+        }
+        #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+        {
+            let hub_opt: Option<DynamicUpdateHub> = {
+                let Self {
+                    bound_dynamic_hub, ..
+                } = self;
+                bound_dynamic_hub
+                    .try_borrow()
+                    .ok()
+                    .and_then(|guard: Ref<'_, Option<DynamicUpdateHub>>| guard.clone())
+            };
+            hub_opt.is_some_and(|hub: DynamicUpdateHub| hub.request_hot_update_reconcile())
+        }
+    }
+
+    /// Connects or reconfigures the host CLI hot-update client in response to a guest-initiated `GuestUpdaterCommand::ConnectProxy`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Hot-update server base URL.
+    /// - `&str` - Optional HTTP forward proxy URL (`""` uses default/env proxy resolution).
+    /// - `&str` - Target release channel name.
+    pub fn connect_hot_update_from_guest(&self, server_url: &str, proxy_url: &str, channel: &str) {
+        let clean_url: String = server_url.trim().trim_end_matches('/').to_string();
+        let prefs: UserPreferences = self.get_user_preferences().get_untracked();
+        let project: String = prefs.get_hot_update_project().clone();
+        let clean_channel: String = if channel.trim().is_empty() {
+            prefs.get_hot_update_channel().clone()
+        } else {
+            channel.trim().to_string()
+        };
+        if clean_url.is_empty() {
+            self.configure_hot_update_endpoint("", &project, &clean_channel);
+            return;
+        }
+        let clean_proxy: &str = proxy_url.trim();
+        if clean_proxy.is_empty() {
+            self.configure_hot_update_endpoint(&clean_url, &project, &clean_channel);
+            return;
+        }
+        let mut next_prefs: UserPreferences = prefs;
+        let _: &mut UserPreferences = next_prefs
+            .set_hot_update_url(clean_url.clone())
+            .set_hot_update_channel(clean_channel.clone());
+        let _: bool = self
+            .get_user_preferences()
+            .set_if_changed(next_prefs.sanitized());
+        let _: bool = self
+            .get_hot_update_url_input()
+            .set_if_changed(clean_url.clone());
+        self.persist_unified_client_config();
+        {
+            let Self {
+                hot_update_explicitly_disconnected,
+                hot_update_last_notified_seq,
+                hot_update_seen_sse_live,
+                ..
+            } = self;
+            hot_update_explicitly_disconnected.set(false);
+            hot_update_last_notified_seq.set(0);
+            hot_update_seen_sse_live.set(false);
+        }
+        let hub_opt: Option<DynamicUpdateHub> = {
+            let Self {
+                bound_dynamic_hub, ..
+            } = self;
+            bound_dynamic_hub
+                .try_borrow()
+                .ok()
+                .and_then(|guard: Ref<'_, Option<DynamicUpdateHub>>| guard.clone())
+        };
+        if let Some(hub) = hub_opt {
+            let verify_key: Vec<u8> = resolve_hot_update_verify_key();
+            let mut cfg: UpdateClientConfig = build_hot_update_client_config(
+                clean_url.clone(),
+                project,
+                clean_channel,
+                verify_key,
+            );
+            let _: &mut UpdateClientConfig = cfg.set_proxy_url(Some(clean_proxy.to_string()));
+            match hub.connect_hot_updates(cfg) {
+                Ok(()) => {
+                    let status_str: String =
+                        format!("{HOT_UPDATE_STATUS_CONNECTED_PREFIX}{clean_url}");
+                    let _: bool = self
+                        .get_hot_update_status()
+                        .set_if_changed(status_str.clone());
+                    self.push_log(LogLevel::Info, LOG_SRC_HOT_UPDATE, status_str);
+                }
+                Err(err) => {
+                    let msg: String = format!("{HOT_UPDATE_STATUS_ERROR_PREFIX}{err}");
+                    let _: bool = self.get_hot_update_status().set_if_changed(msg.clone());
+                    self.push_log(LogLevel::Warn, LOG_SRC_HOT_UPDATE, msg);
+                }
+            }
+        }
+    }
+
+    /// Applies host-synchronized CLI [`HotUpdateLiveStatus`] telemetry into the guest UI signals so Settings shows real live SSE status inside Full-App guest WASM.
+    ///
+    /// # Arguments
+    ///
+    /// - `&HotUpdateLiveStatus` - Live CLI hot-update status received over `GUEST_CHANNEL_UPDATER_SYNC`.
+    pub fn apply_guest_hot_update_status(&self, status: &HotUpdateLiveStatus) {
+        let server_url: &str = status.get_server_url().trim();
+        if !server_url.is_empty()
+            && self
+                .get_hot_update_url_input()
+                .get_untracked()
+                .trim()
+                .is_empty()
+        {
+            let _: bool = self
+                .get_hot_update_url_input()
+                .set_if_changed(server_url.to_string());
+        }
+        let last_err: &str = status.get_last_error().trim();
+        let seq: u64 = status.get_active_release_seq();
+        let next_label: String = if !last_err.is_empty() {
+            format!("{HOT_UPDATE_STATUS_ERROR_PREFIX}{last_err}")
+        } else if seq > 0 && status.get_connected() {
+            format!("{HOT_UPDATE_STATUS_APPLIED_PREFIX}r{seq}")
+        } else if status.get_connected() && status.get_sse_live() {
+            if server_url.is_empty() {
+                HOT_UPDATE_STATUS_CONNECTED_PREFIX.trim().to_string()
+            } else {
+                format!("{HOT_UPDATE_STATUS_CONNECTED_PREFIX}{server_url}")
+            }
+        } else if status.get_connected() {
+            if server_url.is_empty() {
+                HOT_UPDATE_STATUS_DISCONNECTED.to_string()
+            } else {
+                format!("{HOT_UPDATE_STATUS_DISCONNECTED_PREFIX}{server_url}")
+            }
+        } else {
+            HOT_UPDATE_STATUS_IDLE.to_string()
+        };
+        let _: bool = self.get_hot_update_status().set_if_changed(next_label);
+    }
+
+    /// Loads a persisted unified [`ClientConfigBundle`] and [`SecretVaultStore`] from an explicit [`KeyValueStore`] mirror.
+    ///
+    /// # Arguments
+    ///
+    /// - `&KeyValueStore` - Host-bridged or in-memory key-value store.
+    ///
+    /// # Returns
+    ///
+    /// - `(ClientConfigBundle, SecretVaultStore)` - Restored config bundle and secret vault.
+    #[must_use]
+    pub fn load_guest_bundle_from_store(
+        kv: &KeyValueStore,
+    ) -> (ClientConfigBundle, SecretVaultStore) {
+        load_bundle_from_kv(kv)
+    }
+
+    /// Redacts and saves `bundle` plus `euv_agent:secret:<name>` entries into an explicit [`KeyValueStore`] mirror.
+    ///
+    /// # Arguments
+    ///
+    /// - `&KeyValueStore` - Host-bridged or in-memory key-value store.
+    /// - `&ClientConfigBundle` - Client configuration bundle to persist.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(ClientConfigBundle, SecretVaultStore), String>` - Redacted bundle and updated vault.
+    pub fn save_guest_bundle_to_store(
+        kv: &KeyValueStore,
+        bundle: &ClientConfigBundle,
+    ) -> Result<(ClientConfigBundle, SecretVaultStore), String> {
+        save_bundle_to_kv(kv, bundle)
+    }
+
+    /// Resolves a secret reference (`{secret:<name>}`, `{env:...}`, or plaintext) against an explicit [`KeyValueStore`] mirror.
+    ///
+    /// # Arguments
+    ///
+    /// - `&KeyValueStore` - Host-bridged or in-memory key-value store.
+    /// - `&str` - Raw secret reference or literal string.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Resolved secret string, or empty string when absent.
+    #[must_use]
+    pub fn resolve_guest_secret_from_store(kv: &KeyValueStore, raw: &str) -> String {
+        resolve_secret_from_kv(kv, raw)
+    }
+
+    /// Loads persisted conversation threads from an explicit [`KeyValueStore`] mirror.
+    ///
+    /// # Arguments
+    ///
+    /// - `&KeyValueStore` - Host-bridged or in-memory key-value store.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<PersistedThreadsBundle>` - Restored thread bundle when non-empty.
+    #[must_use]
+    pub fn load_guest_threads_from_store(kv: &KeyValueStore) -> Option<PersistedThreadsBundle> {
+        load_threads_from_kv(kv)
+    }
+
+    /// Persists conversation threads into an explicit [`KeyValueStore`] mirror.
+    ///
+    /// # Arguments
+    ///
+    /// - `&KeyValueStore` - Host-bridged or in-memory key-value store.
+    /// - `&PersistedThreadsBundle` - Conversation threads bundle to persist.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), String>` - `Ok(())` on success or serialization diagnostic error.
+    pub fn save_guest_threads_to_store(
+        kv: &KeyValueStore,
+        bundle: &PersistedThreadsBundle,
+    ) -> Result<(), String> {
+        save_threads_to_kv(kv, bundle)
+    }
+
+    /// Re-hydrates guest configuration, model profiles, and threads when an asynchronous `GuestHostEvent::StorageResult` populates the `guest-wasm` storage mirror after startup.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when freshly hydrated persisted state updated reactive signals.
+    pub fn refresh_guest_storage_from_mirror(&self) -> bool {
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        {
+            let already_hydrated: bool = {
+                let Self {
+                    guest_storage_hydrated,
+                    ..
+                } = self;
+                guest_storage_hydrated.get()
+            };
+            if already_hydrated {
+                return false;
+            }
+            let kv: KeyValueStore = guest_kv_store();
+            let mut changed: bool = false;
+            if kv.get(GUEST_KV_KEY_BUNDLE).is_some() {
+                let (bundle, _): (ClientConfigBundle, SecretVaultStore) = load_bundle_from_kv(&kv);
+                let prefs: UserPreferences = bundle.get_preferences().sanitized();
+                let _: bool = self.get_user_preferences().set_if_changed(prefs);
+                let models: ModelConfigStore = bundle.get_models().clone();
+                if let Some(active_prof) = models.active_profile().cloned() {
+                    self.load_profile_into_form(&active_prof);
+                }
+                let _: bool = self.get_model_store().set(models);
+                let active_tid: String = self.get_active_thread_id().get_untracked();
+                self.sync_active_thread_model_signals(&active_tid);
+                let Self {
+                    guest_storage_hydrated,
+                    ..
+                } = self;
+                guest_storage_hydrated.set(true);
+                changed = true;
+            }
+            if let Some(threads_bundle) = load_threads_from_kv(&kv) {
+                let threads_list: Vec<AgentConversationThread> =
+                    threads_bundle.get_threads().clone();
+                if !threads_list.is_empty() && self.get_chat_messages().get_untracked().is_empty() {
+                    let active_id: String =
+                        if threads_list.iter().any(|t: &AgentConversationThread| {
+                            t.get_id() == threads_bundle.get_active_thread_id()
+                        }) {
+                            threads_bundle.get_active_thread_id().clone()
+                        } else {
+                            threads_list[0].get_id().clone()
+                        };
+                    if let Some(entry) = threads_list.iter().find(|t: &&AgentConversationThread| {
+                        t.get_id().as_str() == active_id.as_str()
+                    }) {
+                        let _: bool = self.get_chat_messages().set(entry.get_messages().clone());
+                    }
+                    let _: bool = self.get_threads().set(threads_list);
+                    let _: bool = self.get_active_thread_id().set_if_changed(active_id);
+                    changed = true;
+                }
+            }
+            changed
+        }
+        #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+        {
+            false
+        }
+    }
+
+    /// Builds a JSON-encoded host-bridge HTTP POST request envelope (`method`, `url`, `headers`, `body`) for an OpenAI/Anthropic/Gemini LLM streaming turn inside `guest-wasm`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&ModelProviderProfile` - Target model provider profile.
+    /// - `&str` - Resolved API key string.
+    /// - `&[LlmChatMessage]` - Conversation history messages.
+    /// - `&[Value]` - Tool schema declarations.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(String, Vec<u8>), String>` - `(endpoint_url, json_envelope_bytes)` ready for `GuestSdkHost::host_http_start`.
+    pub fn build_guest_llm_http_request(
+        profile: &ModelProviderProfile,
+        resolved_key: &str,
+        messages: &[LlmChatMessage],
+        tools: &[Value],
+    ) -> Result<(String, Vec<u8>), String> {
+        let (url, mut payload): (String, Value) =
+            ProviderStepResponse::build_provider_request_payload_with_epoch(
+                profile, messages, tools, true, None,
+            );
+        ProviderStepResponse::apply_cached_provider_param_compat(profile, &mut payload);
+        let headers: Vec<(String, String)> =
+            ProviderStepResponse::build_provider_request_headers(profile, resolved_key, true);
+        let body_str: String = to_string(&payload)
+            .map_err(|err: Error| format!("encode guest LLM body failed: {err}"))?;
+        let mut hdr_map: Map<String, Value> = Map::new();
+        for (k, v) in headers {
+            let _: Option<Value> = hdr_map.insert(k, Value::String(v));
+        }
+        let mut env_obj: Map<String, Value> = Map::new();
+        let _: Option<Value> = env_obj.insert(
+            GUEST_HTTP_FIELD_METHOD.to_string(),
+            Value::String(GUEST_HTTP_METHOD_POST.to_string()),
+        );
+        let _: Option<Value> =
+            env_obj.insert(GUEST_HTTP_FIELD_URL.to_string(), Value::String(url.clone()));
+        let _: Option<Value> =
+            env_obj.insert(GUEST_HTTP_FIELD_HEADERS.to_string(), Value::Object(hdr_map));
+        let _: Option<Value> =
+            env_obj.insert(GUEST_HTTP_FIELD_BODY.to_string(), Value::String(body_str));
+        let encoded: String = to_string(&Value::Object(env_obj))
+            .map_err(|err: Error| format!("encode guest HTTP envelope failed: {err}"))?;
+        Ok((url, encoded.into_bytes()))
+    }
+
+    /// Builds a JSON-encoded host-bridge HTTP GET request envelope (`method`, `url`, `headers`) for model discovery or connection testing inside `guest-wasm`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&ModelProviderProfile` - Target model provider profile with resolved API key.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(String, Vec<u8>), String>` - `(models_url, json_envelope_bytes)` ready for `GuestSdkHost::host_http_start`.
+    pub fn build_guest_models_http_request(
+        profile: &ModelProviderProfile,
+    ) -> Result<(String, Vec<u8>), String> {
+        let url: String = ProviderStepResponse::build_provider_models_url(profile)?;
+        let resolved_key: String = ProviderStepResponse::resolve_profile_api_key(profile);
+        let headers: Vec<(String, String)> =
+            ProviderStepResponse::build_provider_request_headers(profile, &resolved_key, false);
+        let mut hdr_map: Map<String, Value> = Map::new();
+        for (k, v) in headers {
+            let _: Option<Value> = hdr_map.insert(k, Value::String(v));
+        }
+        let mut env_obj: Map<String, Value> = Map::new();
+        let _: Option<Value> = env_obj.insert(
+            GUEST_HTTP_FIELD_METHOD.to_string(),
+            Value::String(GUEST_HTTP_METHOD_GET.to_string()),
+        );
+        let _: Option<Value> =
+            env_obj.insert(GUEST_HTTP_FIELD_URL.to_string(), Value::String(url.clone()));
+        let _: Option<Value> =
+            env_obj.insert(GUEST_HTTP_FIELD_HEADERS.to_string(), Value::Object(hdr_map));
+        let encoded: String = to_string(&Value::Object(env_obj))
+            .map_err(|err: Error| format!("encode guest probe envelope failed: {err}"))?;
+        Ok((url, encoded.into_bytes()))
+    }
+
+    /// Dispatches a guest-bridged model discovery or connection test HTTP probe via `GuestSdkHost::host_http_start`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&ModelProviderProfile` - Target provider profile with resolved API key.
+    /// - `bool` - `true` for connection test, `false` for model list discovery.
+    #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+    fn start_guest_http_model_probe(
+        &self,
+        profile: &ModelProviderProfile,
+        is_connection_test: bool,
+    ) {
+        let notice_key: &str = if is_connection_test {
+            I18N_KEY_STATE_MSG_MODEL_TESTING
+        } else {
+            I18N_KEY_STATE_MSG_MODEL_FETCHING
+        };
+        self.update_model_status_notice(self.t_state(notice_key), false);
+        match Self::build_guest_models_http_request(profile) {
+            Ok((url, req_bytes)) => {
+                let req_id: u64 = GuestSdkHost::host_http_start(&req_bytes);
+                if req_id == 0 {
+                    self.update_model_status_notice(
+                        GUEST_ERR_HOST_HTTP_UNAVAILABLE.to_string(),
+                        true,
+                    );
+                } else {
+                    self.register_guest_http_probe(req_id, is_connection_test, profile, url);
+                }
+            }
+            Err(err_msg) => {
+                self.update_model_status_notice(err_msg, true);
+            }
+        }
+    }
+
+    /// Registers an active host-bridged guest LLM HTTP stream (`request_id`) and raises live streaming signals for `thread_id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `u64` - Non-zero request handle returned by `GuestSdkHost::host_http_start`.
+    /// - `&str` - Target conversation thread identifier.
+    /// - `&ModelProviderProfile` - Active provider profile driving wire decoding.
+    /// - `String` - Target upstream endpoint URL for diagnostics.
+    pub fn register_guest_llm_stream(
+        &self,
+        request_id: u64,
+        thread_id: &str,
+        profile: &ModelProviderProfile,
+        url: String,
+    ) {
+        let author: String = if profile.get_model_id().trim().is_empty() {
+            profile.get_name().clone()
+        } else {
+            profile.get_model_id().clone()
+        };
+        let stream: GuestActiveLlmStream = GuestActiveLlmStream {
+            request_id,
+            thread_id: thread_id.to_string(),
+            author: author.clone(),
+            wire_api: profile.get_wire_api(),
+            parser: ProviderSseStreamParser::new(profile.get_wire_api()),
+            raw_body: Vec::new(),
+            streaming_text: String::new(),
+            streaming_reasoning: String::new(),
+            last_status: 200,
+            is_sse: false,
+            started_at_ms: current_epoch_ms(),
+            url,
+        };
+        {
+            let Self {
+                guest_active_llm_streams,
+                ..
+            } = self;
+            let _: Option<GuestActiveLlmStream> = guest_active_llm_streams
+                .borrow_mut()
+                .insert(request_id, stream);
+        }
+        let _: bool = self
+            .get_active_llm_stream_handle()
+            .set_if_changed(request_id);
+        self.set_thread_run_state(
+            thread_id,
+            ThreadSidebarRuntime::new(
+                ThreadRunStatus::Running,
+                0,
+                0,
+                self.t_state(I18N_KEY_STATE_RUN_HINT_STARTING),
+            ),
+        );
+        if thread_id == self.get_active_thread_id().get_untracked().as_str() {
+            let _: bool = self.get_streaming_msg_author().set_if_changed(author);
+            let _: bool = self
+                .get_streaming_msg_content()
+                .set_if_changed(String::new());
+            let _: bool = self
+                .get_streaming_reasoning_content()
+                .set_if_changed(String::new());
+            let _: bool = self.get_composer_streaming().set_if_changed(true);
+            self.refresh_composer_telemetry();
+        }
+        Context::notify_frame_needed();
+    }
+
+    /// Registers a pending host-bridged model-list or connection-test HTTP probe keyed by `request_id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `u64` - Non-zero request handle returned by `GuestSdkHost::host_http_start`.
+    /// - `bool` - `true` for connection test, `false` for model list fetch.
+    /// - `&ModelProviderProfile` - Target model provider profile.
+    /// - `String` - Full models endpoint URL.
+    pub fn register_guest_http_probe(
+        &self,
+        request_id: u64,
+        is_connection_test: bool,
+        profile: &ModelProviderProfile,
+        url: String,
+    ) {
+        let probe: GuestPendingHttpProbe = GuestPendingHttpProbe {
+            is_connection_test,
+            profile_name: profile.get_name().clone(),
+            base_url: profile.normalized_base_url(),
+            url,
+            started_at_ms: current_epoch_ms(),
+            raw_body: Vec::new(),
+            last_status: 200,
+        };
+        let Self {
+            guest_pending_http_probes,
+            ..
+        } = self;
+        let _: Option<GuestPendingHttpProbe> = guest_pending_http_probes
+            .borrow_mut()
+            .insert(request_id, probe);
+    }
+
+    /// Feeds an incoming `GuestHostEvent::HttpChunk` into the matching active guest LLM stream or model probe, streaming assistant tokens live and finalizing the turn on `done`.
+    ///
+    /// # Arguments
+    ///
+    /// - `u64` - Host HTTP request handle.
+    /// - `u16` - HTTP status code reported for this chunk.
+    /// - `&[u8]` - Raw response payload bytes delivered in this chunk.
+    /// - `bool` - `true` when this chunk terminates the response stream.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when `request_id` matched a tracked guest LLM stream or model probe.
+    pub fn ingest_guest_http_chunk(
+        &self,
+        request_id: u64,
+        status: u16,
+        chunk: &[u8],
+        done: bool,
+    ) -> bool {
+        let probe_finished: Option<GuestPendingHttpProbe> = {
+            let Self {
+                guest_pending_http_probes,
+                ..
+            } = self;
+            let mut map: RefMut<'_, BTreeMap<u64, GuestPendingHttpProbe>> =
+                guest_pending_http_probes.borrow_mut();
+            if let Some(probe) = map.get_mut(&request_id) {
+                if status > 0 {
+                    probe.last_status = status;
+                }
+                if !chunk.is_empty() {
+                    probe.raw_body.extend_from_slice(chunk);
+                }
+                if done {
+                    map.remove(&request_id)
+                } else {
+                    return true;
+                }
+            } else {
+                None
+            }
+        };
+        if let Some(probe) = probe_finished {
+            let body_text: String = String::from_utf8_lossy(&probe.raw_body).into_owned();
+            if !(200..300).contains(&probe.last_status) {
+                let err_msg: String =
+                    HttpRetryPolicy::format_status_error(&probe.url, probe.last_status, &body_text);
+                self.update_model_status_notice(err_msg, true);
+            } else {
+                match ProviderStepResponse::parse_provider_models_response(&probe.url, &body_text) {
+                    Ok(models) => {
+                        let count: usize = models.len();
+                        let _: bool = self.get_model_discovered_list().set(models);
+                        let msg: String = if probe.is_connection_test {
+                            let elapsed_ms: u64 =
+                                current_epoch_ms().saturating_sub(probe.started_at_ms);
+                            format!(
+                                "{GUEST_PROBE_CONNECTED_LABEL} {} ({elapsed_ms}ms · {count} models)",
+                                probe.profile_name
+                            )
+                        } else {
+                            format!("Fetched {count} models from {}", probe.base_url)
+                        };
+                        self.update_model_status_notice(msg, false);
+                    }
+                    Err(err_msg) => {
+                        self.update_model_status_notice(err_msg, true);
+                    }
+                }
+            }
+            Context::notify_frame_needed();
+            return true;
+        }
+        let stream_update: Option<(String, String, String, bool, Option<GuestActiveLlmStream>)> = {
+            let Self {
+                guest_active_llm_streams,
+                ..
+            } = self;
+            let mut map: RefMut<'_, BTreeMap<u64, GuestActiveLlmStream>> =
+                guest_active_llm_streams.borrow_mut();
+            let Some(stream) = map.get_mut(&request_id) else {
+                return false;
+            };
+            if status > 0 {
+                stream.last_status = status;
+            }
+            if !chunk.is_empty() {
+                stream.raw_body.extend_from_slice(chunk);
+                if (200..300).contains(&stream.last_status) {
+                    let preview: Cow<'_, str> = String::from_utf8_lossy(&stream.raw_body);
+                    let trimmed: &str = preview.trim_start();
+                    if trimmed.starts_with(SSE_DATA_PREFIX) || trimmed.starts_with(SSE_EVENT_PREFIX)
+                    {
+                        stream.is_sse = true;
+                    }
+                    if stream.is_sse {
+                        let mut text_delta: String = String::new();
+                        let mut reason_delta: String = String::new();
+                        stream
+                            .parser
+                            .push_bytes(chunk, &mut |is_reasoning: bool, piece: &str| {
+                                if is_reasoning {
+                                    reason_delta.push_str(piece);
+                                } else {
+                                    text_delta.push_str(piece);
+                                }
+                            });
+                        if !text_delta.is_empty() {
+                            stream.streaming_text.push_str(&text_delta);
+                        }
+                        if !reason_delta.is_empty() {
+                            stream.streaming_reasoning.push_str(&reason_delta);
+                        }
+                    }
+                }
+            }
+            let tid: String = stream.thread_id.clone();
+            let live_text: String = stream.streaming_text.clone();
+            let live_reason: String = stream.streaming_reasoning.clone();
+            let finished: Option<GuestActiveLlmStream> =
+                if done { map.remove(&request_id) } else { None };
+            Some((tid, live_text, live_reason, done, finished))
+        };
+        let Some((tid, live_text, live_reason, is_done, finished_opt)) = stream_update else {
+            return false;
+        };
+        let is_foreground: bool =
+            tid.as_str() == self.get_active_thread_id().get_untracked().as_str();
+        if !is_done {
+            if is_foreground {
+                let _: bool = self.get_streaming_msg_content().set_if_changed(live_text);
+                let _: bool = self
+                    .get_streaming_reasoning_content()
+                    .set_if_changed(live_reason);
+                self.refresh_composer_telemetry();
+            }
+            Context::notify_frame_needed();
+            return true;
+        }
+        if let Some(mut stream) = finished_opt {
+            if self.get_active_llm_stream_handle().get_untracked() == stream.request_id {
+                let _: bool = self.get_active_llm_stream_handle().set_if_changed(0);
+            }
+            if is_foreground {
+                let _: bool = self
+                    .get_streaming_msg_content()
+                    .set_if_changed(String::new());
+                let _: bool = self
+                    .get_streaming_reasoning_content()
+                    .set_if_changed(String::new());
+                let _: bool = self.get_composer_streaming().set_if_changed(false);
+            }
+            let elapsed_secs: u64 = current_epoch_ms().saturating_sub(stream.started_at_ms) / 1000;
+            let (final_text, final_reasoning, run_status): (String, String, ThreadRunStatus) =
+                if !(200..300).contains(&stream.last_status) {
+                    let body_err: String = String::from_utf8_lossy(&stream.raw_body).into_owned();
+                    (
+                        HttpRetryPolicy::format_status_error(
+                            &stream.url,
+                            stream.last_status,
+                            &body_err,
+                        ),
+                        String::new(),
+                        ThreadRunStatus::Failed,
+                    )
+                } else if stream.is_sse {
+                    let mut tail_text: String = String::new();
+                    let mut tail_reason: String = String::new();
+                    let _: ProviderStepResponse =
+                        stream
+                            .parser
+                            .finish(&mut |is_reasoning: bool, piece: &str| {
+                                if is_reasoning {
+                                    tail_reason.push_str(piece);
+                                } else {
+                                    tail_text.push_str(piece);
+                                }
+                            });
+                    stream.streaming_text.push_str(&tail_text);
+                    stream.streaming_reasoning.push_str(&tail_reason);
+                    (
+                        stream.streaming_text,
+                        stream.streaming_reasoning,
+                        ThreadRunStatus::Completed,
+                    )
+                } else {
+                    let body_str: String = String::from_utf8_lossy(&stream.raw_body).into_owned();
+                    let trimmed: &str = body_str.trim();
+                    if trimmed.is_empty() {
+                        (
+                            GUEST_ERR_HTTP_EMPTY_RESPONSE.to_string(),
+                            String::new(),
+                            ThreadRunStatus::Failed,
+                        )
+                    } else if let Ok(parsed) = from_str::<Value>(trimmed) {
+                        let resp: ProviderStepResponse =
+                            ProviderStepResponse::parse_provider_response_detailed(
+                                stream.wire_api,
+                                &parsed,
+                            );
+                        (
+                            resp.get_text().clone(),
+                            resp.get_reasoning_text().clone(),
+                            ThreadRunStatus::Completed,
+                        )
+                    } else {
+                        (
+                            trimmed.to_string(),
+                            String::new(),
+                            ThreadRunStatus::Completed,
+                        )
+                    }
+                };
+            let _: String = self.append_message_to_thread_returning_id(
+                &stream.thread_id,
+                ChatRole::Assistant,
+                &stream.author,
+                (final_text, final_reasoning),
+                Vec::new(),
+                None,
+            );
+            self.set_thread_run_state(
+                &stream.thread_id,
+                ThreadSidebarRuntime::new(run_status, elapsed_secs, 0, String::new()),
+            );
+            self.persist_threads_store();
+            self.refresh_composer_telemetry();
+            Context::notify_frame_needed();
+        }
+        true
+    }
+
+    /// Surfaces a terminal `GuestHostEvent::HttpError` into the matching active guest LLM stream or model probe, resetting streaming state cleanly.
+    ///
+    /// # Arguments
+    ///
+    /// - `u64` - Host HTTP request handle.
+    /// - `&str` - Human-readable error diagnostic message.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when `request_id` matched a tracked guest LLM stream or model probe.
+    pub fn ingest_guest_http_error(&self, request_id: u64, message: &str) -> bool {
+        let removed_probe: Option<GuestPendingHttpProbe> = {
+            let Self {
+                guest_pending_http_probes,
+                ..
+            } = self;
+            guest_pending_http_probes.borrow_mut().remove(&request_id)
+        };
+        if removed_probe.is_some() {
+            self.update_model_status_notice(message.to_string(), true);
+            Context::notify_frame_needed();
+            return true;
+        }
+        let removed_stream: Option<GuestActiveLlmStream> = {
+            let Self {
+                guest_active_llm_streams,
+                ..
+            } = self;
+            guest_active_llm_streams.borrow_mut().remove(&request_id)
+        };
+        let Some(stream) = removed_stream else {
+            return false;
+        };
+        if self.get_active_llm_stream_handle().get_untracked() == stream.request_id {
+            let _: bool = self.get_active_llm_stream_handle().set_if_changed(0);
+        }
+        if stream.thread_id.as_str() == self.get_active_thread_id().get_untracked().as_str() {
+            let _: bool = self
+                .get_streaming_msg_content()
+                .set_if_changed(String::new());
+            let _: bool = self
+                .get_streaming_reasoning_content()
+                .set_if_changed(String::new());
+            let _: bool = self.get_composer_streaming().set_if_changed(false);
+        }
+        let elapsed_secs: u64 = current_epoch_ms().saturating_sub(stream.started_at_ms) / 1000;
+        let _: String = self.append_message_to_thread_returning_id(
+            &stream.thread_id,
+            ChatRole::Assistant,
+            &stream.author,
+            (message.to_string(), stream.streaming_reasoning),
+            Vec::new(),
+            None,
+        );
+        self.set_thread_run_state(
+            &stream.thread_id,
+            ThreadSidebarRuntime::new(ThreadRunStatus::Failed, elapsed_secs, 0, String::new()),
+        );
+        self.persist_threads_store();
+        self.refresh_composer_telemetry();
+        Context::notify_frame_needed();
+        true
     }
 }
 

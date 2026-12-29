@@ -6138,6 +6138,15 @@ pub(crate) const I18N_SCHED_SECS_PER_MIN: u64 = 60;
 /// Canonical substring identifying a browser WASM reload-pending updater detail.
 pub(crate) const I18N_UPD_WEB_RELOAD_HINT: &str = "reload the page";
 
+/// Spaced ASCII parenthesized bytes placeholder stripped when cold-restored WASM has zero download bytes.
+pub(crate) const I18N_BYTES_PARENS_SPACED: &str = " ({bytes})";
+
+/// Unspaced ASCII parenthesized bytes placeholder stripped when cold-restored WASM has zero download bytes.
+pub(crate) const I18N_BYTES_PARENS_ASCII: &str = "({bytes})";
+
+/// Fullwidth parenthesized bytes placeholder stripped when cold-restored WASM has zero download bytes.
+pub(crate) const I18N_BYTES_PARENS_CJK: &str = "（{bytes}）";
+
 /// Updater error pattern for malformed repository slugs.
 pub(crate) const I18N_UPD_ERR_PAT_INVALID_REPO: &str = "invalid GitHub repository slug";
 

@@ -1069,7 +1069,12 @@ pub(crate) fn localized_updater_detail(locale: AppLocale, snap: &ReleaseUpdateSn
             t(locale, I18N_KEY_SETTINGS_UPD_DETAIL_CHECKING).to_string()
         }
         ReleaseUpdatePhase::UpToDate => {
-            let ver: &str = snap.get_current_version().trim_start_matches('v');
+            let eff: &str = snap.effective_version().trim_start_matches('v');
+            let ver: &str = if eff.is_empty() {
+                snap.get_current_version().trim_start_matches('v')
+            } else {
+                eff
+            };
             t_replace(
                 locale,
                 I18N_KEY_SETTINGS_UPD_DETAIL_UP_TO_DATE,
@@ -1127,24 +1132,37 @@ pub(crate) fn localized_updater_detail(locale: AppLocale, snap: &ReleaseUpdateSn
             let ver: String = if snap.get_wasm_version() > 0 {
                 i18n_format_packed_version_code(snap.get_wasm_version())
             } else {
-                snap.get_latest_version()
-                    .trim_start_matches('v')
-                    .to_string()
+                let eff: &str = snap.effective_version().trim_start_matches('v');
+                if eff.is_empty() {
+                    snap.get_latest_version()
+                        .trim_start_matches('v')
+                        .to_string()
+                } else {
+                    eff.to_string()
+                }
             };
-            let bytes: String = ReleaseInfo::format_bytes(snap.get_downloaded_bytes());
             let key: &str = if snap.get_detail().contains(I18N_UPD_WEB_RELOAD_HINT) {
                 I18N_KEY_SETTINGS_UPD_DETAIL_WEB_RELOAD
             } else {
                 I18N_KEY_SETTINGS_UPD_DETAIL_WASM_STAGED
             };
-            t_replace(
-                locale,
-                key,
-                &[
-                    (I18N_PH_VERSION, ver.as_str()),
-                    (I18N_PH_BYTES, bytes.as_str()),
-                ],
-            )
+            if snap.get_downloaded_bytes() == 0 {
+                let tmpl: String = t(locale, key)
+                    .replace(I18N_BYTES_PARENS_SPACED, "")
+                    .replace(I18N_BYTES_PARENS_ASCII, "")
+                    .replace(I18N_BYTES_PARENS_CJK, "");
+                tmpl.replace(I18N_PH_VERSION, ver.as_str())
+            } else {
+                let bytes: String = ReleaseInfo::format_bytes(snap.get_downloaded_bytes());
+                t_replace(
+                    locale,
+                    key,
+                    &[
+                        (I18N_PH_VERSION, ver.as_str()),
+                        (I18N_PH_BYTES, bytes.as_str()),
+                    ],
+                )
+            }
         }
         ReleaseUpdatePhase::Failed => localized_updater_error(locale, raw_err),
     }

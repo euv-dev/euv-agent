@@ -4009,3 +4009,94 @@ fn round10_dynamic_wasm_hot_update_restores_persisted_and_routes_wasm_interact()
     let _: io::Result<()> = fs::remove_dir_all(&ws);
     let _: io::Result<()> = fs::remove_dir_all(&home);
 }
+
+#[test]
+fn update_slash_command_displays_effective_version_and_handles_rollback() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("slash-update-rollback-ws");
+    seed_sample_workspace(&ws);
+    let state: AgentClientState = AgentClientState::initialize(
+        ws.clone(),
+        None,
+        DevicePlatform::MacOs,
+        PermissionMode::AutoSafe,
+    );
+    state.set_ui_locale(AppLocale::En);
+    let mut snap: ReleaseUpdateSnapshot = ReleaseUpdateSnapshot::default();
+    let _: &mut ReleaseUpdateSnapshot = snap
+        .set_phase(ReleaseUpdatePhase::AppliedWasm)
+        .set_current_version("0.10.8".to_string())
+        .set_latest_version("0.10.10".to_string())
+        .set_wasm_version(10_010)
+        .set_full_app_wasm_active(true);
+    let _: bool = state.get_release_update_snapshot().set(snap);
+    state.submit_user_input("/update status");
+    let blocks: Vec<DynamicUiBlock> = state.get_dynamic_blocks().get_untracked();
+    let has_eff_ver: bool = blocks.iter().any(|blk: &DynamicUiBlock| match blk {
+        DynamicUiBlock::Callout { description, .. } => description.contains("v0.10.10"),
+        _ => false,
+    });
+    assert!(
+        has_eff_ver,
+        "/update status must display effective_app_version v0.10.10"
+    );
+    let msg_before: usize = state.get_chat_messages().get_untracked().len();
+    state.submit_user_input("/update rollback");
+    let msgs: Vec<ChatMessageData> = state.get_chat_messages().get_untracked();
+    assert!(msgs.len() > msg_before);
+    let reply_text: &str = msgs
+        .last()
+        .map(|m: &ChatMessageData| m.get_content().as_str())
+        .unwrap_or("");
+    assert!(
+        !reply_text.contains("Usage:"),
+        "/update rollback must be handled as a valid subcommand, got: {reply_text}"
+    );
+    let _: io::Result<()> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn restore_persisted_release_wasm_skips_abi_v1_when_full_app_wasm_active() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("abi-v1-guard-ws");
+    let home: PathBuf = make_app_temp_dir("abi-v1-guard-home");
+    seed_sample_workspace(&ws);
+    let updates_dir: PathBuf = home
+        .join(AGENT_CONFIG_DIR_NAME)
+        .join(UPDATER_DOWNLOAD_SUBDIR);
+    fs::create_dir_all(&updates_dir).unwrap();
+    let stale_wasm_path: PathBuf = updates_dir.join("stale-partial.wasm");
+    fs::write(&stale_wasm_path, b"\x00asm\x01\x00\x00\x00").unwrap();
+    let active_v1_manifest: PathBuf = updates_dir.join("active_wasm.json");
+    let v1_json: String = format!(
+        r#"{{"version":"0.99.0","wasm_path":"{}","sha256":""}}"#,
+        stale_wasm_path.to_string_lossy()
+    );
+    fs::write(&active_v1_manifest, v1_json).unwrap();
+    let state: AgentClientState = AgentClientState::initialize(
+        ws.clone(),
+        Some(home.clone()),
+        DevicePlatform::MacOs,
+        PermissionMode::AutoSafe,
+    );
+    let mut full_snap: ReleaseUpdateSnapshot = ReleaseUpdateSnapshot::default();
+    let _: &mut ReleaseUpdateSnapshot = full_snap
+        .set_phase(ReleaseUpdatePhase::AppliedWasm)
+        .set_current_version("0.10.10".to_string())
+        .set_latest_version("0.10.11".to_string())
+        .set_full_app_wasm_active(true);
+    let _: bool = state.get_release_update_snapshot().set(full_snap.clone());
+    assert!(
+        !state.restore_persisted_release_wasm(),
+        "ABI v1 restore must be skipped when Full-App ABI v2 guest is already active"
+    );
+    assert_eq!(
+        state
+            .get_release_update_snapshot()
+            .get_untracked()
+            .get_latest_version(),
+        "0.10.11"
+    );
+    let _: io::Result<()> = fs::remove_dir_all(&ws);
+    let _: io::Result<()> = fs::remove_dir_all(&home);
+}

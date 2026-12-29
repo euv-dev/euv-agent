@@ -2822,3 +2822,40 @@ fn sidebar_default_workspace_localizes_and_cross_page_a11y_roles_are_complete() 
     let _: FrameStats = settle_app_animations(&mut app);
     state.end_voice_call();
 }
+
+#[test]
+fn updater_detail_uses_effective_version_and_omits_zero_bytes_on_applied_wasm() {
+    let mut up_to_date_wasm: ReleaseUpdateSnapshot = ReleaseUpdateSnapshot::default();
+    let _: &mut ReleaseUpdateSnapshot = up_to_date_wasm
+        .set_phase(ReleaseUpdatePhase::UpToDate)
+        .set_current_version("0.10.8".to_string())
+        .set_latest_version("0.10.10".to_string())
+        .set_full_app_wasm_active(true);
+    let en_up: String = I18nLabels::localize_updater_detail(AppLocale::En, &up_to_date_wasm);
+    assert!(
+        en_up.contains("0.10.10"),
+        "UpToDate with active guest WASM must display effective version 0.10.10, got: {en_up}"
+    );
+    assert!(!en_up.contains("0.10.8"));
+    let zh_up: String = I18nLabels::localize_updater_detail(AppLocale::ZhCn, &up_to_date_wasm);
+    assert!(zh_up.contains("0.10.10"));
+    let mut applied_zero: ReleaseUpdateSnapshot = ReleaseUpdateSnapshot::default();
+    let _: &mut ReleaseUpdateSnapshot = applied_zero
+        .set_phase(ReleaseUpdatePhase::AppliedWasm)
+        .set_current_version("0.10.8".to_string())
+        .set_latest_version("0.10.10".to_string())
+        .set_wasm_version(10_010)
+        .set_downloaded_bytes(0)
+        .set_full_app_wasm_active(true);
+    let en_applied: String = I18nLabels::localize_updater_detail(AppLocale::En, &applied_zero);
+    assert!(en_applied.contains("0.10.10"));
+    assert!(
+        !en_applied.contains("0 B"),
+        "AppliedWasm with 0 downloaded bytes must omit '0 B', got: {en_applied}"
+    );
+    assert!(!en_applied.contains("()"));
+    let zh_applied: String = I18nLabels::localize_updater_detail(AppLocale::ZhCn, &applied_zero);
+    assert!(i18n_gate_has_han(&zh_applied));
+    assert!(!zh_applied.contains("0 B"));
+    assert!(!zh_applied.contains("（）"));
+}

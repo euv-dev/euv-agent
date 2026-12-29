@@ -1344,7 +1344,6 @@ pub(crate) fn chat_message_from_json_value(val: &Value) -> Option<ChatMessageDat
 /// # Returns
 ///
 /// - `String` - Bounded UTF-8 string safe for compact persistence.
-#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 #[must_use]
 fn truncate_persisted_call_text(raw: &str, max_bytes: usize) -> String {
     if raw.len() <= max_bytes {
@@ -1369,7 +1368,6 @@ fn truncate_persisted_call_text(raw: &str, max_bytes: usize) -> String {
 /// # Returns
 ///
 /// - `Vec<AgentCallRecord>` - Persistence-bounded call records.
-#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 #[must_use]
 fn sanitize_persisted_call_records(records: &[AgentCallRecord]) -> Vec<AgentCallRecord> {
     records
@@ -1404,7 +1402,6 @@ fn sanitize_persisted_call_records(records: &[AgentCallRecord]) -> Vec<AgentCall
 /// # Returns
 ///
 /// - `Value` - Structured JSON representation of the complete thread.
-#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 #[must_use]
 fn thread_to_json_value(thread: &AgentConversationThread) -> Value {
     let AgentConversationThread {
@@ -1460,7 +1457,6 @@ fn thread_to_json_value(thread: &AgentConversationThread) -> Value {
 /// # Returns
 ///
 /// - `Option<AgentConversationThread>` - Reconstructed thread or `None` when `val` is not an object.
-#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 #[must_use]
 fn thread_from_json_value(val: &Value) -> Option<AgentConversationThread> {
     let obj: &Map<String, Value> = val.as_object()?;
@@ -1642,7 +1638,6 @@ pub(crate) fn is_subagent_dispatched_message(msg: &ChatMessageData) -> bool {
 /// # Arguments
 ///
 /// - `&mut AgentConversationThread` - Restored thread entry to sanitize in place.
-#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub(crate) fn normalize_restored_thread(thread: &mut AgentConversationThread) {
     if thread.get_title().trim().is_empty() {
         let _: &mut AgentConversationThread = thread.set_title(DEFAULT_THREAD_TITLE.to_string());
@@ -1696,7 +1691,6 @@ pub(crate) fn normalize_restored_thread(thread: &mut AgentConversationThread) {
 /// # Returns
 ///
 /// - `Result<String, String>` - Formatted JSON string or serialization error.
-#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub(crate) fn serialize_threads_bundle_json(
     bundle: &PersistedThreadsBundle,
 ) -> Result<String, String> {
@@ -1722,7 +1716,6 @@ pub(crate) fn serialize_threads_bundle_json(
 /// # Returns
 ///
 /// - `Result<PersistedThreadsBundle, String>` - Parsed thread bundle or diagnostic error.
-#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub(crate) fn deserialize_threads_bundle_json(raw: &str) -> Result<PersistedThreadsBundle, String> {
     let root: Value = from_str::<Value>(raw).map_err(|err: Error| err.to_string())?;
     let Some(obj) = root.as_object() else {
@@ -1806,8 +1799,9 @@ pub(crate) fn save_threads_bundle(
     }
     #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
     {
-        let _: (&Path, &PersistedThreadsBundle) = (path, bundle);
-        Ok(())
+        let _: &Path = path;
+        let kv: KeyValueStore = guest_kv_store();
+        save_threads_to_kv(&kv, bundle)
     }
 }
 
@@ -1953,7 +1947,8 @@ pub(crate) fn try_load_threads_bundle(
     #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
     {
         let _: &Path = path;
-        Ok(None)
+        let kv: KeyValueStore = guest_kv_store();
+        Ok(load_threads_from_kv(&kv))
     }
 }
 
@@ -4818,4 +4813,203 @@ pub(crate) fn summarize_signal_relay_payload(payload: &Value) -> String {
         return text.to_string();
     }
     payload.to_string()
+}
+
+/// Opens the platform-default host-bridged [`KeyValueStore`] for `euv-agent` inside `guest-wasm`.
+///
+/// # Returns
+///
+/// - `KeyValueStore` - Host-bridged namespaced key-value store (`"euv_agent"`).
+#[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+#[must_use]
+pub(crate) fn guest_kv_store() -> KeyValueStore {
+    KeyValueStore::platform_default(GUEST_KV_NAMESPACE)
+}
+
+/// Loads the persisted [`SecretVaultStore`] from `kv`, reconstructing entries from `secrets_v1` and individual `secret:<name>` keys.
+///
+/// # Arguments
+///
+/// - `&KeyValueStore` - Host-bridged or in-memory key-value store.
+///
+/// # Returns
+///
+/// - `SecretVaultStore` - Hydrated secret vault store.
+#[must_use]
+pub(crate) fn load_secret_vault_from_kv(kv: &KeyValueStore) -> SecretVaultStore {
+    let mut vault: SecretVaultStore = kv
+        .get(GUEST_KV_KEY_SECRETS_VAULT)
+        .and_then(|raw: String| from_str::<SecretVaultStore>(&raw).ok())
+        .unwrap_or_default();
+    let existing_keys: Vec<String> = vault.get_secrets().keys().cloned().collect();
+    for key_id in existing_keys {
+        let storage_key: String = format!("{GUEST_KV_KEY_SECRET_PREFIX}{key_id}");
+        if let Some(latest_val) = kv.get(&storage_key) {
+            let _: Option<String> = vault.get_mut_secrets().insert(key_id, latest_val);
+        }
+    }
+    vault
+}
+
+/// Loads the persisted unified [`ClientConfigBundle`] and [`SecretVaultStore`] from `kv`.
+///
+/// # Arguments
+///
+/// - `&KeyValueStore` - Host-bridged or in-memory key-value store.
+///
+/// # Returns
+///
+/// - `(ClientConfigBundle, SecretVaultStore)` - Restored config bundle and secret vault, or clean defaults.
+#[must_use]
+pub(crate) fn load_bundle_from_kv(kv: &KeyValueStore) -> (ClientConfigBundle, SecretVaultStore) {
+    let vault: SecretVaultStore = load_secret_vault_from_kv(kv);
+    let bundle: ClientConfigBundle = kv
+        .get(GUEST_KV_KEY_BUNDLE)
+        .and_then(|raw: String| from_str::<ClientConfigBundle>(&raw).ok())
+        .map(|cfg: ClientConfigBundle| cfg.sanitized())
+        .unwrap_or_default();
+    (bundle, vault)
+}
+
+/// Redacts and persists `bundle` plus individual secret entries (`secret:<name>`) into `kv`.
+///
+/// # Arguments
+///
+/// - `&KeyValueStore` - Host-bridged or in-memory key-value store.
+/// - `&ClientConfigBundle` - Client configuration bundle to sanitize, redact, and store.
+///
+/// # Returns
+///
+/// - `Result<(ClientConfigBundle, SecretVaultStore), String>` - Redacted bundle and updated vault on success.
+pub(crate) fn save_bundle_to_kv(
+    kv: &KeyValueStore,
+    bundle: &ClientConfigBundle,
+) -> Result<(ClientConfigBundle, SecretVaultStore), String> {
+    let prev_vault: SecretVaultStore = load_secret_vault_from_kv(kv);
+    let prev_keys: Vec<String> = prev_vault.get_secrets().keys().cloned().collect();
+    let mut clean: ClientConfigBundle = bundle.sanitized();
+    let mut next_vault: SecretVaultStore = prev_vault;
+    let _: bool = AgentConfigStore::redact_bundle_secrets(&mut clean, &mut next_vault);
+    for old_key in prev_keys {
+        if !next_vault.get_secrets().contains_key(&old_key) {
+            let storage_key: String = format!("{GUEST_KV_KEY_SECRET_PREFIX}{old_key}");
+            let _: Option<String> = kv.remove(&storage_key);
+        }
+    }
+    for (key_id, secret_val) in next_vault.get_secrets().iter() {
+        let storage_key: String = format!("{GUEST_KV_KEY_SECRET_PREFIX}{key_id}");
+        let _: bool = kv.set(&storage_key, secret_val);
+    }
+    let vault_json: String = to_string_pretty(&next_vault)
+        .map_err(|err: Error| format!("serialize guest secrets failed: {err}"))?;
+    let _: bool = kv.set(GUEST_KV_KEY_SECRETS_VAULT, &vault_json);
+    let bundle_json: String = to_string_pretty(&clean)
+        .map_err(|err: Error| format!("serialize guest config failed: {err}"))?;
+    let _: bool = kv.set(GUEST_KV_KEY_BUNDLE, &bundle_json);
+    Ok((clean, next_vault))
+}
+
+/// Resolves a secret reference (`{secret:<name>}`, `{env:...}`, or raw literal) from `kv`.
+///
+/// # Arguments
+///
+/// - `&KeyValueStore` - Host-bridged or in-memory key-value store.
+/// - `&str` - Raw secret reference or plaintext value.
+///
+/// # Returns
+///
+/// - `String` - Resolved secret string, or empty string when absent.
+#[must_use]
+pub(crate) fn resolve_secret_from_kv(kv: &KeyValueStore, raw: &str) -> String {
+    let trimmed: &str = raw.trim();
+    if let Some(key_id) = SecretVaultStore::parse_secret_ref(trimmed) {
+        let storage_key: String = format!("{GUEST_KV_KEY_SECRET_PREFIX}{key_id}");
+        if let Some(direct) = kv.get(&storage_key) {
+            return direct;
+        }
+    }
+    let vault: SecretVaultStore = load_secret_vault_from_kv(kv);
+    AgentConfigStore::resolve_secret_value(trimmed, &vault)
+}
+
+/// Loads persisted conversation threads from `kv`.
+///
+/// # Arguments
+///
+/// - `&KeyValueStore` - Host-bridged or in-memory key-value store.
+///
+/// # Returns
+///
+/// - `Option<PersistedThreadsBundle>` - Restored thread bundle containing at least one thread, or `None`.
+#[must_use]
+pub(crate) fn load_threads_from_kv(kv: &KeyValueStore) -> Option<PersistedThreadsBundle> {
+    let raw: String = kv.get(GUEST_KV_KEY_THREADS)?;
+    let bundle: PersistedThreadsBundle = deserialize_threads_bundle_json(&raw).ok()?;
+    if bundle.get_threads().is_empty() {
+        None
+    } else {
+        Some(bundle)
+    }
+}
+
+/// Persists `bundle` into `kv` under the structured `threads_v1` key.
+///
+/// # Arguments
+///
+/// - `&KeyValueStore` - Host-bridged or in-memory key-value store.
+/// - `&PersistedThreadsBundle` - Conversation threads bundle to persist.
+///
+/// # Returns
+///
+/// - `Result<(), String>` - `Ok(())` on save or serialization error.
+pub(crate) fn save_threads_to_kv(
+    kv: &KeyValueStore,
+    bundle: &PersistedThreadsBundle,
+) -> Result<(), String> {
+    let json_text: String = serialize_threads_bundle_json(bundle)?;
+    let _: bool = kv.set(GUEST_KV_KEY_THREADS, &json_text);
+    Ok(())
+}
+
+/// Loads persisted paired PC profiles from `kv`.
+///
+/// # Arguments
+///
+/// - `&KeyValueStore` - Host-bridged or in-memory key-value store.
+///
+/// # Returns
+///
+/// - `PairedPcStore` - Restored paired PC store or clean default.
+#[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+#[must_use]
+pub(crate) fn load_paired_pcs_from_kv(kv: &KeyValueStore) -> PairedPcStore {
+    let mut store: PairedPcStore = kv
+        .get(GUEST_KV_KEY_PAIRED_PCS)
+        .and_then(|raw: String| from_str::<PairedPcStore>(&raw).ok())
+        .unwrap_or_default();
+    if store.get_version() == 0 {
+        let _: &mut PairedPcStore = store.set_version(PAIRED_PC_STORE_VERSION);
+    }
+    store
+}
+
+/// Persists `store` into `kv` under the structured `paired_pcs_v1` key.
+///
+/// # Arguments
+///
+/// - `&KeyValueStore` - Host-bridged or in-memory key-value store.
+/// - `&PairedPcStore` - Paired PC profiles store to persist.
+///
+/// # Returns
+///
+/// - `Result<(), String>` - `Ok(())` on save or serialization error.
+#[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+pub(crate) fn save_paired_pcs_to_kv(
+    kv: &KeyValueStore,
+    store: &PairedPcStore,
+) -> Result<(), String> {
+    let json_text: String = to_string_pretty(store)
+        .map_err(|err: Error| format!("serialize guest paired PCs failed: {err}"))?;
+    let _: bool = kv.set(GUEST_KV_KEY_PAIRED_PCS, &json_text);
+    Ok(())
 }

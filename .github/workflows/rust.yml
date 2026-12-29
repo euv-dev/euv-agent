@@ -158,6 +158,7 @@ jobs:
               "python3 -B scripts/test/test-package-version.py",
               "python3 -B scripts/test/test-android-cargo.py",
               "python3 -B scripts/test/test-mobile-host-scripts.py",
+              "python3 -B scripts/test/test-hot-update-e2e.py",
           )
 
           def run_one(command: str) -> tuple[str, int, str]:
@@ -427,7 +428,9 @@ jobs:
   wasm-check:
     needs: [check]
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
+    env:
+      RUST_MIN_STACK: '16777216'
     steps:
       - name: checkout euv-agent
         uses: actions/checkout@v4
@@ -456,6 +459,22 @@ jobs:
             cargo check --workspace --lib --target wasm32-unknown-unknown
           RUSTFLAGS='-D warnings' \
             cargo check -p euv-agent-app --lib --target wasm32-unknown-unknown --no-default-features --features guest-wasm
+
+      - name: run real-artifact hot-update e2e suite
+        run: |
+          set -euo pipefail
+          cargo build --manifest-path ../euv/Cargo.toml --profile cli-fast -p euv-cli --bin euv
+          python3 -B scripts/test/hot_update_e2e.py \
+            --with-mobile-parity \
+            --json-out target/hot-update-e2e.json
+
+      - name: upload hot-update e2e report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: euv-agent-hot-update-e2e
+          path: euv-agent/target/hot-update-e2e.json
+          if-no-files-found: warn
 
   package-android:
     name: package-android-${{ matrix.abi }}

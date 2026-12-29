@@ -23,12 +23,91 @@ impl Default for AgentHotSwapStateV1 {
             chat_scroll_offset: 0.0,
             active_overlay: String::new(),
             focused_target: String::new(),
+            route_stack_panes: Vec::new(),
+            active_mobile_pane: Self::mobile_pane_to_u8(MobileWorkspacePane::Chat),
+            workspace_root: String::new(),
+            active_thread_messages: Vec::new(),
+            pending_attachment_paths: Vec::new(),
         }
     }
 }
 
 /// Deterministic binary wire codec, stream-reattachment, and theme-mapping helpers for `AgentHotSwapStateV1`.
 impl AgentHotSwapStateV1 {
+    /// Encodes a `MobileWorkspacePane` into its compact wire discriminant (`0 = History`, `1 = Chat`, `2 = Tools`).
+    ///
+    /// # Arguments
+    ///
+    /// - `MobileWorkspacePane` - Mobile pane variant.
+    ///
+    /// # Returns
+    ///
+    /// - `u8` - Wire discriminant byte.
+    #[must_use]
+    pub fn mobile_pane_to_u8(pane: MobileWorkspacePane) -> u8 {
+        match pane {
+            MobileWorkspacePane::History => 0,
+            MobileWorkspacePane::Chat => 1,
+            MobileWorkspacePane::Tools => 2,
+        }
+    }
+
+    /// Decodes a compact wire discriminant into a `MobileWorkspacePane`.
+    ///
+    /// # Arguments
+    ///
+    /// - `u8` - Wire discriminant byte (`0..=2`).
+    ///
+    /// # Returns
+    ///
+    /// - `Result<MobileWorkspacePane, GuestAbiError>` - Decoded mobile pane or `InvalidTag`.
+    pub fn u8_to_mobile_pane(raw: u8) -> Result<MobileWorkspacePane, GuestAbiError> {
+        match raw {
+            0 => Ok(MobileWorkspacePane::History),
+            1 => Ok(MobileWorkspacePane::Chat),
+            2 => Ok(MobileWorkspacePane::Tools),
+            other => Err(GuestAbiError::InvalidTag {
+                kind: AGENT_GUEST_FIELD_MOBILE_PANE,
+                tag: u32::from(other),
+            }),
+        }
+    }
+
+    /// Encodes a `ChatRole` into a compact wire discriminant (`0 = User`, `1 = Assistant`, `2 = System`).
+    ///
+    /// # Arguments
+    ///
+    /// - `ChatRole` - Chat message participant role.
+    ///
+    /// # Returns
+    ///
+    /// - `u8` - Wire discriminant byte.
+    #[must_use]
+    pub fn chat_role_to_u8(role: ChatRole) -> u8 {
+        match role {
+            ChatRole::User => 0,
+            ChatRole::Assistant => 1,
+            ChatRole::System => 2,
+        }
+    }
+
+    /// Decodes a compact wire discriminant into a `ChatRole`, defaulting unknown tags safely to `ChatRole::Assistant`.
+    ///
+    /// # Arguments
+    ///
+    /// - `u8` - Wire discriminant byte.
+    ///
+    /// # Returns
+    ///
+    /// - `ChatRole` - Decoded chat role.
+    #[must_use]
+    pub fn u8_to_chat_role(raw: u8) -> ChatRole {
+        match raw {
+            0 => ChatRole::User,
+            2 => ChatRole::System,
+            _ => ChatRole::Assistant,
+        }
+    }
     /// Encodes a `ThemeModePreference` into its compact wire discriminant (`0 = Light`, `1 = Dark`, `2 = System`).
     ///
     /// # Arguments
@@ -307,6 +386,47 @@ impl AgentHotSwapStateV1 {
         out.extend_from_slice(&safe_scroll.to_le_bytes());
         Self::push_str(&mut out, self.get_active_overlay());
         Self::push_str(&mut out, self.get_focused_target());
+        let has_extended: bool = !self.get_route_stack_panes().is_empty()
+            || self.get_active_mobile_pane() != Self::mobile_pane_to_u8(MobileWorkspacePane::Chat)
+            || !self.get_workspace_root().is_empty()
+            || !self.get_active_thread_messages().is_empty()
+            || !self.get_pending_attachment_paths().is_empty();
+        if has_extended {
+            out.extend_from_slice(&AGENT_HOT_SWAP_EXT_MAGIC);
+            let panes_len: usize = self
+                .get_route_stack_panes()
+                .len()
+                .min(AGENT_HOT_SWAP_MAX_ROUTE_STACK);
+            out.extend_from_slice(&(u32::try_from(panes_len).unwrap_or(0)).to_le_bytes());
+            for &pane in self.get_route_stack_panes().iter().take(panes_len) {
+                out.push(pane);
+            }
+            out.push(self.get_active_mobile_pane());
+            Self::push_str(&mut out, self.get_workspace_root());
+            let msg_len: usize = self
+                .get_active_thread_messages()
+                .len()
+                .min(AGENT_HOT_SWAP_MAX_MESSAGES);
+            out.extend_from_slice(&(u32::try_from(msg_len).unwrap_or(0)).to_le_bytes());
+            for msg in self.get_active_thread_messages().iter().take(msg_len) {
+                out.push(msg.get_role_tag());
+                Self::push_str(&mut out, msg.get_author());
+                let content_str: &str = msg.get_content().as_str();
+                let mut end_idx: usize = content_str.len().min(AGENT_HOT_SWAP_MAX_MSG_BYTES);
+                while end_idx > 0 && !content_str.is_char_boundary(end_idx) {
+                    end_idx -= 1;
+                }
+                Self::push_str(&mut out, &content_str[..end_idx]);
+            }
+            let att_len: usize = self
+                .get_pending_attachment_paths()
+                .len()
+                .min(AGENT_HOT_SWAP_MAX_ATTACHMENTS);
+            out.extend_from_slice(&(u32::try_from(att_len).unwrap_or(0)).to_le_bytes());
+            for att_path in self.get_pending_attachment_paths().iter().take(att_len) {
+                Self::push_str(&mut out, att_path);
+            }
+        }
         out
     }
 
@@ -367,6 +487,69 @@ impl AgentHotSwapStateV1 {
                 let focus: String = Self::read_str(bytes, &mut pos)?;
                 (safe_scroll, overlay, focus)
             };
+        let (
+            route_stack_panes,
+            active_mobile_pane,
+            workspace_root,
+            active_thread_messages,
+            pending_attachment_paths,
+        ): (Vec<u8>, u8, String, Vec<AgentHotSwapMessageV1>, Vec<String>) =
+            if bytes[pos..].starts_with(&AGENT_HOT_SWAP_EXT_MAGIC) {
+                pos += AGENT_HOT_SWAP_EXT_MAGIC.len();
+                let panes_len: usize = Self::read_u32(bytes, &mut pos)? as usize;
+                if panes_len > AGENT_HOT_SWAP_MAX_ROUTE_STACK {
+                    return Err(GuestAbiError::LimitExceeded {
+                        kind: AGENT_GUEST_FIELD_ROUTE_PANES,
+                        actual: panes_len,
+                        limit: AGENT_HOT_SWAP_MAX_ROUTE_STACK,
+                    });
+                }
+                let mut panes: Vec<u8> = Vec::with_capacity(panes_len);
+                for _ in 0..panes_len {
+                    let raw_pane: u8 = Self::read_u8(bytes, &mut pos)?;
+                    let _: MobileWorkspacePane = Self::u8_to_mobile_pane(raw_pane)?;
+                    panes.push(raw_pane);
+                }
+                let active_pane: u8 = Self::read_u8(bytes, &mut pos)?;
+                let _: MobileWorkspacePane = Self::u8_to_mobile_pane(active_pane)?;
+                let ws_root: String = Self::read_str(bytes, &mut pos)?;
+                let msg_len: usize = Self::read_u32(bytes, &mut pos)? as usize;
+                if msg_len > AGENT_HOT_SWAP_MAX_MESSAGES {
+                    return Err(GuestAbiError::LimitExceeded {
+                        kind: AGENT_GUEST_FIELD_MESSAGES,
+                        actual: msg_len,
+                        limit: AGENT_HOT_SWAP_MAX_MESSAGES,
+                    });
+                }
+                let mut msgs: Vec<AgentHotSwapMessageV1> = Vec::with_capacity(msg_len);
+                for _ in 0..msg_len {
+                    let role_tag: u8 = Self::read_u8(bytes, &mut pos)?;
+                    let author: String = Self::read_str(bytes, &mut pos)?;
+                    let content: String = Self::read_str(bytes, &mut pos)?;
+                    msgs.push(AgentHotSwapMessageV1::new(role_tag, author, content));
+                }
+                let att_len: usize = Self::read_u32(bytes, &mut pos)? as usize;
+                if att_len > AGENT_HOT_SWAP_MAX_ATTACHMENTS {
+                    return Err(GuestAbiError::LimitExceeded {
+                        kind: AGENT_GUEST_FIELD_ATTACHMENTS,
+                        actual: att_len,
+                        limit: AGENT_HOT_SWAP_MAX_ATTACHMENTS,
+                    });
+                }
+                let mut atts: Vec<String> = Vec::with_capacity(att_len);
+                for _ in 0..att_len {
+                    atts.push(Self::read_str(bytes, &mut pos)?);
+                }
+                (panes, active_pane, ws_root, msgs, atts)
+            } else {
+                (
+                    Vec::new(),
+                    Self::mobile_pane_to_u8(MobileWorkspacePane::Chat),
+                    String::new(),
+                    Vec::new(),
+                    Vec::new(),
+                )
+            };
         if pos != bytes.len() {
             return Err(GuestAbiError::TrailingBytes(bytes.len() - pos));
         }
@@ -385,6 +568,11 @@ impl AgentHotSwapStateV1 {
             chat_scroll_offset,
             active_overlay,
             focused_target,
+            route_stack_panes,
+            active_mobile_pane,
+            workspace_root,
+            active_thread_messages,
+            pending_attachment_paths,
         })
     }
 
@@ -454,6 +642,47 @@ impl AgentHotSwapStateV1 {
         let _: Option<Value> = obj.insert(
             AGENT_HS_JSON_FOCUSED_TARGET.to_string(),
             json!(self.get_focused_target()),
+        );
+        let _: Option<Value> = obj.insert(
+            AGENT_HS_JSON_ROUTE_STACK_PANES.to_string(),
+            json!(self.get_route_stack_panes()),
+        );
+        let _: Option<Value> = obj.insert(
+            AGENT_HS_JSON_ACTIVE_MOBILE_PANE.to_string(),
+            json!(self.get_active_mobile_pane()),
+        );
+        let _: Option<Value> = obj.insert(
+            AGENT_HS_JSON_WORKSPACE_ROOT.to_string(),
+            json!(self.get_workspace_root()),
+        );
+        let msg_values: Vec<Value> = self
+            .get_active_thread_messages()
+            .iter()
+            .take(AGENT_HOT_SWAP_MAX_MESSAGES)
+            .map(|msg: &AgentHotSwapMessageV1| {
+                let mut m_obj: Map<String, Value> = Map::new();
+                let _: Option<Value> = m_obj.insert(
+                    AGENT_HS_JSON_MSG_ROLE.to_string(),
+                    json!(msg.get_role_tag()),
+                );
+                let _: Option<Value> = m_obj.insert(
+                    AGENT_HS_JSON_MSG_AUTHOR.to_string(),
+                    json!(msg.get_author()),
+                );
+                let _: Option<Value> = m_obj.insert(
+                    AGENT_HS_JSON_MSG_CONTENT.to_string(),
+                    json!(msg.get_content()),
+                );
+                Value::Object(m_obj)
+            })
+            .collect();
+        let _: Option<Value> = obj.insert(
+            AGENT_HS_JSON_ACTIVE_THREAD_MESSAGES.to_string(),
+            Value::Array(msg_values),
+        );
+        let _: Option<Value> = obj.insert(
+            AGENT_HS_JSON_PENDING_ATTACHMENT_PATHS.to_string(),
+            json!(self.get_pending_attachment_paths()),
         );
         Value::Object(obj)
     }
@@ -554,6 +783,71 @@ impl AgentHotSwapStateV1 {
             .and_then(Value::as_str)
             .map(str::to_string)
             .unwrap_or_default();
+        let route_stack_panes: Vec<u8> = obj
+            .get(AGENT_HS_JSON_ROUTE_STACK_PANES)
+            .and_then(Value::as_array)
+            .map(|items: &Vec<Value>| {
+                items
+                    .iter()
+                    .take(AGENT_HOT_SWAP_MAX_ROUTE_STACK)
+                    .filter_map(Value::as_u64)
+                    .filter_map(|v: u64| u8::try_from(v).ok())
+                    .filter(|v: &u8| *v <= 2)
+                    .collect::<Vec<u8>>()
+            })
+            .unwrap_or_default();
+        let active_mobile_pane: u8 = obj
+            .get(AGENT_HS_JSON_ACTIVE_MOBILE_PANE)
+            .and_then(Value::as_u64)
+            .and_then(|v: u64| u8::try_from(v).ok())
+            .filter(|v: &u8| *v <= 2)
+            .unwrap_or_else(|| defaults.get_active_mobile_pane());
+        let workspace_root: String = obj
+            .get(AGENT_HS_JSON_WORKSPACE_ROOT)
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .unwrap_or_default();
+        let active_thread_messages: Vec<AgentHotSwapMessageV1> = obj
+            .get(AGENT_HS_JSON_ACTIVE_THREAD_MESSAGES)
+            .and_then(Value::as_array)
+            .map(|items: &Vec<Value>| {
+                items
+                    .iter()
+                    .take(AGENT_HOT_SWAP_MAX_MESSAGES)
+                    .filter_map(|item: &Value| {
+                        let m_obj: &Map<String, Value> = item.as_object()?;
+                        let role_tag: u8 = m_obj
+                            .get(AGENT_HS_JSON_MSG_ROLE)
+                            .and_then(Value::as_u64)
+                            .and_then(|v: u64| u8::try_from(v).ok())
+                            .unwrap_or(1);
+                        let author: String = m_obj
+                            .get(AGENT_HS_JSON_MSG_AUTHOR)
+                            .and_then(Value::as_str)
+                            .map(str::to_string)
+                            .unwrap_or_default();
+                        let content: String = m_obj
+                            .get(AGENT_HS_JSON_MSG_CONTENT)
+                            .and_then(Value::as_str)
+                            .map(str::to_string)
+                            .unwrap_or_default();
+                        Some(AgentHotSwapMessageV1::new(role_tag, author, content))
+                    })
+                    .collect::<Vec<AgentHotSwapMessageV1>>()
+            })
+            .unwrap_or_default();
+        let pending_attachment_paths: Vec<String> = obj
+            .get(AGENT_HS_JSON_PENDING_ATTACHMENT_PATHS)
+            .and_then(Value::as_array)
+            .map(|items: &Vec<Value>| {
+                items
+                    .iter()
+                    .take(AGENT_HOT_SWAP_MAX_ATTACHMENTS)
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect::<Vec<String>>()
+            })
+            .unwrap_or_default();
         Self {
             schema_version,
             active_thread_id,
@@ -569,6 +863,11 @@ impl AgentHotSwapStateV1 {
             chat_scroll_offset,
             active_overlay,
             focused_target,
+            route_stack_panes,
+            active_mobile_pane,
+            workspace_root,
+            active_thread_messages,
+            pending_attachment_paths,
         }
     }
 
@@ -918,11 +1217,40 @@ impl GuestApp for AgentGuestApp {
                     }
                     force_dirty = true;
                 }
+                SystemEvent::FileDrop(FileDropEvent::Dropped(paths, _)) => {
+                    let path_bufs: Vec<PathBuf> = paths
+                        .iter()
+                        .map(|path: &String| PathBuf::from(path))
+                        .collect();
+                    let added: usize = {
+                        let Self { agent_state, .. } = self;
+                        agent_state
+                            .as_ref()
+                            .map(|st: &AgentClientState| st.handle_external_file_drop(&path_bufs))
+                            .unwrap_or(0)
+                    };
+                    if added > 0 {
+                        force_dirty = true;
+                    }
+                }
                 _ => {}
             },
             GuestHostEvent::HttpChunk {
-                request_id, done, ..
+                request_id,
+                status,
+                chunk,
+                done,
+                ..
             } => {
+                let handled_by_state: bool = {
+                    let Self { agent_state, .. } = self;
+                    agent_state.as_ref().is_some_and(|st: &AgentClientState| {
+                        st.ingest_guest_http_chunk(*request_id, *status, chunk.as_slice(), *done)
+                    })
+                };
+                if handled_by_state {
+                    force_dirty = true;
+                }
                 let active_llm: u64 = self.get_state().get_active_llm_stream_id();
                 if active_llm != 0 && *request_id == active_llm {
                     let next_chunks: u64 = self.get_reattached_llm_chunks().saturating_add(1);
@@ -940,7 +1268,19 @@ impl GuestApp for AgentGuestApp {
                     force_dirty = true;
                 }
             }
-            GuestHostEvent::HttpError { request_id, .. } => {
+            GuestHostEvent::HttpError {
+                request_id,
+                message,
+            } => {
+                let handled_by_state: bool = {
+                    let Self { agent_state, .. } = self;
+                    agent_state.as_ref().is_some_and(|st: &AgentClientState| {
+                        st.ingest_guest_http_error(*request_id, message.as_str())
+                    })
+                };
+                if handled_by_state {
+                    force_dirty = true;
+                }
                 let active_llm: u64 = self.get_state().get_active_llm_stream_id();
                 if active_llm != 0 && *request_id == active_llm {
                     {
@@ -952,6 +1292,16 @@ impl GuestApp for AgentGuestApp {
                     let _: &mut AgentHotSwapStateV1 =
                         self.get_mut_state().set_active_llm_stream_id(0);
                     force_dirty = true;
+                }
+            }
+            GuestHostEvent::StorageResult { ok, .. } => {
+                if *ok {
+                    let Self { agent_state, .. } = self;
+                    if let Some(st) = agent_state.as_ref()
+                        && st.refresh_guest_storage_from_mirror()
+                    {
+                        force_dirty = true;
+                    }
                 }
             }
             GuestHostEvent::AudioEvent { handle, .. } => {
@@ -1076,6 +1426,7 @@ impl GuestApp for AgentGuestApp {
                         let _: bool = st
                             .get_release_update_snapshot()
                             .set_if_changed(sync_state.get_release_snapshot().clone());
+                        st.apply_guest_hot_update_status(sync_state.get_hot_update_status());
                         force_dirty = true;
                     } else if channel == AGENT_GUEST_CHANNEL_MOBILE_QR_SCANNED
                         && let Ok(raw_qr) = from_utf8(payload)

@@ -738,9 +738,14 @@ def generate_host_project(
     activity_java_tmpl = (tmpl_dir / "euv_activity.java.tmpl").read_text(encoding="utf-8")
 
     host_lib_rs = host_lib_tmpl
+    showcase_import = (
+        "use euv_showcase::ShowcaseState;"
+        if "use euv_showcase::ShowcaseState;" in host_lib_rs
+        else "use euv_example::ShowcaseState;"
+    )
     host_lib_rs = replace_exact(
         host_lib_rs,
-        "use euv_example::ShowcaseState;",
+        showcase_import,
         "use euv_agent_app::{\n    AGENT_GUEST_CHANNEL_MOBILE_ATTACHMENT_PICKED, AGENT_GUEST_CHANNEL_MOBILE_QR_SCANNED,\n    AGENT_GUEST_CHANNEL_MOBILE_VISION_FRAME, AGENT_GUEST_CHANNEL_MOBILE_WORKSPACE_PICKED,\n    AgentClientState, QrCodeMatrix, VoiceEngineHandle,\n};",
         "host_lib import",
     )
@@ -766,7 +771,7 @@ def generate_host_project(
     host_lib_rs = replace_exact(
         host_lib_rs,
         "impl Drop for EuvAndroidHandle {\n    fn drop(&mut self) {",
-        "impl Drop for EuvAndroidHandle {\n    fn drop(&mut self) {\n        self.state.flush_persistent_state_for_lifecycle();\n        self.state.stop_local_peer_host();",
+        "impl Drop for EuvAndroidHandle {\n    fn drop(&mut self) {\n        self.state.disconnect_hot_updates();\n        self.state.flush_persistent_state_for_lifecycle();\n        self.state.stop_local_peer_host();",
         "host_lib drop hook",
     )
     needs_frame_old = (
@@ -804,11 +809,50 @@ def generate_host_project(
             "    if tag == 3 {\n"
             "        let _: bool = AgentClientState::on_mobile_foreground_resume(&h.state);\n"
             "    } else if tag == 4 || tag == 5 || tag == 6 {\n"
-            "        h.state.flush_persistent_state_for_lifecycle();\n"
+            "        h.state.on_mobile_background_pause();\n"
             "    }"
         ),
         "host_lib foreground lifecycle flush",
     )
+    if "last_guest_updater_sync: Option<GuestUpdaterSyncState>," in host_lib_rs:
+        host_lib_rs = replace_exact(
+            host_lib_rs,
+            "    last_guest_updater_sync: Option<GuestUpdaterSyncState>,",
+            "    last_guest_updater_sync: Option<(String, GuestUpdaterSyncState)>,",
+            "host_lib guest updater sync field",
+        )
+        host_lib_rs = replace_exact(
+            host_lib_rs,
+            (
+                "fn sync_android_guest_updater(h: &mut EuvAndroidHandle) {\n"
+                "    if h.app.is_guest_hot_swap_active() {\n"
+                "        let sync_now: GuestUpdaterSyncState = h.state.build_guest_updater_sync_state();\n"
+                "        if h.last_guest_updater_sync.as_ref() != Some(&sync_now) {\n"
+                "            let _: bool = h.app.push_guest_updater_sync(&sync_now);\n"
+                "            h.last_guest_updater_sync = Some(sync_now);\n"
+                "        }\n"
+                "    } else if h.last_guest_updater_sync.is_some() {\n"
+                "        h.last_guest_updater_sync = None;\n"
+                "    }\n"
+                "}"
+            ),
+            (
+                "fn sync_android_guest_updater(h: &mut EuvAndroidHandle) {\n"
+                "    if h.app.is_guest_hot_swap_active() {\n"
+                "        let guest_id: String = h.state.active_guest_sync_identity();\n"
+                "        let sync_now: GuestUpdaterSyncState = h.state.build_guest_updater_sync_state();\n"
+                "        let sync_key: (String, GuestUpdaterSyncState) = (guest_id, sync_now);\n"
+                "        if h.last_guest_updater_sync.as_ref() != Some(&sync_key) {\n"
+                "            let _: bool = h.app.push_guest_updater_sync(&sync_key.1);\n"
+                "            h.last_guest_updater_sync = Some(sync_key);\n"
+                "        }\n"
+                "    } else if h.last_guest_updater_sync.is_some() {\n"
+                "        h.last_guest_updater_sync = None;\n"
+                "    }\n"
+                "}"
+            ),
+            "host_lib guest updater sync key",
+        )
     host_lib_rs = host_lib_rs + """
 
 static VOICE_PLAY_WAV_METHOD: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
@@ -1536,7 +1580,7 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeDecodeQrLum
     jni_pkg_prefix = f"Java_{PACKAGE_ID.replace('.', '_')}_EuvNativeBridge_"
     host_lib_rs = host_lib_rs.replace("Java_dev_euv_showcase_EuvNativeBridge_", jni_pkg_prefix)
 
-    for forbidden in ("euv_example", "ShowcaseState", "create_showcase_app_for_platform", "Java_dev_euv_showcase_"):
+    for forbidden in ("euv_example", "euv_showcase", "ShowcaseState", "create_showcase_app_for_platform", "Java_dev_euv_showcase_"):
         if forbidden in host_lib_rs:
             raise RuntimeError(f"Unpatched showcase symbol {forbidden!r} remained in generated host lib.rs")
 

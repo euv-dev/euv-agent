@@ -404,7 +404,6 @@ fn stream_http_get_covers_redirects_errors_truncation_and_midstream_cancel() {
     let _: bool = srv.join().is_ok();
     let _: io::Result<()> = fs::remove_dir_all(&dir);
 }
-
 #[test]
 fn stream_http_get_sends_updater_headers_updates_accept_across_redirects_and_handles_protocol_rel()
 {
@@ -647,7 +646,6 @@ fn stream_http_get_emits_initial_intermediate_and_final_progress_and_proxy_tunne
     let _: bool = srv.join().is_ok();
     let _: io::Result<()> = fs::remove_dir_all(&dir);
 }
-
 #[test]
 fn proxy_tunnel_no_proxy_and_buffered_fallback_coverage() {
     let listener: TcpListener = TcpListener::bind("127.0.0.1:0").expect("bind proxy test srv");
@@ -805,7 +803,10 @@ fn proxy_tunnel_no_proxy_and_buffered_fallback_coverage() {
     unsafe {
         env::set_var("HTTP_PROXY", format!("http://{addr}"));
         env::set_var("HTTPS_PROXY", format!("http://{addr}"));
-        env::set_var("NO_PROXY", " , :8080, .bypass.local:443, exact.local ");
+        env::set_var(
+            "NO_PROXY",
+            " , :8080, 127.0.0.1, localhost, .bypass.local:443, exact.local ",
+        );
     }
     let bypass_sub: ParsedStreamUrl =
         parse_stream_http_url("https://api.bypass.local/x").expect("sub");
@@ -828,15 +829,42 @@ fn proxy_tunnel_no_proxy_and_buffered_fallback_coverage() {
     }
     assert_eq!(resolve_http_proxy_url_for_target(&proxied_http), None);
     unsafe {
-        env::remove_var("NO_PROXY");
-        env::set_var("HTTP_PROXY", format!("http://user:pass@{addr}"));
+        env::set_var("NO_PROXY", "127.0.0.1,localhost");
+        env::set_var("HTTP_PROXY", "http://127.0.0.1:1");
     }
-    let _: Result<Vec<u8>, String> = stream_http_get(
-        &format!("http://{addr}/auth-fallback"),
+    let proxy_cancel: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+    let proxy_cancel_bg: Arc<AtomicBool> = Arc::clone(&proxy_cancel);
+    let proxy_cancel_thread: JoinHandle<()> = spawn(move || {
+        sleep(Duration::from_millis(80));
+        proxy_cancel_bg.store(true, Ordering::Release);
+    });
+    let proxy_err: String = HttpRetryPolicy::stream_get(
+        "http://remote.invalid/unreachable-proxy",
         None,
         &noop,
-        &cancel,
-    );
+        &proxy_cancel,
+    )
+    .expect_err("unreachable http proxy fails");
+    let _: bool = proxy_cancel_thread.join().is_ok();
+    assert!(!proxy_err.is_empty());
+    unsafe {
+        env::set_var("HTTP_PROXY", "http://user:pass@127.0.0.1:1");
+    }
+    let auth_cancel: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+    let auth_cancel_bg: Arc<AtomicBool> = Arc::clone(&auth_cancel);
+    let auth_cancel_thread: JoinHandle<()> = spawn(move || {
+        sleep(Duration::from_millis(80));
+        auth_cancel_bg.store(true, Ordering::Release);
+    });
+    let auth_err: String = HttpRetryPolicy::stream_get(
+        "http://remote.invalid/auth-proxy-fail",
+        None,
+        &noop,
+        &auth_cancel,
+    )
+    .expect_err("unreachable authenticated proxy fails via buffered fallback");
+    let _: bool = auth_cancel_thread.join().is_ok();
+    assert!(!auth_err.is_empty());
     unsafe {
         match saved_http {
             Some(v) => env::set_var("HTTP_PROXY", v),
@@ -851,6 +879,708 @@ fn proxy_tunnel_no_proxy_and_buffered_fallback_coverage() {
             None => env::remove_var("NO_PROXY"),
         }
     }
+    let _: Result<Vec<u8>, String> =
+        HttpRetryPolicy::stream_get(&format!("http://{addr}/quit"), None, &noop, &cancel);
+    let _: bool = srv.join().is_ok();
+    let _: io::Result<()> = fs::remove_dir_all(&dir);
+}
+#[test]
+fn stream_http_get_resumes_range_from_dot_part_and_returns_updater_cancel_sentinel() {
+    let dir: PathBuf = make_temp_dir("http-stream-range-resume");
+    let full_payload: Vec<u8> =
+        b"0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ".to_vec();
+    let total_len: usize = full_payload.len();
+    let payload_srv: Vec<u8> = full_payload.clone();
+    let seen_headers: Arc<Mutex<Vec<(String, String)>>> = Arc::new(Mutex::new(Vec::new()));
+    let seen_srv: Arc<Mutex<Vec<(String, String)>>> = Arc::clone(&seen_headers);
+    let cancel_gate: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+    let gate_srv: Arc<AtomicBool> = Arc::clone(&cancel_gate);
+    let listener: TcpListener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+    let addr: SocketAddr = listener.local_addr().expect("local addr");
+    let srv: JoinHandle<()> = spawn(move || {
+        for _ in 0..16 {
+            let Ok((mut stream, _)) = listener.accept() else {
+                break;
+            };
+            let _: io::Result<()> = stream.set_read_timeout(Some(Duration::from_secs(2)));
+            let mut buf: [u8; 2048] = [0u8; 2048];
+            let n: usize = stream.read(&mut buf).unwrap_or(0);
+            let raw: String = String::from_utf8_lossy(&buf[..n]).into_owned();
+            let path: String = raw
+                .lines()
+                .next()
+                .unwrap_or("")
+                .split_whitespace()
+                .nth(1)
+                .unwrap_or("/")
+                .to_string();
+            if path == "/quit" {
+                let _: io::Result<()> = stream.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+                );
+                break;
+            }
+            let range_hdr: String = raw
+                .lines()
+                .find(|l: &&str| l.to_ascii_lowercase().starts_with("range:"))
+                .map(|l: &str| {
+                    l.split_once(':')
+                        .map(|(_, v): (&str, &str)| v.trim())
+                        .unwrap_or("")
+                })
+                .unwrap_or("")
+                .to_string();
+            let accept_enc: String = raw
+                .lines()
+                .find(|l: &&str| l.to_ascii_lowercase().starts_with("accept-encoding:"))
+                .map(|l: &str| {
+                    l.split_once(':')
+                        .map(|(_, v): (&str, &str)| v.trim())
+                        .unwrap_or("")
+                })
+                .unwrap_or("")
+                .to_string();
+            if let Ok(mut guard) = seen_srv.lock() {
+                guard.push((range_hdr.clone(), accept_enc));
+            }
+            if path == "/cancel-then-resume" {
+                if let Some(start_str) = range_hdr
+                    .strip_prefix("bytes=")
+                    .and_then(|s: &str| s.strip_suffix('-'))
+                    && let Ok(start) = start_str.parse::<usize>()
+                    && start < payload_srv.len()
+                {
+                    let rem: &[u8] = &payload_srv[start..];
+                    let end_idx: usize = payload_srv.len() - 1;
+                    let head: String = format!(
+                        "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {start}-{end_idx}/{}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        payload_srv.len(),
+                        rem.len()
+                    );
+                    let _: io::Result<()> = stream.write_all(head.as_bytes());
+                    let _: io::Result<()> = stream.write_all(rem);
+                } else {
+                    let head: String = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        payload_srv.len()
+                    );
+                    let _: io::Result<()> = stream.write_all(head.as_bytes());
+                    let _: io::Result<()> = stream.write_all(&payload_srv[..16]);
+                    let _: io::Result<()> = stream.flush();
+                    for _ in 0..200 {
+                        if gate_srv.load(Ordering::Acquire) {
+                            break;
+                        }
+                        sleep(Duration::from_millis(5));
+                    }
+                }
+            } else if path == "/ignore-range-200" {
+                let head: String = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    payload_srv.len()
+                );
+                let _: io::Result<()> = stream.write_all(head.as_bytes());
+                let _: io::Result<()> = stream.write_all(&payload_srv);
+            } else if path == "/stale-416" {
+                if !range_hdr.is_empty() {
+                    let resp: String = format!(
+                        "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                        payload_srv.len()
+                    );
+                    let _: io::Result<()> = stream.write_all(resp.as_bytes());
+                } else {
+                    let head: String = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        payload_srv.len()
+                    );
+                    let _: io::Result<()> = stream.write_all(head.as_bytes());
+                    let _: io::Result<()> = stream.write_all(&payload_srv);
+                }
+            }
+            let _: io::Result<()> = stream.flush();
+        }
+    });
+    let dest: PathBuf = dir.join("guest.wasm");
+    let part_path: PathBuf = dir.join("guest.wasm.part");
+    let gate_cb: Arc<AtomicBool> = Arc::clone(&cancel_gate);
+    let cancel_err: String = HttpRetryPolicy::stream_get(
+        &format!("http://{addr}/cancel-then-resume"),
+        Some(&dest),
+        &move |done: u64, _total: u64| {
+            if done >= 16 {
+                gate_cb.store(true, Ordering::Release);
+            }
+        },
+        cancel_gate.as_ref(),
+    )
+    .expect_err("midstream cancel must fail with sentinel");
+    assert_eq!(cancel_err, "download cancelled");
+    assert!(!dest.exists());
+    assert!(part_path.is_file());
+    assert_eq!(fs::read(&part_path).unwrap(), &full_payload[..16]);
+    let resume_cancel: AtomicBool = AtomicBool::new(false);
+    let resume_progress: Arc<Mutex<Vec<(u64, u64)>>> = Arc::new(Mutex::new(Vec::new()));
+    let prog_clone: Arc<Mutex<Vec<(u64, u64)>>> = Arc::clone(&resume_progress);
+    HttpRetryPolicy::stream_get(
+        &format!("http://{addr}/cancel-then-resume"),
+        Some(&dest),
+        &move |done: u64, total: u64| {
+            if let Ok(mut guard) = prog_clone.lock() {
+                guard.push((done, total));
+            }
+        },
+        &resume_cancel,
+    )
+    .expect("resumed 206 download must succeed");
+    assert!(!part_path.exists());
+    assert_eq!(fs::read(&dest).unwrap(), full_payload);
+    let prog_events: Vec<(u64, u64)> = resume_progress
+        .lock()
+        .map(|g: MutexGuard<'_, Vec<(u64, u64)>>| g.clone())
+        .unwrap_or_default();
+    assert!(
+        prog_events
+            .iter()
+            .any(|(d, t): &(u64, u64)| *d >= 16 && *t == total_len as u64)
+    );
+    assert_eq!(
+        prog_events.last().copied(),
+        Some((total_len as u64, total_len as u64))
+    );
+    let dest_200: PathBuf = dir.join("fallback-200.wasm");
+    let part_200: PathBuf = dir.join("fallback-200.wasm.part");
+    fs::write(&part_200, b"STALE_PREFIX").unwrap();
+    let noop: fn(u64, u64) = |_: u64, _: u64| {};
+    HttpRetryPolicy::stream_get(
+        &format!("http://{addr}/ignore-range-200"),
+        Some(&dest_200),
+        &noop,
+        &resume_cancel,
+    )
+    .expect("200 fallback must truncate stale part");
+    assert_eq!(fs::read(&dest_200).unwrap(), full_payload);
+    assert!(!part_200.exists());
+    let dest_416: PathBuf = dir.join("recover-416.wasm");
+    let part_416: PathBuf = dir.join("recover-416.wasm.part");
+    fs::write(&part_416, vec![b'Z'; total_len + 32]).unwrap();
+    HttpRetryPolicy::stream_get(
+        &format!("http://{addr}/stale-416"),
+        Some(&dest_416),
+        &noop,
+        &resume_cancel,
+    )
+    .expect("416 must wipe stale part and retry from byte 0");
+    assert_eq!(fs::read(&dest_416).unwrap(), full_payload);
+    assert!(!part_416.exists());
+    let hdrs: Vec<(String, String)> = seen_headers
+        .lock()
+        .map(|g: MutexGuard<'_, Vec<(String, String)>>| g.clone())
+        .unwrap_or_default();
+    assert!(
+        hdrs.iter()
+            .any(|(r, enc): &(String, String)| r == "bytes=16-" && enc == "identity")
+    );
+    let _: Result<Vec<u8>, String> =
+        HttpRetryPolicy::stream_get(&format!("http://{addr}/quit"), None, &noop, &resume_cancel);
+    let _: bool = srv.join().is_ok();
+    let _: io::Result<()> = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn stream_http_get_retries_transient_503_and_midstream_drop_preserving_part_file() {
+    let dir: PathBuf = make_temp_dir("http-stream-transient-retry");
+    let full_payload: Vec<u8> = b"RETRY_HEADER_BYTES_AND_RESUMED_TAIL_PAYLOAD_DATA".to_vec();
+    let payload_srv: Vec<u8> = full_payload.clone();
+    let attempts: Arc<AtomicU64> = Arc::new(AtomicU64::new(0));
+    let attempts_srv: Arc<AtomicU64> = Arc::clone(&attempts);
+    let listener: TcpListener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+    let addr: SocketAddr = listener.local_addr().expect("local addr");
+    let srv: JoinHandle<()> = spawn(move || {
+        for _ in 0..8 {
+            let Ok((mut stream, _)) = listener.accept() else {
+                break;
+            };
+            let _: io::Result<()> = stream.set_read_timeout(Some(Duration::from_secs(2)));
+            let mut buf: [u8; 2048] = [0u8; 2048];
+            let n: usize = stream.read(&mut buf).unwrap_or(0);
+            let raw: String = String::from_utf8_lossy(&buf[..n]).into_owned();
+            let path: &str = raw
+                .lines()
+                .next()
+                .unwrap_or("")
+                .split_whitespace()
+                .nth(1)
+                .unwrap_or("/");
+            if path == "/quit" {
+                let _: io::Result<()> = stream.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+                );
+                break;
+            }
+            let range_hdr: String = raw
+                .lines()
+                .find(|l: &&str| l.to_ascii_lowercase().starts_with("range:"))
+                .map(|l: &str| {
+                    l.split_once(':')
+                        .map(|(_, v): (&str, &str)| v.trim())
+                        .unwrap_or("")
+                })
+                .unwrap_or("")
+                .to_string();
+            let cur: u64 = attempts_srv.fetch_add(1, Ordering::AcqRel);
+            if cur == 0 {
+                let _: io::Result<()> = stream.write_all(
+                    b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 4\r\nConnection: close\r\n\r\nbusy",
+                );
+            } else if cur == 1 {
+                let head: String = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    payload_srv.len()
+                );
+                let _: io::Result<()> = stream.write_all(head.as_bytes());
+                let _: io::Result<()> = stream.write_all(&payload_srv[..18]);
+            } else {
+                let start: usize = range_hdr
+                    .strip_prefix("bytes=")
+                    .and_then(|s: &str| s.strip_suffix('-'))
+                    .and_then(|s: &str| s.parse::<usize>().ok())
+                    .unwrap_or(0);
+                assert_eq!(start, 18);
+                let rem: &[u8] = &payload_srv[start..];
+                let end_idx: usize = payload_srv.len() - 1;
+                let head: String = format!(
+                    "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {start}-{end_idx}/{}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    payload_srv.len(),
+                    rem.len()
+                );
+                let _: io::Result<()> = stream.write_all(head.as_bytes());
+                let _: io::Result<()> = stream.write_all(rem);
+            }
+            let _: io::Result<()> = stream.flush();
+        }
+    });
+    let dest: PathBuf = dir.join("retried.wasm");
+    let cancel: AtomicBool = AtomicBool::new(false);
+    let noop: fn(u64, u64) = |_: u64, _: u64| {};
+    HttpRetryPolicy::stream_get(&format!("http://{addr}/flaky"), Some(&dest), &noop, &cancel)
+        .expect("503 + midstream drop should auto-retry and resume from byte 18");
+    assert_eq!(attempts.load(Ordering::Acquire), 3);
+    assert_eq!(fs::read(&dest).unwrap(), full_payload);
+    let _: Result<Vec<u8>, String> =
+        HttpRetryPolicy::stream_get(&format!("http://{addr}/quit"), None, &noop, &cancel);
+    let _: bool = srv.join().is_ok();
+    let _: io::Result<()> = fs::remove_dir_all(&dir);
+}
+#[test]
+fn stream_http_get_content_range_chunked_cancel_and_error_branches() {
+    let dir: PathBuf = make_temp_dir("http-stream-range-err-cov");
+    let noop: fn(u64, u64) = |_: u64, _: u64| {};
+
+    let pre_cancel: AtomicBool = AtomicBool::new(true);
+    let pre_err: String =
+        HttpRetryPolicy::stream_get("http://127.0.0.1:1/never", None, &noop, &pre_cancel)
+            .expect_err("pre-cancelled must fail");
+    assert_eq!(pre_err, HTTP_ERR_DOWNLOAD_CANCELLED);
+
+    let bad_range_hits: Arc<AtomicU64> = Arc::new(AtomicU64::new(0));
+    let bad_range_hits_srv: Arc<AtomicU64> = Arc::clone(&bad_range_hits);
+    let listener: TcpListener = TcpListener::bind("127.0.0.1:0").expect("bind cov srv");
+    let addr: SocketAddr = listener.local_addr().expect("addr");
+    let srv: JoinHandle<()> = spawn(move || {
+        for _ in 0..32 {
+            let Ok((mut stream, _)) = listener.accept() else {
+                break;
+            };
+            let _: io::Result<()> = stream.set_read_timeout(Some(Duration::from_secs(2)));
+            let mut buf: [u8; 2048] = [0u8; 2048];
+            let n: usize = stream.read(&mut buf).unwrap_or(0);
+            let raw: String = String::from_utf8_lossy(&buf[..n]).into_owned();
+            let path: &str = raw
+                .lines()
+                .next()
+                .unwrap_or("")
+                .split_whitespace()
+                .nth(1)
+                .unwrap_or("/");
+            if path == "/quit" {
+                let _: io::Result<()> = stream.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+                );
+                break;
+            }
+            if path == "/chunked-file" {
+                let _: io::Result<()> = stream.write_all(
+                    b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n5\r\nhello\r\n6\r\n world\r\n0\r\n\r\n",
+                );
+            } else if path == "/range-star" {
+                let _: io::Result<()> = stream.write_all(
+                    b"HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 4-9/*\r\nContent-Length: 6\r\nConnection: close\r\n\r\n567890",
+                );
+            } else if path == "/range-bad-prefix" {
+                let hit: u64 = bad_range_hits_srv.fetch_add(1, Ordering::AcqRel);
+                if hit == 0 {
+                    let _: io::Result<()> = stream.write_all(
+                        b"HTTP/1.1 206 Partial Content\r\nContent-Range: items 4-9/10\r\nContent-Length: 6\r\nConnection: close\r\n\r\n567890",
+                    );
+                } else {
+                    let _: io::Result<()> = stream.write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\n0123456789",
+                    );
+                }
+            } else if path == "/range-end-lt-start" {
+                let _: io::Result<()> = stream.write_all(
+                    b"HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 8-4/10\r\nContent-Length: 2\r\nConnection: close\r\n\r\nab",
+                );
+            } else if path == "/range-end-ge-total" {
+                let _: io::Result<()> = stream.write_all(
+                    b"HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 4-10/10\r\nContent-Length: 6\r\nConnection: close\r\n\r\n567890",
+                );
+            } else if path == "/range-len-mismatch" {
+                let _: io::Result<()> = stream.write_all(
+                    b"HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 4-9/10\r\nContent-Length: 3\r\nConnection: close\r\n\r\n567",
+                );
+            } else if path == "/missing-loc" {
+                let _: io::Result<()> = stream.write_all(
+                    b"HTTP/1.1 302 Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                );
+            } else if path == "/loop-redir" {
+                let _: io::Result<()> = stream.write_all(
+                    b"HTTP/1.1 302 Found\r\nLocation: /loop-redir\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                );
+            } else if path == "/retry-after-cancel" {
+                let _: io::Result<()> = stream.write_all(
+                    b"HTTP/1.1 503 Service Unavailable\r\nRetry-After: 5\r\nContent-Length: 4\r\nConnection: close\r\n\r\nbusy",
+                );
+            } else if path == "/slow-cancel-file" {
+                let _: io::Result<()> = stream.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 2048\r\nConnection: close\r\n\r\n01234567",
+                );
+                let _: io::Result<()> = stream.flush();
+                sleep(Duration::from_millis(350));
+            } else if path == "/small-ok" {
+                let _: io::Result<()> = stream.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\ntest",
+                );
+            }
+            let _: io::Result<()> = stream.flush();
+        }
+    });
+
+    let cancel: AtomicBool = AtomicBool::new(false);
+    let chunked_dest: PathBuf = dir.join("chunked.bin");
+    HttpRetryPolicy::stream_get(
+        &format!("http://{addr}/chunked-file"),
+        Some(&chunked_dest),
+        &noop,
+        &cancel,
+    )
+    .expect("chunked download to disk succeeds");
+    assert_eq!(fs::read(&chunked_dest).unwrap(), b"hello world");
+
+    let star_dest: PathBuf = dir.join("star.bin");
+    let star_part: PathBuf = dir.join("star.bin.part");
+    fs::write(&star_part, b"1234").expect("seed part");
+    HttpRetryPolicy::stream_get(
+        &format!("http://{addr}/range-star"),
+        Some(&star_dest),
+        &noop,
+        &cancel,
+    )
+    .expect("206 with wildcard total succeeds");
+    assert_eq!(fs::read(&star_dest).unwrap(), b"1234567890");
+
+    let bad_prefix_dest: PathBuf = dir.join("bad-prefix.bin");
+    let bad_prefix_part: PathBuf = dir.join("bad-prefix.bin.part");
+    fs::write(&bad_prefix_part, b"1234").expect("seed bad-prefix part");
+    HttpRetryPolicy::stream_get(
+        &format!("http://{addr}/range-bad-prefix"),
+        Some(&bad_prefix_dest),
+        &noop,
+        &cancel,
+    )
+    .expect("invalid range prefix resets part and retries full 200");
+    assert_eq!(fs::read(&bad_prefix_dest).unwrap(), b"0123456789");
+
+    for bad_path in [
+        "/range-end-lt-start",
+        "/range-end-ge-total",
+        "/range-len-mismatch",
+    ] {
+        let dest_i: PathBuf = dir.join(format!("{}.bin", bad_path.trim_start_matches('/')));
+        let part_i: PathBuf = dir.join(format!("{}.bin.part", bad_path.trim_start_matches('/')));
+        fs::write(&part_i, b"1234").expect("seed part");
+        let err: String = HttpRetryPolicy::stream_get(
+            &format!("http://{addr}{bad_path}"),
+            Some(&dest_i),
+            &noop,
+            &cancel,
+        )
+        .expect_err("invalid 206 range rejected");
+        assert!(!err.is_empty());
+    }
+
+    let missing_loc_err: String =
+        HttpRetryPolicy::stream_get(&format!("http://{addr}/missing-loc"), None, &noop, &cancel)
+            .expect_err("302 without Location fails");
+    assert_eq!(missing_loc_err, HTTP_ERR_MISSING_REDIRECT_LOCATION);
+
+    let loop_err: String =
+        HttpRetryPolicy::stream_get(&format!("http://{addr}/loop-redir"), None, &noop, &cancel)
+            .expect_err("redirect loop fails");
+    assert_eq!(loop_err, HTTP_ERR_TOO_MANY_REDIRECTS);
+
+    let dir_target: PathBuf = dir.join("existing-dir-target");
+    fs::create_dir_all(&dir_target).expect("create dir target");
+    assert!(
+        HttpRetryPolicy::stream_get(
+            &format!("http://{addr}/small-ok"),
+            Some(&dir_target),
+            &noop,
+            &cancel
+        )
+        .is_err()
+    );
+
+    let retry_cancel: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+    let retry_cancel_bg: Arc<AtomicBool> = Arc::clone(&retry_cancel);
+    let cancel_thread_1: JoinHandle<()> = spawn(move || {
+        sleep(Duration::from_millis(60));
+        retry_cancel_bg.store(true, Ordering::Release);
+    });
+    let retry_err: String = HttpRetryPolicy::stream_get(
+        &format!("http://{addr}/retry-after-cancel"),
+        None,
+        &noop,
+        &retry_cancel,
+    )
+    .expect_err("cancel during Retry-After sleep");
+    let _: bool = cancel_thread_1.join().is_ok();
+    assert_eq!(retry_err, HTTP_ERR_DOWNLOAD_CANCELLED);
+
+    let mid_cancel: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+    let mid_cancel_bg: Arc<AtomicBool> = Arc::clone(&mid_cancel);
+    let cancel_thread_2: JoinHandle<()> = spawn(move || {
+        sleep(Duration::from_millis(50));
+        mid_cancel_bg.store(true, Ordering::Release);
+    });
+    let slow_dest: PathBuf = dir.join("slow-cancel.bin");
+    let mid_err: String = HttpRetryPolicy::stream_get(
+        &format!("http://{addr}/slow-cancel-file"),
+        Some(&slow_dest),
+        &noop,
+        &mid_cancel,
+    )
+    .expect_err("cancel mid-stream file download");
+    let _: bool = cancel_thread_2.join().is_ok();
+    assert_eq!(mid_err, HTTP_ERR_DOWNLOAD_CANCELLED);
+
+    let _: Result<Vec<u8>, String> =
+        HttpRetryPolicy::stream_get(&format!("http://{addr}/quit"), None, &noop, &cancel);
+    let _: bool = srv.join().is_ok();
+    let _: io::Result<()> = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn stream_http_get_part_dir_chunked_mismatch_redirect_eof_and_proxy_errors() {
+    let dir: PathBuf = make_temp_dir("http-stream-extra-cov");
+    let noop: fn(u64, u64) = |_: u64, _: u64| {};
+    let cancel: AtomicBool = AtomicBool::new(false);
+
+    let listener: TcpListener = TcpListener::bind("127.0.0.1:0").expect("bind extra cov srv");
+    let addr: SocketAddr = listener.local_addr().expect("addr");
+    let srv_addr: SocketAddr = addr;
+    let srv: JoinHandle<()> = spawn(move || {
+        for _ in 0..32 {
+            let Ok((mut stream, _)) = listener.accept() else {
+                break;
+            };
+            let _: io::Result<()> = stream.set_read_timeout(Some(Duration::from_secs(2)));
+            let mut buf: [u8; 2048] = [0u8; 2048];
+            let n: usize = stream.read(&mut buf).unwrap_or(0);
+            let raw: String = String::from_utf8_lossy(&buf[..n]).into_owned();
+            let path: &str = raw
+                .lines()
+                .next()
+                .unwrap_or("")
+                .split_whitespace()
+                .nth(1)
+                .unwrap_or("/");
+            if path == "/quit" {
+                let _: io::Result<()> = stream.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+                );
+                break;
+            }
+            if path == "/chunked-mem" {
+                let _: io::Result<()> = stream.write_all(
+                    b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n4\r\nrust\r\n0\r\n\r\n",
+                );
+            } else if path == "/proto-rel" {
+                let resp: String = format!(
+                    "HTTP/1.1 302 Found\r\nLocation: //{srv_addr}/final-ok\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                );
+                let _: io::Result<()> = stream.write_all(resp.as_bytes());
+            } else if path == "/final-ok" {
+                let _: io::Result<()> = stream.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+                );
+            } else if path == "/range-chunked-short" {
+                let _: io::Result<()> = stream.write_all(
+                    b"HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 4-9/10\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n3\r\n567\r\n0\r\n\r\n",
+                );
+            } else if path == "/eof-head" {
+                drop(stream);
+                continue;
+            } else if path == "/slow-head-cancel" {
+                sleep(Duration::from_millis(350));
+                let _: io::Result<()> = stream.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+                );
+            } else if path == "/trunc-file" {
+                let _: io::Result<()> = stream.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\n12345",
+                );
+            } else if path == "/bad-chunked" {
+                let _: io::Result<()> = stream.write_all(
+                    b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\nZZZZ\r\n",
+                );
+            } else if path == "/small-ok" {
+                let _: io::Result<()> = stream.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\ntest",
+                );
+            }
+            let _: io::Result<()> = stream.flush();
+        }
+    });
+
+    let mem_chunked: Vec<u8> =
+        HttpRetryPolicy::stream_get(&format!("http://{addr}/chunked-mem"), None, &noop, &cancel)
+            .expect("in-memory chunked get succeeds");
+    assert_eq!(mem_chunked, b"rust");
+
+    let redir_bytes: Vec<u8> =
+        HttpRetryPolicy::stream_get(&format!("http://{addr}/proto-rel"), None, &noop, &cancel)
+            .expect("protocol-relative redirect succeeds");
+    assert_eq!(redir_bytes, b"ok");
+
+    let part_is_dir_dest: PathBuf = dir.join("part-dir.bin");
+    let part_is_dir_part: PathBuf = dir.join("part-dir.bin.part");
+    fs::create_dir_all(&part_is_dir_part).expect("create .part as directory");
+    let open_err: String = HttpRetryPolicy::stream_get(
+        &format!("http://{addr}/small-ok"),
+        Some(&part_is_dir_dest),
+        &noop,
+        &cancel,
+    )
+    .expect_err("directory .part fails open");
+    assert!(open_err.contains("open temp download file failed"));
+
+    let short_dest: PathBuf = dir.join("chunked-short.bin");
+    let short_part: PathBuf = dir.join("chunked-short.bin.part");
+    fs::write(&short_part, b"1234").expect("seed short part");
+    let short_cancel: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+    let short_cancel_bg: Arc<AtomicBool> = Arc::clone(&short_cancel);
+    let short_cancel_thread: JoinHandle<()> = spawn(move || {
+        sleep(Duration::from_millis(200));
+        short_cancel_bg.store(true, Ordering::Release);
+    });
+    let short_err: String = HttpRetryPolicy::stream_get(
+        &format!("http://{addr}/range-chunked-short"),
+        Some(&short_dest),
+        &noop,
+        &short_cancel,
+    )
+    .expect_err("short chunked 206 fails total length check");
+    let _: bool = short_cancel_thread.join().is_ok();
+    assert!(!short_err.is_empty());
+
+    let trunc_dest: PathBuf = dir.join("trunc.bin");
+    let trunc_cancel: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+    let trunc_cancel_bg: Arc<AtomicBool> = Arc::clone(&trunc_cancel);
+    let trunc_cancel_thread: JoinHandle<()> = spawn(move || {
+        sleep(Duration::from_millis(120));
+        trunc_cancel_bg.store(true, Ordering::Release);
+    });
+    let trunc_err: String = HttpRetryPolicy::stream_get(
+        &format!("http://{addr}/trunc-file"),
+        Some(&trunc_dest),
+        &noop,
+        &trunc_cancel,
+    )
+    .expect_err("truncated file download fails");
+    let _: bool = trunc_cancel_thread.join().is_ok();
+    assert!(!trunc_err.is_empty());
+
+    let eof_cancel: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+    let eof_cancel_bg: Arc<AtomicBool> = Arc::clone(&eof_cancel);
+    let eof_cancel_thread: JoinHandle<()> = spawn(move || {
+        sleep(Duration::from_millis(120));
+        eof_cancel_bg.store(true, Ordering::Release);
+    });
+    let eof_err: String =
+        HttpRetryPolicy::stream_get(&format!("http://{addr}/eof-head"), None, &noop, &eof_cancel)
+            .expect_err("eof before status line fails");
+    let _: bool = eof_cancel_thread.join().is_ok();
+    assert!(!eof_err.is_empty());
+
+    let head_cancel: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+    let head_cancel_bg: Arc<AtomicBool> = Arc::clone(&head_cancel);
+    let head_cancel_thread: JoinHandle<()> = spawn(move || {
+        sleep(Duration::from_millis(60));
+        head_cancel_bg.store(true, Ordering::Release);
+    });
+    let head_cancel_err: String = HttpRetryPolicy::stream_get(
+        &format!("http://{addr}/slow-head-cancel"),
+        None,
+        &noop,
+        &head_cancel,
+    )
+    .expect_err("cancel while awaiting response headers fails");
+    let _: bool = head_cancel_thread.join().is_ok();
+    assert_eq!(head_cancel_err, HTTP_ERR_DOWNLOAD_CANCELLED);
+
+    let bad_chunk_dest: PathBuf = dir.join("bad-chunked.bin");
+    let bad_chunk_file_err: String = HttpRetryPolicy::stream_get(
+        &format!("http://{addr}/bad-chunked"),
+        Some(&bad_chunk_dest),
+        &noop,
+        &cancel,
+    )
+    .expect_err("invalid chunked file body fails");
+    assert!(bad_chunk_file_err.contains("read streaming HTTP body failed"));
+
+    let bad_chunk_mem_err: String =
+        HttpRetryPolicy::stream_get(&format!("http://{addr}/bad-chunked"), None, &noop, &cancel)
+            .expect_err("invalid chunked in-memory body fails");
+    assert!(bad_chunk_mem_err.contains("read streaming HTTP body failed"));
+
+    let cb_cancel: AtomicBool = AtomicBool::new(false);
+    let cb_dest: PathBuf = dir.join("cb-cancel.bin");
+    let cb_err: String = HttpRetryPolicy::stream_get(
+        &format!("http://{addr}/trunc-file"),
+        Some(&cb_dest),
+        &|done: u64, _total: u64| {
+            if done > 0 {
+                cb_cancel.store(true, Ordering::Release);
+            }
+        },
+        &cb_cancel,
+    )
+    .expect_err("progress callback cancel stops file stream");
+    assert_eq!(cb_err, HTTP_ERR_DOWNLOAD_CANCELLED);
+
+    let blocker_file: PathBuf = dir.join("not-a-dir");
+    fs::write(&blocker_file, b"x").expect("write parent blocker file");
+    let bad_parent_dest: PathBuf = blocker_file.join("nested.bin");
+    let parent_err: String = HttpRetryPolicy::stream_get(
+        &format!("http://{addr}/small-ok"),
+        Some(&bad_parent_dest),
+        &noop,
+        &cancel,
+    )
+    .expect_err("file parent cannot create download dir");
+    assert!(parent_err.contains("create download parent dir failed"));
+
     let _: Result<Vec<u8>, String> =
         HttpRetryPolicy::stream_get(&format!("http://{addr}/quit"), None, &noop, &cancel);
     let _: bool = srv.join().is_ok();

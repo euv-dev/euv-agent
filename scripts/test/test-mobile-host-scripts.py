@@ -59,6 +59,9 @@ class MobileHostScriptsTests(unittest.TestCase):
             "canAccessAndWritePersistentDir(dataDir)",
             "hasPersistentStorageAccess() && canAccessAndWritePersistentDir(dataDir)",
             "flush_persistent_state_for_lifecycle();",
+            "on_mobile_background_pause();",
+            "disconnect_hot_updates();",
+            "euv_showcase::ShowcaseState",
             "tag == 4 || tag == 5 || tag == 6",
             "pendingImeShowRunnable",
             "cancelPendingImeShow",
@@ -82,6 +85,9 @@ class MobileHostScriptsTests(unittest.TestCase):
             '"EUV_AGENT_HOME"',
             "euv_ios_http_download",
             "flush_persistent_state_for_lifecycle();",
+            "on_mobile_background_pause();",
+            "disconnect_hot_updates();",
+            "euv_showcase::ShowcaseState",
             "tag == 4 || tag == 5 || tag == 6",
             "ITSAppUsesNonExemptEncryption",
             "NSBonjourServices",
@@ -202,8 +208,15 @@ class MobileHostScriptsTests(unittest.TestCase):
             self.assertIn("out.getFD().sync();", bridge)
             self.assertIn("ReleaseUpdateController::register_http_handler", host_lib)
             self.assertIn("android_http_download_handler", host_lib)
+            self.assertIn("self.state.disconnect_hot_updates();", host_lib)
             self.assertIn("self.state.flush_persistent_state_for_lifecycle();", host_lib)
+            self.assertIn("h.state.on_mobile_background_pause();", host_lib)
             self.assertIn("else if tag == 4 || tag == 5 || tag == 6", host_lib)
+            self.assertTrue(
+                "guest_swap_generation()" in host_lib or "active_guest_sync_identity()" in host_lib
+            )
+            self.assertNotIn("euv_showcase", host_lib)
+            self.assertNotIn("euv_example", host_lib)
 
             ios_dir = tmp_dir / "ios-host"
             ios_bundle = tmp_dir / "EuvAgent.app"
@@ -230,8 +243,25 @@ class MobileHostScriptsTests(unittest.TestCase):
             self.assertIn('containsString:@"/releases"', main_m)
             self.assertIn("ReleaseUpdateController::register_http_handler", ios_lib)
             self.assertIn("ios_http_download_handler", ios_lib)
+            self.assertIn("boxed.state.disconnect_hot_updates();", ios_lib)
             self.assertIn("boxed.state.flush_persistent_state_for_lifecycle();", ios_lib)
+            self.assertIn("h.state.on_mobile_background_pause();", ios_lib)
             self.assertIn("else if tag == 4 || tag == 5 || tag == 6", ios_lib)
+            self.assertTrue(
+                "guest_swap_generation()" in ios_lib or "active_guest_sync_identity()" in ios_lib
+            )
+            self.assertNotIn("euv_showcase", ios_lib)
+            self.assertNotIn("euv_example", ios_lib)
+            self.assertNotIn("poll_async_loads", ios_lib)
+            self.assertEqual(
+                ios_lib.count("h.state.poll_mobile_runtime();"),
+                3,
+                "iOS step functions must poll mobile runtime exactly once per step",
+            )
+            self.assertIn(
+                "if !deferred_fg_sync {\n        let _: bool = h.state.poll_mobile_runtime();\n    }\n    sync_ios_guest_updater(h);",
+                ios_lib,
+            )
             self.assertIn("register_platform_audio_output_route_hooks_str(", ios_lib)
             self.assertIn("register_native_mic_pcm_hooks(", ios_lib)
             self.assertIn("euv_agent_ios_mic_pcm_start", main_m)

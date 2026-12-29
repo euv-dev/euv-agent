@@ -7669,9 +7669,10 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
     let st_life_inact: AgentClientState = state.clone();
     let st_life_term: AgentClientState = state.clone();
     let st_deep_link: AgentClientState = state.clone();
+    let st_file_drop: AgentClientState = state.clone();
     let (global_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         let _: SystemEventSubscription = SystemEventSubscription::on_background(move || {
-            st_life_bg.flush_persistent_state_for_lifecycle();
+            st_life_bg.on_background_pause();
         });
         let _: SystemEventSubscription = SystemEventSubscription::on_inactive(move || {
             st_life_inact.flush_persistent_state_for_lifecycle();
@@ -7682,6 +7683,16 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
         let _: SystemEventSubscription = SystemEventSubscription::on_deep_link(move |uri: &str| {
             let _: bool = st_deep_link.navigate_from_deep_link(uri);
         });
+        let _: SystemEventSubscription =
+            SystemEventSubscription::on_file_drop(move |drop_evt: &FileDropEvent| {
+                if let FileDropEvent::Dropped(paths, _) = drop_evt {
+                    let path_bufs: Vec<PathBuf> = paths
+                        .iter()
+                        .map(|path: &String| PathBuf::from(path))
+                        .collect();
+                    let _: usize = st_file_drop.handle_external_file_drop(&path_bufs);
+                }
+            });
         let _: Effect = on!(WorkspaceNoticeEvent => move |ev: &WorkspaceNoticeEvent| {
             let mut next: WorkspaceRuntimeStore = runtime_store_sig.get_untracked();
             next.set_notice_count(next.get_notice_count().saturating_add(1));

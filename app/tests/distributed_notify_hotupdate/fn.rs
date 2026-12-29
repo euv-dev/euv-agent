@@ -2260,3 +2260,160 @@ fn async_remote_peer_rpcs_and_signal_presence_fallback_cover_full_lifecycle() {
     let _: io::Result<()> = fs::remove_dir_all(&local_ws);
     let _: io::Result<()> = fs::remove_dir_all(&remote_ws);
 }
+
+#[test]
+fn cli_hot_update_surfaces_errors_resets_seq_syncs_guest_and_relocates_url() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    ReactiveRuntime::reset();
+    let home1: PathBuf = make_app_temp_dir("hot-upd-b13-home1");
+    let home2: PathBuf = make_app_temp_dir("hot-upd-b13-home2");
+    let ws: PathBuf = make_app_temp_dir("hot-upd-b13-ws");
+    seed_sample_workspace(&ws);
+    let cfg2_path: PathBuf = home2
+        .join(AGENT_CONFIG_DIR_NAME)
+        .join(CLIENT_CONFIG_FILE_NAME);
+    let mut bundle2: ClientConfigBundle = ClientConfigBundle::default();
+    let mut prefs2: UserPreferences = UserPreferences::default();
+    let _: &mut UserPreferences = prefs2
+        .set_hot_update_url("http://127.0.0.1:9944".to_string())
+        .set_hot_update_project("euv-agent".to_string())
+        .set_hot_update_channel("staging".to_string());
+    let _: &mut ClientConfigBundle = bundle2.set_preferences(prefs2);
+    let _: (ClientConfigBundle, SecretVaultStore) =
+        AgentConfigStore::save_bundle(&cfg2_path, &bundle2).unwrap();
+    let mut spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        820,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    spec.set_initial_scale(1.0);
+    let (app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home1.clone())).unwrap();
+    let hub: DynamicUpdateHub = app.get_dynamic_hub().clone();
+    assert!(hub.guest_hot_swap().is_some());
+    let mut seq5: HotUpdateLiveStatus = HotUpdateLiveStatus::default();
+    let _: &mut HotUpdateLiveStatus = seq5
+        .set_connected(true)
+        .set_sse_live(true)
+        .set_server_url("http://127.0.0.1:8787".to_string())
+        .set_active_release_seq(5);
+    hub.update_hot_update_status(seq5);
+    assert!(state.poll_release_updater());
+    assert!(state.get_hot_update_status().get_untracked().contains("r5"));
+    let sync_state: GuestUpdaterSyncState = state.build_guest_updater_sync_state();
+    assert_eq!(
+        sync_state.get_hot_update_status().get_active_release_seq(),
+        5
+    );
+    assert!(sync_state.get_hot_update_status().get_sse_live());
+    assert_eq!(
+        sync_state.get_hot_update_status().get_server_url(),
+        "http://127.0.0.1:8787"
+    );
+    let mut err_status: HotUpdateLiveStatus = HotUpdateLiveStatus::default();
+    let _: &mut HotUpdateLiveStatus = err_status
+        .set_connected(true)
+        .set_sse_live(false)
+        .set_server_url("http://127.0.0.1:8787".to_string())
+        .set_last_error("HMAC signature mismatch".to_string())
+        .set_active_release_seq(5);
+    hub.update_hot_update_status(err_status);
+    assert!(state.poll_release_updater());
+    let err_ui: String = state.get_hot_update_status().get_untracked();
+    assert!(
+        err_ui.contains("HMAC signature mismatch"),
+        "poll_release_updater must surface last_error in UI status, got: {err_ui}"
+    );
+    assert!(!err_ui.starts_with("Connected:"));
+    let mut dropped_status: HotUpdateLiveStatus = HotUpdateLiveStatus::default();
+    let _: &mut HotUpdateLiveStatus = dropped_status
+        .set_connected(true)
+        .set_sse_live(false)
+        .set_server_url("http://127.0.0.1:8787".to_string())
+        .set_last_error(String::new())
+        .set_active_release_seq(5);
+    hub.update_hot_update_status(dropped_status);
+    let _: bool = state.poll_release_updater();
+    let drop_ui: String = state.get_hot_update_status().get_untracked();
+    assert!(
+        !drop_ui.starts_with("Connected:"),
+        "dropped SSE stream must not report Connected, got: {drop_ui}"
+    );
+    let _: bool = state
+        .get_hot_update_url_input()
+        .set_if_changed(String::new());
+    state.disconnect_hot_updates();
+    let mut seq1_restarted: HotUpdateLiveStatus = HotUpdateLiveStatus::default();
+    let _: &mut HotUpdateLiveStatus = seq1_restarted
+        .set_connected(true)
+        .set_sse_live(true)
+        .set_server_url("http://127.0.0.1:8787".to_string())
+        .set_active_release_seq(1);
+    hub.update_hot_update_status(seq1_restarted);
+    assert!(
+        state.poll_release_updater(),
+        "disconnect_hot_updates must reset hot_update_last_notified_seq so restarted seq=1 notifies UI"
+    );
+    assert!(state.get_hot_update_status().get_untracked().contains("r1"));
+    let mut prefs_with_url: UserPreferences = state.get_user_preferences().get_untracked();
+    let _: &mut UserPreferences =
+        prefs_with_url.set_hot_update_url("http://127.0.0.1:8787".to_string());
+    let _: bool = state.get_user_preferences().set(prefs_with_url);
+    let _: bool = state
+        .get_hot_update_url_input()
+        .set_if_changed(String::new());
+    state.disconnect_hot_updates();
+    assert!(
+        !state.connect_configured_hot_updates(),
+        "disconnect_hot_updates must set hot_update_explicitly_disconnected so empty input does not silently reconnect"
+    );
+    let _: String = state.relocate_persistent_home(&home2).unwrap();
+    assert_eq!(
+        state.get_hot_update_url_input().get_untracked(),
+        "http://127.0.0.1:9944",
+        "relocate_persistent_home must reload hot_update_url from relocated home"
+    );
+    state.disconnect_hot_updates();
+    drop(app);
+    let _: io::Result<()> = fs::remove_dir_all(&home1);
+    let _: io::Result<()> = fs::remove_dir_all(&home2);
+    let _: io::Result<()> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn guest_updater_command_controls_and_background_pause_lifecycle_work_end_to_end() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    ReactiveRuntime::reset();
+    let home: PathBuf = make_app_temp_dir("guest-cmd-b13-home");
+    let ws: PathBuf = make_app_temp_dir("guest-cmd-b13-ws");
+    seed_sample_workspace(&ws);
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        800,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (_app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home.clone())).unwrap();
+    state.on_background_pause();
+    state.on_mobile_background_pause();
+    let _: bool = state.on_foreground_resume();
+    assert!(!state.pull_hot_updates_now());
+    assert!(state.switch_release_wasm_version("").is_err());
+    assert!(state.switch_release_wasm_version("missing-sha").is_err());
+    state.connect_hot_update_from_guest("http://127.0.0.1:9955", "http://127.0.0.1:7890", "canary");
+    assert_eq!(
+        state.get_hot_update_url_input().get_untracked(),
+        "http://127.0.0.1:9955"
+    );
+    assert!(state.pull_hot_updates_now());
+    state.disconnect_hot_updates();
+    assert!(!state.pull_hot_updates_now());
+    let _: io::Result<()> = fs::remove_dir_all(&home);
+    let _: io::Result<()> = fs::remove_dir_all(&ws);
+}

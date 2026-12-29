@@ -63,6 +63,9 @@ pub const HTTP_HTML_ERROR_SIGNATURES: [&str; 6] = [
 /// Diagnostic returned when an HTTP retry loop aborts because cancellation was signaled.
 pub const HTTP_ERR_CANCELLED: &str = "HTTP request cancelled by caller";
 
+/// Exact cancellation sentinel matched by `ReleaseUpdateController` when a streaming download is cancelled.
+pub const HTTP_ERR_DOWNLOAD_CANCELLED: &str = "download cancelled";
+
 /// Diagnostic returned when an expected response body is empty or truncated.
 pub const HTTP_ERR_EMPTY_BODY: &str = "empty or truncated upstream HTTP response body";
 
@@ -183,6 +186,19 @@ pub(crate) const HTTP_HEADER_TRANSFER_ENCODING: &str = "transfer-encoding";
 /// Lowercase header name carrying HTTP redirect destinations.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const HTTP_HEADER_LOCATION: &str = "location";
+
+/// Lowercase header name carrying HTTP 206 byte range coordinates and total length.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const HTTP_HEADER_CONTENT_RANGE: &str = "content-range";
+
+/// Byte-unit prefix required in HTTP `Content-Range` response headers.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const HTTP_CONTENT_RANGE_BYTES_PREFIX: &str = "bytes ";
+
+/// Diagnostic returned when an HTTP 206 response omits or violates `Content-Range` bounds.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const HTTP_ERR_INVALID_CONTENT_RANGE: &str =
+    "invalid HTTP 206 Content-Range response header";
 
 /// Header name for client `User-Agent` identification.
 #[cfg(not(target_arch = "wasm32"))]

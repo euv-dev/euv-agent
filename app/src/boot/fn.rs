@@ -171,7 +171,7 @@ pub(crate) fn create_agent_app_with_viewport(
         }
         #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
         {
-            None
+            Some(PathBuf::from(GUEST_STORAGE_HOME_DIR))
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -210,8 +210,8 @@ pub(crate) fn create_agent_app_with_viewport(
         }
         (created_app, created_state)
     };
-    state.bind_dynamic_hub(app.get_dynamic_hub().clone());
     wire_agent_guest_hot_swap(&mut app, &state);
+    state.bind_dynamic_hub(app.get_dynamic_hub().clone());
     AgentClientState::install_release_update_http_handler();
     let mount_state: AgentClientState = state.clone();
     let _: NodeId = app.mount(move || {
@@ -253,10 +253,18 @@ pub(crate) fn wire_agent_guest_hot_swap(app: &mut App, state: &AgentClientState)
             GuestUpdaterCommand::InstallReadyRelease => state_upd.install_ready_release(),
             GuestUpdaterCommand::RollbackWasm => state_upd.rollback_release_app_wasm(),
             GuestUpdaterCommand::RestoreBuiltin => state_upd.restore_release_app_wasm(),
-            GuestUpdaterCommand::SwitchVersion { .. }
-            | GuestUpdaterCommand::ConnectProxy { .. }
-            | GuestUpdaterCommand::DisconnectProxy
-            | GuestUpdaterCommand::PullProxy => {}
+            GuestUpdaterCommand::SwitchVersion { sha256 } => {
+                let _: Result<(), String> = state_upd.switch_release_wasm_version(&sha256);
+            }
+            GuestUpdaterCommand::ConnectProxy {
+                server_url,
+                proxy_url,
+                channel,
+            } => state_upd.connect_hot_update_from_guest(&server_url, &proxy_url, &channel),
+            GuestUpdaterCommand::DisconnectProxy => state_upd.disconnect_hot_updates(),
+            GuestUpdaterCommand::PullProxy => {
+                let _: bool = state_upd.pull_hot_updates_now();
+            }
         },
     )));
     #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
@@ -365,8 +373,8 @@ pub(crate) fn create_agent_app_for_platform_with_options(
     let _: &mut AppConfig = app
         .get_mut_config()
         .set_clear_color(resolve_state_initial_clear_color(&state));
-    state.bind_dynamic_hub(app.get_dynamic_hub().clone());
     wire_agent_guest_hot_swap(&mut app, &state);
+    state.bind_dynamic_hub(app.get_dynamic_hub().clone());
     AgentClientState::install_release_update_http_handler();
     let mount_state: AgentClientState = state.clone();
     let _: NodeId = app.mount(move || {
@@ -482,9 +490,19 @@ pub(crate) fn create_agent_guest_app(
         )));
     }
     let dev_platform: DevicePlatform = map_euv_platform_kind(platform);
+    let guest_home: Option<PathBuf> = {
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        {
+            Some(PathBuf::from(GUEST_STORAGE_HOME_DIR))
+        }
+        #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+        {
+            None
+        }
+    };
     let state: AgentClientState = AgentClientState::initialize(
         PathBuf::from(FALLBACK_WORKSPACE_DIR),
-        None,
+        guest_home,
         dev_platform,
         PermissionMode::AutoSafe,
     );
@@ -3236,12 +3254,16 @@ fn web_agent_tick_and_present(dt_secs: f32, force_present: bool) -> bool {
         let deferred_drained: bool = web_agent_drain_deferred_events(app, state);
         let runtime_changed: bool = state.poll_mobile_runtime();
         let guest_updater_pushed: bool = if app.is_guest_hot_swap_active() {
-            let sync_now: GuestUpdaterSyncState = state.build_guest_updater_sync_state();
+            let sync_key: (u64, String, GuestUpdaterSyncState) = (
+                app.guest_swap_generation(),
+                state.active_guest_sync_identity(),
+                state.build_guest_updater_sync_state(),
+            );
             let should_push: bool = WEB_AGENT_LAST_GUEST_UPDATER_SYNC.with(
-                |cell: &RefCell<Option<GuestUpdaterSyncState>>| {
+                |cell: &RefCell<Option<(u64, String, GuestUpdaterSyncState)>>| {
                     if let Ok(mut guard) = cell.try_borrow_mut() {
-                        if guard.as_ref() != Some(&sync_now) {
-                            *guard = Some(sync_now.clone());
+                        if guard.as_ref() != Some(&sync_key) {
+                            *guard = Some(sync_key.clone());
                             true
                         } else {
                             false
@@ -3252,13 +3274,13 @@ fn web_agent_tick_and_present(dt_secs: f32, force_present: bool) -> bool {
                 },
             );
             if should_push {
-                app.push_guest_updater_sync(&sync_now)
+                app.push_guest_updater_sync(&sync_key.2)
             } else {
                 false
             }
         } else {
             WEB_AGENT_LAST_GUEST_UPDATER_SYNC.with(
-                |cell: &RefCell<Option<GuestUpdaterSyncState>>| {
+                |cell: &RefCell<Option<(u64, String, GuestUpdaterSyncState)>>| {
                     if let Ok(mut guard) = cell.try_borrow_mut()
                         && guard.is_some()
                     {

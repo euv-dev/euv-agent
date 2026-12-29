@@ -101,7 +101,7 @@ if "--skip" in args:
     phase = "parallel"
 elif "tests::video_worker_wake::" in args:
     phase = "strict"
-elif "euv-performance" in args:
+elif "euv-benchmarks" in args:
     phase = "performance"
 else:
     phase = "parallel"
@@ -313,7 +313,7 @@ def make_euv_fixture(root: Path) -> None:
         root / "performance/Cargo.toml",
         '''
         [package]
-        name = "euv-performance"
+        name = "euv-benchmarks"
         version = "0.1.0"
         edition = "2024"
         autotests = false
@@ -923,8 +923,8 @@ class WorkspaceSchedulerTests(unittest.TestCase):
         self.assertEqual(scheduled.returncode, 0, scheduled.stdout)
         self.assertIn("cargo test --profile cli-fast --all-features --workspace", scheduled.stdout)
         self.assertIn("--test-threads=1 tests::video_worker_wake::", scheduled.stdout)
-        self.assertIn("-p euv-performance", scheduled.stdout)
-        self.assertIn("--workspace --exclude euv-performance", scheduled.stdout)
+        self.assertIn("-p euv-benchmarks", scheduled.stdout)
+        self.assertIn("--workspace --exclude euv-benchmarks", scheduled.stdout)
         self.assertIn("--test-threads=3 --skip tests::video_worker_wake::", scheduled.stdout)
         self.assertFalse((self.root / "target").exists())
 
