@@ -803,6 +803,23 @@ def is_tcp_port_open(host: str, port: int, timeout: float = 0.25) -> bool:
         return False
 
 
+def wait_tcp_port_closed(
+    host: str,
+    port: int,
+    *,
+    timeout: float = 3.0,
+    poll_interval: float = 0.05,
+) -> bool:
+    """Poll until `(host, port)` refuses connections, absorbing async kernel socket teardown."""
+    deadline = time.monotonic() + max(0.0, timeout)
+    while True:
+        if not is_tcp_port_open(host, port, timeout=min(0.25, max(0.05, timeout))):
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(max(0.01, poll_interval))
+
+
 # ---------------------------------------------------------------------------
 # Process lifecycle management (zero leaked child processes)
 # ---------------------------------------------------------------------------
@@ -3071,7 +3088,7 @@ def stage_live_cli_sse_server_e2e(
                 tracker.terminate(proc, grace_sec=5.0)
                 if proc.poll() is None:
                     raise RuntimeError("euv update serve child process remained alive after teardown")
-                if is_tcp_port_open("127.0.0.1", actual_port, timeout=0.3):
+                if not wait_tcp_port_closed("127.0.0.1", actual_port, timeout=3.0):
                     raise RuntimeError(
                         f"port {actual_port} still accepting connections after server shutdown"
                     )
@@ -3130,7 +3147,7 @@ def stage_live_cli_sse_server_e2e(
                 metrics.update(proto_metrics)
 
                 server.close()
-                if is_tcp_port_open("127.0.0.1", actual_port, timeout=0.3):
+                if not wait_tcp_port_closed("127.0.0.1", actual_port, timeout=3.0):
                     raise RuntimeError(
                         f"port {actual_port} still open after SSE server shutdown"
                     )

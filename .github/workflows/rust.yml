@@ -442,6 +442,17 @@ jobs:
         with:
           token: ${{ secrets.SIBLING_REPO_TOKEN }}
 
+      - name: install linux accessibility link deps
+        run: |
+          set -euo pipefail
+          for i in 1 2 3; do
+            if sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends libxkbcommon-dev; then
+              exit 0
+            fi
+            [ "$i" -lt 3 ] && sleep "$((i * 5))"
+          done
+          exit 1
+
       - name: setup rust webassembly target
         uses: dtolnay/rust-toolchain@stable
         with:

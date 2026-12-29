@@ -541,6 +541,44 @@ class CliAndReportTests(unittest.TestCase):
             finally:
                 tracker.terminate_all()
 
+    def test_wait_tcp_port_closed_waits_for_async_socket_release_and_detects_leaks(self) -> None:
+        sock, port = E2E.allocate_and_occupy_tcp_port("127.0.0.1")
+
+        def accept_loop() -> None:
+            while True:
+                try:
+                    conn, _ = sock.accept()
+                except OSError:
+                    break
+                conn.close()
+
+        accepter = threading.Thread(target=accept_loop, daemon=True)
+        accepter.start()
+        try:
+            self.assertFalse(
+                E2E.wait_tcp_port_closed("127.0.0.1", port, timeout=0.2, poll_interval=0.02)
+            )
+            closer = threading.Timer(0.08, sock.close)
+            closer.start()
+            try:
+                self.assertTrue(
+                    E2E.wait_tcp_port_closed("127.0.0.1", port, timeout=2.0, poll_interval=0.02)
+                )
+            finally:
+                closer.cancel()
+        finally:
+            sock.close()
+            accepter.join(timeout=1.0)
+
+    def test_ci_wasm_check_installs_libxkbcommon_before_hot_update_e2e(self) -> None:
+        workflow = (ROOT / ".github/workflows/rust.yml").read_text(encoding="utf-8")
+        self.assertIn("\n  wasm-check:\n", workflow)
+        wasm_job = workflow.split("\n  wasm-check:\n", 1)[1].split("\n  package-android:\n", 1)[0]
+        xkb_idx = wasm_job.find("libxkbcommon-dev")
+        e2e_idx = wasm_job.find("scripts/test/hot_update_e2e.py")
+        self.assertGreater(xkb_idx, -1, "wasm-check must install libxkbcommon-dev for native test linking")
+        self.assertGreater(e2e_idx, xkb_idx, "libxkbcommon-dev must be installed before hot_update_e2e.py runs")
+
 
 if __name__ == "__main__":
     unittest.main()
