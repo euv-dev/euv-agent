@@ -1,0 +1,36 @@
+[package]
+name = "euv-agent-session"
+version.workspace = true
+readme.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = """GUI-free headless session, turn orchestration, slash-command routing, approval coordination, subagent lifecycle, and remote-peer controller shared by Euv Agent GUI and CLI frontends."""
+keywords = ["agent", "session", "headless", "swarm", "cli"]
+categories = ["development-tools", "asynchronous"]
+exclude.workspace = true
+autotests = false
+
+[lib]
+crate-type = ["rlib"]
+
+[features]
+default = []
+guest-wasm = ["euv-agent-runtime/guest-wasm"]
+
+[dependencies]
+euv-agent-kernel = { workspace = true }
+euv-agent-plugins = { workspace = true }
+euv-agent-runtime = { workspace = true }
+euv-agent-protocol = { workspace = true }
+
+serde = { workspace = true }
+tokio = { workspace = true }
+chrono = { workspace = true }
+flate2 = { workspace = true }
+serde_json = { workspace = true }
+lombok-macros = { workspace = true }
+
+[target.'cfg(not(target_arch="wasm32"))'.dependencies]
+tokio = { workspace = true, features = ["sync", "time", "rt-multi-thread"] }

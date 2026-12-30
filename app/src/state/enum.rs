@@ -189,6 +189,8 @@ pub enum VoiceAsyncEvent {
     },
     /// Background remote PC QR/URI pairing claim completed.
     PairPcClaimed(Result<PairedPcProfile, String>),
+    /// Background remote PC QR/URI pairing claim completed with its initial sanitized remote model catalog.
+    PairPcClaimedWithCatalog(Result<(PairedPcProfile, RemoteModelCatalogResponse), String>),
     /// Background LAN full-configuration overwrite export fetch completed.
     ConfigSyncFetched(Result<Box<FullConfigTransferEnvelope>, String>),
     /// Background approved tool or file write execution completed off the UI thread.
@@ -313,6 +315,22 @@ pub(crate) enum RemoteAsyncRpcOutcome {
         emit_chat_reply: bool,
         /// Verified remote device identity or connection/auth error.
         outcome: Result<PeerDeviceInfo, String>,
+    },
+    /// Completed background `GET /api/v1/models` sanitized remote model catalog fetch.
+    FetchRemoteModels {
+        /// Paired PC device identifier whose catalog was queried.
+        pc_id: String,
+        /// Fresh catalog response (`Some`), `304 Not Modified` (`None`), or transport error.
+        outcome: Result<Option<RemoteModelCatalogResponse>, String>,
+    },
+    /// Completed background `POST /api/v1/ephemeral-models/revoke` lease revocation request.
+    RevokeEphemeralLease {
+        /// Paired PC device identifier that held the ephemeral lease.
+        pc_id: String,
+        /// Ephemeral lease identifier requested for immediate RAM revocation.
+        lease_id: String,
+        /// `Ok(true)` when the remote host revoked an active lease, `Ok(false)` when already gone, or transport error.
+        outcome: Result<bool, String>,
     },
 }
 

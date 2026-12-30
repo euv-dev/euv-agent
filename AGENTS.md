@@ -6,17 +6,19 @@ Mandatory architectural, plugin, voice, accessibility, verification, and governa
 
 ## 1. Project Architecture
 
-`euv-agent` is a Rust 2024 Cargo workspace (`Cargo.toml`) delivering a cross-platform native AI Agent Client built on `euv` and `euv-ui` across Desktop (macOS, Linux, Windows), Mobile (iOS, Android), and WebAssembly.
+`euv-agent` is a Rust 2024 Cargo workspace (`Cargo.toml`) delivering a cross-platform native AI Agent Client and standalone terminal CLI powered by a shared headless session core across Desktop (macOS, Linux, Windows), Mobile (iOS, Android), and WebAssembly.
 
 - **Root-Cause Redesign Over Patchwork**: Fix architectural, layout, voice, plugin, and rendering flaws at their source rather than layering workarounds across views or platforms.
 
-| Crate                | Path        | Architectural Responsibility                                                                            |
-| :------------------- | :---------- | :------------------------------------------------------------------------------------------------------ |
-| `euv-agent-protocol` | `protocol/` | Zero-OS domain schemas, provider configs, permissions, Swarm state, plugin contracts, and RPC payloads. |
-| `euv-agent-kernel`   | `kernel/`   | Microkernel plugin registry, mandatory core locks, capability slots, lifecycle hooks, and dynamic IO.   |
-| `euv-agent-runtime`  | `runtime/`  | Workspace tools, multi-protocol LLM client, local/remote STT/TTS voice engine, Swarm runner, and RPC.   |
-| `euv-agent-plugins`  | `plugins/`  | First-party mandatory core and optional toggleable plugins including OS Accessibility Computer Use.     |
-| `euv-agent-app`      | `app/`      | Native `euv` + `euv-ui` adaptive multi-pane client, plugin views, and headless UI verification suites.  |
+| Crate                | Path        | Architectural Responsibility                                                                                |
+| :------------------- | :---------- | :---------------------------------------------------------------------------------------------------------- |
+| `euv-agent-protocol` | `protocol/` | Zero-OS domain schemas, provider configs, permissions, Swarm state, plugin contracts, and RPC payloads.     |
+| `euv-agent-kernel`   | `kernel/`   | Microkernel plugin registry, mandatory core locks, capability slots, lifecycle hooks, and dynamic IO.       |
+| `euv-agent-runtime`  | `runtime/`  | Workspace tools, multi-protocol LLM client, local/remote STT/TTS voice engine, Swarm runner, and RPC.       |
+| `euv-agent-plugins`  | `plugins/`  | First-party mandatory core and optional toggleable plugins including OS Accessibility Computer Use.         |
+| `euv-agent-session`  | `session/`  | GUI-free headless session controller, atomic persistence, turn orchestration, slash routing, and peer sync. |
+| `euv-agent-app`      | `app/`      | Native `euv` + `euv-ui` adaptive multi-pane client, plugin views, and headless UI verification suites.      |
+| `euv-agent-cli`      | `cli/`      | Standalone cross-platform terminal CLI, interactive REPL, JSON/NDJSON automation runner, and peer host.     |
 
 ---
 

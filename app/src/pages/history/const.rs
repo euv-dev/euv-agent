@@ -119,7 +119,7 @@ pub(crate) const HIST_FOOTER_ICON_PX: f32 = 16.0;
 pub(crate) const HIST_CONTEXT_MENU_WIDTH_PX: f32 = 188.0;
 
 /// Estimated height in pixels of the floating sidebar thread context menu card used for viewport edge clamping.
-pub(crate) const HIST_CONTEXT_MENU_EST_HEIGHT_PX: f32 = 132.0;
+pub(crate) const HIST_CONTEXT_MENU_EST_HEIGHT_PX: f32 = 196.0;
 
 /// Vector icon size in logical pixels inside sidebar context menu action rows.
 pub(crate) const HIST_CONTEXT_MENU_ICON_PX: f32 = 14.0;
@@ -134,22 +134,37 @@ pub(crate) const HIST_WORKSPACE_MAX_HEIGHT_PCT: f32 = 38.0;
 pub(crate) const HIST_SUBTREE_MAX_DEPTH: usize = 16;
 
 /// Horizontal indentation per sub-agent hierarchy depth level in logical pixels.
-pub(crate) const HIST_SUBTREE_INDENT_STEP_PX: f32 = 14.0;
+pub(crate) const HIST_SUBTREE_INDENT_STEP_PX: f32 = 12.0;
 
-/// Maximum visual indentation depth clamped so deep subtrees remain legible on narrow sidebars.
-pub(crate) const HIST_SUBTREE_MAX_INDENT_LEVELS: usize = 6;
+/// Maximum visual indentation depth clamped so deep subtrees remain legible (`SPACE_SM + 4 * 12 = 56px` max).
+pub(crate) const HIST_SUBTREE_MAX_INDENT_LEVELS: usize = 4;
 
-/// Square logical size in pixels for the sidebar sub-agent expand/collapse chevron button.
-pub(crate) const HIST_SUBTREE_TOGGLE_SIZE_PX: f32 = 20.0;
+/// Compact pill height in logical pixels for the right-aligned `[▸ +N]` / `[▾ +N]` subtree toggle button.
+pub(crate) const HIST_SUBTREE_PILL_HEIGHT_PX: f32 = 24.0;
 
-/// Vertical tree-branch guide stripe width in logical pixels rendered beside nested subagent rows.
-pub(crate) const HIST_SUBTREE_GUIDE_W_PX: f32 = 1.5;
+/// Crisp stroke width in logical pixels for continuous sidebar tree rail lines and curved L-elbows.
+pub(crate) const HIST_SUBTREE_RAIL_STROKE_PX: f32 = 1.0;
 
-/// Vertical tree-branch guide stripe height in logical pixels rendered beside nested subagent rows.
-pub(crate) const HIST_SUBTREE_GUIDE_H_PX: f32 = 22.0;
+/// Quarter-circle elbow radius in logical pixels joining a vertical tree rail to a child row.
+pub(crate) const HIST_SUBTREE_RAIL_CURVE_R_PX: f32 = 3.5;
 
-/// Subtle alpha tint applied to sidebar recursive subagent tree guide bars.
-pub(crate) const HIST_SUBTREE_GUIDE_ALPHA: u8 = 115;
+/// Diameter in logical pixels for leading child-row status dots and collapsed subtree rollup dots.
+pub(crate) const HIST_SUBTREE_DOT_SIZE_PX: f32 = 6.0;
+
+/// Leading active indicator bar width in logical pixels on root sidebar thread rows.
+pub(crate) const HIST_ACTIVE_BAR_W_PX: f32 = 3.0;
+
+/// Leading active indicator bar height in logical pixels on root sidebar thread rows.
+pub(crate) const HIST_ACTIVE_BAR_H_PX: f32 = 16.0;
+
+/// Title font size in logical pixels for root conversation thread rows.
+pub(crate) const HIST_ROOT_ROW_FONT_PX: f32 = 13.0;
+
+/// Compact title font size in logical pixels for nested child sub-session rows.
+pub(crate) const HIST_CHILD_ROW_FONT_PX: f32 = 12.0;
+
+/// Legacy arrow prefix stripped from persisted or imported sub-session thread titles.
+pub(crate) const HIST_LEGACY_CHILD_ARROW_PREFIX: &str = "↳";
 
 /// Accessibility label preserved for test-mode lookup of the workspace navigation scroll viewport.
 #[cfg(test)]

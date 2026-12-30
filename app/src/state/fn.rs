@@ -17,7 +17,8 @@ pub(crate) fn dispatch_registry_tool_call(
 ) -> Option<PluginToolCallResult> {
     if ComputerUsePlugin::is_computer_use_tool(req.get_tool_name()) {
         let perm_mode: PermissionMode = {
-            let mut guard: RwLockWriteGuard<'_, PluginRegistry> = registry.blocking_write();
+            let mut guard: RwLockWriteGuard<'_, PluginRegistry> =
+                AgentSafeSync::rwlock_write(registry);
             match guard.prepare_lock_free_plugin_tool(req, PLUGIN_ID_BUILTIN_COMPUTER_USE) {
                 Ok(Some(mode)) => mode,
                 Ok(None) => return None,
@@ -27,13 +28,14 @@ pub(crate) fn dispatch_registry_tool_call(
         let outcome: PluginToolCallResult =
             ComputerUsePlugin::execute_tool_lock_free(req, perm_mode)?;
         {
-            let mut guard: RwLockWriteGuard<'_, PluginRegistry> = registry.blocking_write();
+            let mut guard: RwLockWriteGuard<'_, PluginRegistry> =
+                AgentSafeSync::rwlock_write(registry);
             guard.finish_parallel_external_tool(PLUGIN_ID_BUILTIN_COMPUTER_USE, req, &outcome);
         }
         return Some(outcome);
     }
     let prepared_opt: Option<PreparedExternalToolCall> = {
-        let mut guard: RwLockWriteGuard<'_, PluginRegistry> = registry.blocking_write();
+        let mut guard: RwLockWriteGuard<'_, PluginRegistry> = AgentSafeSync::rwlock_write(registry);
         match guard.prepare_parallel_external_tool(req) {
             Ok(Some(prepared)) => Some(prepared),
             Ok(None) => return guard.dispatch_tool_call(req),
@@ -43,7 +45,7 @@ pub(crate) fn dispatch_registry_tool_call(
     let prepared: PreparedExternalToolCall = prepared_opt?;
     let outcome: PluginToolCallResult = prepared.execute(req.get_arguments_json());
     {
-        let mut guard: RwLockWriteGuard<'_, PluginRegistry> = registry.blocking_write();
+        let mut guard: RwLockWriteGuard<'_, PluginRegistry> = AgentSafeSync::rwlock_write(registry);
         guard.finish_parallel_external_tool(prepared.get_plugin_id(), req, &outcome);
     }
     Some(outcome)
@@ -413,29 +415,6 @@ pub(crate) fn current_epoch_ms() -> u64 {
     #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
     {
         Local::now().timestamp_millis().max(0) as u64
-    }
-}
-
-/// Formats the current wall-clock timestamp with `fmt` without touching `chrono::Local::now()` under `guest-wasm`.
-///
-/// # Arguments
-///
-/// - `&str` - `chrono` strftime format specification.
-///
-/// # Returns
-///
-/// - `String` - Formatted timestamp string.
-#[must_use]
-pub(crate) fn format_local_timestamp(fmt: &str) -> String {
-    #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
-    {
-        let ms: i64 = i64::try_from(GuestSdkHost::host_now_unix_ms()).unwrap_or(0);
-        let dt: DateTime<Utc> = DateTime::from_timestamp_millis(ms).unwrap_or_default();
-        dt.format(fmt).to_string()
-    }
-    #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
-    {
-        Local::now().format(fmt).to_string()
     }
 }
 
@@ -835,11 +814,75 @@ pub(crate) fn format_elapsed_compact(secs: u64) -> String {
     }
 }
 
-/// Builds a strictly alternating protocol-level [`LlmChatMessage`] history from UI chat messages, omitting empty assistant turns, slash commands, and local `Agent Client` UI notices so `AnthropicMessages` never sees consecutive assistant roles.
+/// Strips internal wire-only notices, system reminders, live vision annotations, Swarm/Goal/Loop prompts, and fenced `subagent` / `agent-spawn` dispatch blocks via [`WireHistoryBuilder::strip_internal_wire_notices`].
 ///
 /// # Arguments
 ///
-/// - `&[ChatMessageData]` - Persisted UI chat messages for the target conversation thread.
+/// - `&str` - Raw mirrored user message or finalized assistant Markdown text.
+///
+/// # Returns
+///
+/// - `String` - Clean display-safe Markdown text.
+#[must_use]
+pub(crate) fn strip_internal_wire_notices_from_text(raw: &str) -> String {
+    WireHistoryBuilder::strip_internal_wire_notices(raw)
+}
+
+/// Appends incoming dynamic UI blocks onto `target` via [`WireHistoryBuilder::push_dynamic_blocks_protecting_approvals`] with approval-gate deduplication and bounded retention.
+///
+/// # Arguments
+///
+/// - `&mut Vec<DynamicUiBlock>` - Target dynamic block collection to mutate.
+/// - `&[DynamicUiBlock]` - Incoming blocks from a turn or tool invocation.
+/// - `usize` - Target maximum retained block window for non-approval blocks.
+pub(crate) fn push_dynamic_blocks_protecting_approvals(
+    target: &mut Vec<DynamicUiBlock>,
+    incoming: &[DynamicUiBlock],
+    max_len: usize,
+) {
+    WireHistoryBuilder::push_dynamic_blocks_protecting_approvals(target, incoming, max_len);
+}
+
+/// Builds a strictly alternating, client-banner-free outbound [`LlmChatMessage`] history via [`WireHistoryBuilder::build_llm_history_with_fallback`] while injecting wire-only supplements keyed by message ID solely on the wire.
+///
+/// # Arguments
+///
+/// - `&[ChatMessageData]` - Stored thread chat messages.
+/// - `&BTreeMap<String, Vec<String>>` - Wire-only supplements (such as `<availability_notice>` or live vision hints) keyed by message ID.
+/// - `&str` - Fallback user instruction appended when the filtered history is empty or ends on an assistant turn.
+///
+/// # Returns
+///
+/// - `Vec<LlmChatMessage>` - Clean, strictly alternating protocol message list ready for upstream LLM dispatch.
+#[must_use]
+pub(crate) fn build_llm_history_from_messages_with_supplements(
+    messages: &[ChatMessageData],
+    wire_supplements: &BTreeMap<String, Vec<String>>,
+    fallback_prompt: &str,
+) -> Vec<LlmChatMessage> {
+    let conv_msgs: Vec<ConversationMessage> = messages
+        .iter()
+        .filter(|msg: &&ChatMessageData| {
+            let is_gui_client_banner: bool = msg.get_role() == ChatRole::Assistant
+                && msg.get_author().as_str() == CHAT_AUTHOR_CLIENT
+                && !msg.get_content().trim().contains(COMPACT_HEADER_MARKER);
+            !is_gui_client_banner
+        })
+        .map(chat_message_to_conversation)
+        .collect();
+    WireHistoryBuilder::build_llm_history_with_fallback(
+        &conv_msgs,
+        wire_supplements,
+        &[],
+        fallback_prompt,
+    )
+}
+
+/// Builds a strictly alternating, client-banner-free outbound [`LlmChatMessage`] history from persisted thread messages.
+///
+/// # Arguments
+///
+/// - `&[ChatMessageData]` - Stored thread chat messages.
 /// - `&str` - Fallback user instruction appended when the filtered history is empty or ends on an assistant turn.
 ///
 /// # Returns
@@ -850,68 +893,11 @@ pub(crate) fn build_llm_history_from_messages(
     messages: &[ChatMessageData],
     fallback_prompt: &str,
 ) -> Vec<LlmChatMessage> {
-    let mut llm_history: Vec<LlmChatMessage> = Vec::with_capacity(messages.len().saturating_add(1));
-    for msg in messages.iter() {
-        let trimmed: &str = msg.get_content().trim();
-        let has_attachments: bool = !msg.get_attachments().is_empty();
-        if trimmed.is_empty() && !has_attachments {
-            continue;
-        }
-        let next_pair: Option<(LlmMessageRole, String)> = match msg.get_role() {
-            ChatRole::User => {
-                if trimmed.starts_with('/') {
-                    None
-                } else if trimmed.is_empty() && has_attachments {
-                    let names: String = msg
-                        .get_attachments()
-                        .iter()
-                        .map(|a: &ChatAttachment| a.get_name().as_str())
-                        .collect::<Vec<&str>>()
-                        .join(", ");
-                    Some((LlmMessageRole::User, format!("[Attached files: {names}]")))
-                } else {
-                    Some((LlmMessageRole::User, msg.get_content().clone()))
-                }
-            }
-            ChatRole::Assistant => {
-                let is_client_banner: bool = msg.get_author().as_str() == CHAT_AUTHOR_CLIENT
-                    && !trimmed.contains(COMPACT_HEADER_MARKER);
-                if is_client_banner {
-                    None
-                } else if llm_history.is_empty() {
-                    Some((LlmMessageRole::User, msg.get_content().clone()))
-                } else {
-                    Some((LlmMessageRole::Assistant, msg.get_content().clone()))
-                }
-            }
-            ChatRole::System => None,
-        };
-        if let Some((role, content)) = next_pair {
-            if let Some(last) = llm_history.last_mut()
-                && last.get_role() == role
-            {
-                let merged: String = format!("{}\n\n{content}", last.get_content());
-                let _: &mut LlmChatMessage = last.set_content(merged);
-            } else {
-                llm_history.push(LlmChatMessage::new(role, content));
-            }
-        }
-    }
-    if (llm_history.is_empty()
-        || llm_history
-            .last()
-            .is_some_and(|m: &LlmChatMessage| m.get_role() != LlmMessageRole::User))
-        && !fallback_prompt.trim().is_empty()
-    {
-        llm_history.push(LlmChatMessage::new(
-            LlmMessageRole::User,
-            fallback_prompt.to_string(),
-        ));
-    }
-    llm_history
+    let empty_supplements: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    build_llm_history_from_messages_with_supplements(messages, &empty_supplements, fallback_prompt)
 }
 
-/// Inserts or updates a single [`AgentCallRecord`] by ID inside `records`, preserving any existing non-empty `message_id`.
+/// Inserts or updates a single [`AgentCallRecord`] by ID inside `records` via [`WireHistoryBuilder::upsert_call_record`], preserving any existing non-empty `message_id`.
 ///
 /// # Arguments
 ///
@@ -921,20 +907,7 @@ pub(crate) fn upsert_call_record_in_vec(
     records: &mut Vec<AgentCallRecord>,
     record: AgentCallRecord,
 ) {
-    if let Some(existing) = records
-        .iter_mut()
-        .find(|item: &&mut AgentCallRecord| item.get_id() == record.get_id())
-    {
-        let keep_msg_id: String = if record.get_message_id().is_empty() {
-            existing.get_message_id().clone()
-        } else {
-            record.get_message_id().clone()
-        };
-        *existing = record;
-        let _: &mut AgentCallRecord = existing.set_message_id(keep_msg_id);
-    } else {
-        records.push(record);
-    }
+    WireHistoryBuilder::upsert_call_record(records, record);
 }
 
 /// Resolves the sibling `threads.json` persistence path adjacent to `client_config_path`.
@@ -1066,551 +1039,422 @@ pub(crate) fn build_paired_pc_profile_from_claim(
     profile
 }
 
-/// Maps a [`ChatRole`] enum variant onto its canonical wire string token.
+/// Extracts an initial sanitized [`RemoteModelCatalogResponse`] directly from a [`RemotePairClaimResponse`] with zero extra round-trips.
 ///
 /// # Arguments
 ///
-/// - `ChatRole` - Chat participant role.
+/// - `&RemotePairClaimResponse` - Verified pairing claim response returned by `POST /api/v1/pair/claim`.
 ///
 /// # Returns
 ///
-/// - `&'static str` - Canonical lowercase role string (`"user"`, `"assistant"`, or `"system"`).
+/// - `RemoteModelCatalogResponse` - Initial remote model catalog snapshot seeded at pairing time.
 #[must_use]
-fn chat_role_to_str(role: ChatRole) -> &'static str {
-    match role {
-        ChatRole::User => MSG_ROLE_USER,
-        ChatRole::Assistant => MSG_ROLE_ASSISTANT,
-        ChatRole::System => MSG_ROLE_SYSTEM,
-    }
+pub(crate) fn build_remote_catalog_from_claim(
+    claim: &RemotePairClaimResponse,
+) -> RemoteModelCatalogResponse {
+    RemoteModelCatalogResponse::new(
+        claim.get_remote_model_catalog_version(),
+        claim.get_active_profile_id().clone(),
+        claim.get_remote_models().clone(),
+        current_epoch_ms(),
+    )
 }
 
-/// Parses a persisted chat role string back into [`ChatRole`], defaulting safely to [`ChatRole::Assistant`].
+/// Returns `true` when `endpoint_url` points strictly to a local loopback host (`localhost`, `127.0.0.1`, or `::1`).
 ///
 /// # Arguments
 ///
-/// - `&str` - Serialized role string.
+/// - `&str` - Candidate HTTP or HTTPS remote bridge endpoint URL.
 ///
 /// # Returns
 ///
-/// - `ChatRole` - Parsed participant role.
+/// - `bool` - `true` only when the extracted host is a loopback address.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 #[must_use]
-fn chat_role_from_str(raw: &str) -> ChatRole {
-    if raw.eq_ignore_ascii_case(MSG_ROLE_USER) {
-        ChatRole::User
-    } else if raw.eq_ignore_ascii_case(MSG_ROLE_SYSTEM) {
-        ChatRole::System
+pub(crate) fn is_loopback_endpoint_url(endpoint_url: &str) -> bool {
+    let trimmed: &str = endpoint_url.trim();
+    let without_scheme: &str = match trimmed.find(URL_SCHEME_SEPARATOR) {
+        Some(idx) => &trimmed[idx + URL_SCHEME_SEPARATOR.len()..],
+        None => trimmed,
+    };
+    let authority: &str = without_scheme
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or("")
+        .trim();
+    let host_port: &str = authority.rsplit('@').next().unwrap_or(authority);
+    let host: &str = if let Some(rest) = host_port.strip_prefix('[') {
+        rest.split(']').next().unwrap_or("")
     } else {
-        ChatRole::Assistant
-    }
+        host_port.split(':').next().unwrap_or("")
+    };
+    host.eq_ignore_ascii_case(LOOPBACK_HOST_LOCALHOST)
+        || host == LOOPBACK_HOST_IPV4
+        || host == LOOPBACK_HOST_IPV6
 }
 
-/// Maps a [`ChatToolStatus`] enum variant onto its canonical wire string token.
+/// Derives a fresh 96-bit ChaCha20 nonce for an ephemeral forwarded model envelope by mixing platform time, sequence counter, and domain-separated hashes.
 ///
 /// # Arguments
 ///
-/// - `ChatToolStatus` - Chat tool pill execution status.
+/// - `u64` - Monotonic per-client lease sequence counter.
+/// - `&str` - Target conversation thread identifier.
+/// - `&str` - Unique ephemeral lease identifier.
 ///
 /// # Returns
 ///
-/// - `&'static str` - Canonical lowercase status string.
+/// - `[u8; 12]` - Fresh 12-byte nonce.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 #[must_use]
-fn chat_tool_status_to_str(status: ChatToolStatus) -> &'static str {
-    match status {
-        ChatToolStatus::Pending => TVAL_TOOL_PENDING,
-        ChatToolStatus::Running => TVAL_TOOL_RUNNING,
-        ChatToolStatus::Succeeded => TVAL_TOOL_SUCCEEDED,
-        ChatToolStatus::Failed => TVAL_TOOL_FAILED,
-    }
+pub(crate) fn generate_ephemeral_nonce_12(seq: u64, thread_id: &str, lease_id: &str) -> [u8; 12] {
+    let base_a: u64 = current_epoch_ms();
+    let base_b: u64 = seq.rotate_left(17) ^ 0x9E37_79B9_7F4A_7C15;
+    let (entropy_a, entropy_b): (u64, u64) = {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let nanos: u128 = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d: Duration| d.as_nanos())
+                .unwrap_or(0);
+            (
+                base_a ^ (nanos as u64),
+                base_b ^ ((nanos >> 64) as u64) ^ u64::from(process::id()),
+            )
+        }
+        #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+        {
+            (
+                base_a ^ Math::random().to_bits(),
+                base_b ^ Math::random().to_bits(),
+            )
+        }
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        {
+            (base_a, base_b)
+        }
+    };
+    let mut hasher_a: DefaultHasher = DefaultHasher::new();
+    EPHEMERAL_NONCE_DOMAIN_A.hash(&mut hasher_a);
+    entropy_a.hash(&mut hasher_a);
+    entropy_b.hash(&mut hasher_a);
+    thread_id.hash(&mut hasher_a);
+    lease_id.hash(&mut hasher_a);
+    let h1: u64 = hasher_a.finish();
+    let mut hasher_b: DefaultHasher = DefaultHasher::new();
+    EPHEMERAL_NONCE_DOMAIN_B.hash(&mut hasher_b);
+    h1.hash(&mut hasher_b);
+    entropy_b.hash(&mut hasher_b);
+    lease_id.hash(&mut hasher_b);
+    thread_id.hash(&mut hasher_b);
+    let h2: u64 = hasher_b.finish();
+    let b1: [u8; 8] = h1.to_le_bytes();
+    let b2: [u8; 8] = h2.to_le_bytes();
+    [
+        b1[0], b1[1], b1[2], b1[3], b1[4], b1[5], b1[6], b1[7], b2[0], b2[1], b2[2], b2[3],
+    ]
 }
 
-/// Parses a persisted chat tool status string back into [`ChatToolStatus`].
+/// Converts a GUI [`ChatMessageData`] into the canonical GUI-free [`ConversationMessage`] shared with `euv-agent-session` and `euv-agent-cli`.
 ///
 /// # Arguments
 ///
-/// - `&str` - Serialized status string.
+/// - `&ChatMessageData` - GUI chat message record to convert.
 ///
 /// # Returns
 ///
-/// - `ChatToolStatus` - Parsed tool pill status.
+/// - `ConversationMessage` - Lossless canonical conversation message.
 #[must_use]
-fn chat_tool_status_from_str(raw: &str) -> ChatToolStatus {
-    if raw.eq_ignore_ascii_case(TVAL_TOOL_RUNNING) {
-        ChatToolStatus::Running
-    } else if raw.eq_ignore_ascii_case(TVAL_TOOL_SUCCEEDED) {
-        ChatToolStatus::Succeeded
-    } else if raw.eq_ignore_ascii_case(TVAL_TOOL_FAILED) {
-        ChatToolStatus::Failed
-    } else {
-        ChatToolStatus::Pending
-    }
-}
-
-/// Serializes a single [`ChatMessageData`] record into a forward-compatible JSON [`Value`].
-///
-/// # Arguments
-///
-/// - `&ChatMessageData` - Chat message to encode.
-///
-/// # Returns
-///
-/// - `Value` - Structured JSON object preserving all message fields.
-#[must_use]
-pub(crate) fn chat_message_to_json_value(msg: &ChatMessageData) -> Value {
-    let citations: Vec<Value> = msg
+pub(crate) fn chat_message_to_conversation(msg: &ChatMessageData) -> ConversationMessage {
+    let role: ConversationRole = match msg.get_role() {
+        ChatRole::User => ConversationRole::User,
+        ChatRole::Assistant => ConversationRole::Assistant,
+        ChatRole::System => ConversationRole::System,
+    };
+    let citations: Vec<ConversationCitation> = msg
         .get_citations()
         .iter()
         .map(|cit: &CitationSource| {
-            json!({
-                TKEY_INDEX: cit.get_index(),
-                TKEY_TITLE: cit.get_title(),
-                JKEY_URL: cit.get_url(),
-                TKEY_SNIPPET: cit.get_snippet(),
-            })
+            ConversationCitation::new(
+                cit.get_index(),
+                cit.get_title().clone(),
+                cit.get_url().clone(),
+                cit.get_snippet().clone(),
+            )
         })
         .collect();
-    let attachments: Vec<Value> = msg
+    let attachments: Vec<ConversationAttachment> = msg
         .get_attachments()
         .iter()
         .map(|att: &ChatAttachment| {
-            json!({
-                JKEY_NAME: att.get_name(),
-                TKEY_MIME: att.get_mime(),
-                TKEY_SIZE_LABEL: att.get_size_label(),
-            })
+            ConversationAttachment::new(
+                att.get_name().clone(),
+                att.get_mime().clone(),
+                att.get_size_label().clone(),
+            )
         })
         .collect();
-    let tool_calls: Vec<Value> = msg
+    let tool_calls: Vec<ConversationToolCall> = msg
         .get_tool_calls()
         .iter()
         .map(|tc: &ChatToolCall| {
-            json!({
-                JKEY_ID: tc.get_id(),
-                JKEY_NAME: tc.get_name(),
-                TKEY_SUMMARY: tc.get_summary(),
-                TKEY_STATUS: chat_tool_status_to_str(tc.get_status()),
-            })
+            let status: ConversationToolStatus = match tc.get_status() {
+                ChatToolStatus::Pending => ConversationToolStatus::Pending,
+                ChatToolStatus::Running => ConversationToolStatus::Running,
+                ChatToolStatus::Succeeded => ConversationToolStatus::Succeeded,
+                ChatToolStatus::Failed => ConversationToolStatus::Failed,
+            };
+            ConversationToolCall::new(
+                tc.get_id().clone(),
+                tc.get_name().clone(),
+                tc.get_summary().clone(),
+                status,
+            )
         })
         .collect();
-    json!({
-        JKEY_ID: msg.get_id(),
-        JKEY_ROLE: chat_role_to_str(msg.get_role()),
-        TKEY_AUTHOR: msg.get_author(),
-        TKEY_TIMESTAMP: msg.get_timestamp(),
-        TKEY_CONTENT: msg.get_content(),
-        TKEY_TOKEN_USAGE: msg.get_token_usage(),
-        TKEY_CITATIONS: citations,
-        TKEY_ATTACHMENTS: attachments,
-        TKEY_TOOL_CALLS: tool_calls,
-    })
-}
-
-/// Deserializes a single [`ChatMessageData`] record from a JSON [`Value`], applying safe defaults for missing optional fields.
-///
-/// # Arguments
-///
-/// - `&Value` - JSON object representing a persisted chat message.
-///
-/// # Returns
-///
-/// - `Option<ChatMessageData>` - Reconstructed chat message with `is_streaming == false`, or `None` if `val` is not an object.
-#[must_use]
-pub(crate) fn chat_message_from_json_value(val: &Value) -> Option<ChatMessageData> {
-    let obj: &Map<String, Value> = val.as_object()?;
-    let id: String = obj
-        .get(JKEY_ID)
-        .and_then(|v: &Value| v.as_str())
-        .unwrap_or("")
-        .to_string();
-    let role: ChatRole = obj
-        .get(JKEY_ROLE)
-        .and_then(|v: &Value| v.as_str())
-        .map(chat_role_from_str)
-        .unwrap_or(ChatRole::Assistant);
-    let author: String = obj
-        .get(TKEY_AUTHOR)
-        .and_then(|v: &Value| v.as_str())
-        .unwrap_or("")
-        .to_string();
-    let timestamp: String = obj
-        .get(TKEY_TIMESTAMP)
-        .and_then(|v: &Value| v.as_str())
-        .unwrap_or("")
-        .to_string();
-    let content: String = obj
-        .get(TKEY_CONTENT)
-        .and_then(|v: &Value| v.as_str())
-        .unwrap_or("")
-        .to_string();
-    let token_usage: String = obj
-        .get(TKEY_TOKEN_USAGE)
-        .and_then(|v: &Value| v.as_str())
-        .unwrap_or("")
-        .to_string();
-    let mut citations: Vec<CitationSource> = Vec::new();
-    if let Some(arr) = obj.get(TKEY_CITATIONS).and_then(|v: &Value| v.as_array()) {
-        for item in arr.iter() {
-            if let Some(c_obj) = item.as_object() {
-                let idx: usize = c_obj
-                    .get(TKEY_INDEX)
-                    .and_then(|v: &Value| v.as_u64())
-                    .unwrap_or(0) as usize;
-                let title: String = c_obj
-                    .get(TKEY_TITLE)
-                    .and_then(|v: &Value| v.as_str())
-                    .unwrap_or("")
-                    .to_string();
-                let url: String = c_obj
-                    .get(JKEY_URL)
-                    .and_then(|v: &Value| v.as_str())
-                    .unwrap_or("")
-                    .to_string();
-                let snippet: String = c_obj
-                    .get(TKEY_SNIPPET)
-                    .and_then(|v: &Value| v.as_str())
-                    .unwrap_or("")
-                    .to_string();
-                citations.push(CitationSource::new(idx, title, url, snippet));
-            }
-        }
-    }
-    let mut attachments: Vec<ChatAttachment> = Vec::new();
-    if let Some(arr) = obj.get(TKEY_ATTACHMENTS).and_then(|v: &Value| v.as_array()) {
-        for item in arr.iter() {
-            if let Some(a_obj) = item.as_object() {
-                let name: String = a_obj
-                    .get(JKEY_NAME)
-                    .and_then(|v: &Value| v.as_str())
-                    .unwrap_or("")
-                    .to_string();
-                let mime: String = a_obj
-                    .get(TKEY_MIME)
-                    .and_then(|v: &Value| v.as_str())
-                    .unwrap_or("")
-                    .to_string();
-                let size_label: String = a_obj
-                    .get(TKEY_SIZE_LABEL)
-                    .and_then(|v: &Value| v.as_str())
-                    .unwrap_or("")
-                    .to_string();
-                attachments.push(ChatAttachment::new(name, mime, size_label));
-            }
-        }
-    }
-    let mut tool_calls: Vec<ChatToolCall> = Vec::new();
-    if let Some(arr) = obj.get(TKEY_TOOL_CALLS).and_then(|v: &Value| v.as_array()) {
-        for item in arr.iter() {
-            if let Some(t_obj) = item.as_object() {
-                let tc_id: String = t_obj
-                    .get(JKEY_ID)
-                    .and_then(|v: &Value| v.as_str())
-                    .unwrap_or("")
-                    .to_string();
-                let tc_name: String = t_obj
-                    .get(JKEY_NAME)
-                    .and_then(|v: &Value| v.as_str())
-                    .unwrap_or("")
-                    .to_string();
-                let tc_summary: String = t_obj
-                    .get(TKEY_SUMMARY)
-                    .and_then(|v: &Value| v.as_str())
-                    .unwrap_or("")
-                    .to_string();
-                let tc_status: ChatToolStatus = t_obj
-                    .get(TKEY_STATUS)
-                    .and_then(|v: &Value| v.as_str())
-                    .map(chat_tool_status_from_str)
-                    .unwrap_or(ChatToolStatus::Pending);
-                tool_calls.push(ChatToolCall::new(tc_id, tc_name, tc_summary, tc_status));
-            }
-        }
-    }
-    let mut msg: ChatMessageData = ChatMessageData::new(id, role, author, timestamp, content);
-    let _: &mut ChatMessageData = msg
-        .set_is_streaming(false)
-        .set_token_usage(token_usage)
+    let mut conv: ConversationMessage = ConversationMessage::new(
+        msg.get_id().clone(),
+        role,
+        msg.get_author().clone(),
+        msg.get_timestamp().clone(),
+        msg.get_content().clone(),
+    );
+    let _: &mut ConversationMessage = conv
+        .set_is_streaming(msg.get_is_streaming())
         .set_citations(citations)
         .set_attachments(attachments)
-        .set_tool_calls(tool_calls);
-    Some(msg)
+        .set_tool_calls(tool_calls)
+        .set_token_usage(msg.get_token_usage().clone());
+    conv
 }
 
-/// Truncates oversized persisted tool-call text fields on a valid UTF-8 boundary so `threads.json` never bloats into multi-megabyte UI stalls.
+/// Converts a canonical [`ConversationMessage`] back into a GUI [`ChatMessageData`] with full lossless fidelity.
 ///
 /// # Arguments
 ///
-/// - `&str` - Original tool-call input or output text.
-/// - `usize` - Maximum allowed UTF-8 byte budget before appending an ellipsis suffix.
+/// - `&ConversationMessage` - Canonical conversation message record.
 ///
 /// # Returns
 ///
-/// - `String` - Bounded UTF-8 string safe for compact persistence.
+/// - `ChatMessageData` - Equivalent GUI chat message record.
 #[must_use]
-fn truncate_persisted_call_text(raw: &str, max_bytes: usize) -> String {
-    if raw.len() <= max_bytes {
-        return raw.to_string();
-    }
-    let mut end: usize = max_bytes.min(raw.len());
-    while end > 0 && !raw.is_char_boundary(end) {
-        end -= 1;
-    }
-    let mut out: String = String::with_capacity(end + 3);
-    out.push_str(&raw[..end]);
-    out.push_str("...");
-    out
-}
-
-/// Returns bounded copies of `records` suitable for fast `threads.json` persistence without multi-megabyte raw tool dumps.
-///
-/// # Arguments
-///
-/// - `&[AgentCallRecord]` - Thread call history records.
-///
-/// # Returns
-///
-/// - `Vec<AgentCallRecord>` - Persistence-bounded call records.
-#[must_use]
-fn sanitize_persisted_call_records(records: &[AgentCallRecord]) -> Vec<AgentCallRecord> {
-    records
+pub(crate) fn conversation_to_chat_message(msg: &ConversationMessage) -> ChatMessageData {
+    let role: ChatRole = match msg.get_role() {
+        ConversationRole::User => ChatRole::User,
+        ConversationRole::Assistant => ChatRole::Assistant,
+        ConversationRole::System => ChatRole::System,
+    };
+    let citations: Vec<CitationSource> = msg
+        .get_citations()
         .iter()
-        .map(|rec: &AgentCallRecord| {
-            let mut bounded: AgentCallRecord = rec.clone();
-            if bounded.get_arguments_json().len() > PERSISTED_CALL_TEXT_MAX_BYTES {
-                let next_in: String = truncate_persisted_call_text(
-                    bounded.get_arguments_json(),
-                    PERSISTED_CALL_TEXT_MAX_BYTES,
-                );
-                let _: &mut AgentCallRecord = bounded.set_arguments_json(next_in);
-            }
-            if bounded.get_output_text().len() > PERSISTED_CALL_TEXT_MAX_BYTES {
-                let next_out: String = truncate_persisted_call_text(
-                    bounded.get_output_text(),
-                    PERSISTED_CALL_TEXT_MAX_BYTES,
-                );
-                let _: &mut AgentCallRecord = bounded.set_output_text(next_out);
-            }
-            bounded
+        .map(|cit: &ConversationCitation| {
+            CitationSource::new(
+                cit.get_index(),
+                cit.get_title().clone(),
+                cit.get_url().clone(),
+                cit.get_snippet().clone(),
+            )
         })
-        .collect()
+        .collect();
+    let attachments: Vec<ChatAttachment> = msg
+        .get_attachments()
+        .iter()
+        .map(|att: &ConversationAttachment| {
+            ChatAttachment::new(
+                att.get_name().clone(),
+                att.get_mime().clone(),
+                att.get_size_label().clone(),
+            )
+        })
+        .collect();
+    let tool_calls: Vec<ChatToolCall> = msg
+        .get_tool_calls()
+        .iter()
+        .map(|tc: &ConversationToolCall| {
+            let status: ChatToolStatus = match tc.get_status() {
+                ConversationToolStatus::Pending => ChatToolStatus::Pending,
+                ConversationToolStatus::Running => ChatToolStatus::Running,
+                ConversationToolStatus::Succeeded => ChatToolStatus::Succeeded,
+                ConversationToolStatus::Failed => ChatToolStatus::Failed,
+            };
+            ChatToolCall::new(
+                tc.get_id().clone(),
+                tc.get_name().clone(),
+                tc.get_summary().clone(),
+                status,
+            )
+        })
+        .collect();
+    let mut ui_msg: ChatMessageData = ChatMessageData::new(
+        msg.get_id().clone(),
+        role,
+        msg.get_author().clone(),
+        msg.get_timestamp().clone(),
+        msg.get_content().clone(),
+    );
+    let _: &mut ChatMessageData = ui_msg
+        .set_is_streaming(msg.get_is_streaming())
+        .set_citations(citations)
+        .set_attachments(attachments)
+        .set_tool_calls(tool_calls)
+        .set_token_usage(msg.get_token_usage().clone());
+    ui_msg
 }
 
-/// Serializes an [`AgentConversationThread`] and all associated thread data into a JSON [`Value`].
+/// Converts a GUI [`AgentConversationThread`] into the canonical GUI-free [`ConversationThread`].
 ///
 /// # Arguments
 ///
-/// - `&AgentConversationThread` - Conversation thread to encode.
+/// - `&AgentConversationThread` - GUI conversation thread snapshot.
 ///
 /// # Returns
 ///
-/// - `Value` - Structured JSON representation of the complete thread.
+/// - `ConversationThread` - Lossless canonical conversation thread.
 #[must_use]
-fn thread_to_json_value(thread: &AgentConversationThread) -> Value {
-    let AgentConversationThread {
-        permission_mode,
-        chat_execution_mode,
-        composer_draft,
-        prompt_snapshot,
-        ..
-    } = thread;
-    let messages: Vec<Value> = thread
+pub(crate) fn app_thread_to_conversation_thread(
+    thread: &AgentConversationThread,
+) -> ConversationThread {
+    let messages: Vec<ConversationMessage> = thread
         .get_messages()
         .iter()
-        .map(chat_message_to_json_value)
+        .map(chat_message_to_conversation)
         .collect();
-    let persisted_calls: Vec<AgentCallRecord> =
-        sanitize_persisted_call_records(thread.get_call_records());
-    json!({
-        JKEY_ID: thread.get_id(),
-        TKEY_TITLE: thread.get_title(),
-        TKEY_CREATED_AT: thread.get_created_at(),
-        TKEY_UPDATED_AT: thread.get_updated_at(),
-        TKEY_MESSAGES: messages,
-        TKEY_DYNAMIC_BLOCKS: thread.get_dynamic_blocks(),
-        TKEY_MESSAGE_BLOCKS: thread.get_message_blocks(),
-        TKEY_MESSAGE_REASONINGS: thread.get_message_reasonings(),
-        TKEY_MESSAGE_TIMELINES: thread.get_message_timelines(),
-        TKEY_CALL_RECORDS: persisted_calls,
-        TKEY_TASK_CHARTER: thread.get_task_charter(),
-        TKEY_COORDINATION_METRICS: thread.get_coordination_metrics(),
-        TKEY_LAST_RUN_STATUS: thread.get_last_run_status(),
-        TKEY_LAST_RUN_DURATION_SECS: thread.get_last_run_duration_secs(),
-        TKEY_QUEUED_PROMPTS: thread.get_queued_prompts(),
-        TKEY_EXECUTION_TARGET: thread.get_execution_target(),
-        TKEY_PERMISSION_MODE: permission_mode,
-        TKEY_CHAT_EXECUTION_MODE: chat_execution_mode,
-        TKEY_COMPOSER_DRAFT: composer_draft,
-        TKEY_WORKSPACE_PATH: thread.try_get_workspace_path(),
-        TKEY_MODEL_PROFILE_ID: thread.try_get_model_profile_id(),
-        TKEY_OUTPUT_LEVEL: thread.try_get_output_level(),
-        TKEY_PROMPT_SNAPSHOT: prompt_snapshot,
-        TKEY_PARENT_THREAD_ID: thread.try_get_parent_thread_id(),
-        TKEY_SUBAGENT_TASK_ID: thread.try_get_subagent_task_id(),
-        TKEY_SUBAGENT_NAME: thread.try_get_subagent_name(),
-    })
+    let mut conv: ConversationThread = ConversationThread::new(
+        thread.get_id().clone(),
+        thread.get_title().clone(),
+        thread.get_updated_at().clone(),
+        messages,
+        thread.get_dynamic_blocks().clone(),
+    );
+    let _: &mut ConversationThread = conv
+        .set_created_at(thread.get_created_at().clone())
+        .set_message_blocks(thread.get_message_blocks().clone())
+        .set_message_reasonings(thread.get_message_reasonings().clone())
+        .set_message_timelines(thread.get_message_timelines().clone())
+        .set_message_wire_supplements(thread.get_message_wire_supplements().clone())
+        .set_call_records(thread.get_call_records().clone())
+        .set_task_charter(thread.get_task_charter().clone())
+        .set_coordination_metrics(thread.get_coordination_metrics().clone())
+        .set_last_run_status(thread.get_last_run_status())
+        .set_last_run_duration_secs(thread.get_last_run_duration_secs())
+        .set_queued_prompts(thread.get_queued_prompts().clone())
+        .set_execution_target(thread.get_execution_target().clone())
+        .set_permission_mode(thread.try_get_permission_mode())
+        .set_chat_execution_mode(thread.get_chat_execution_mode().clone())
+        .set_composer_draft(thread.get_composer_draft().clone())
+        .set_workspace_path(thread.try_get_workspace_path().clone())
+        .set_model_profile_id(thread.try_get_model_profile_id().clone())
+        .set_model_source(thread.get_model_source().clone())
+        .set_output_level(thread.try_get_output_level())
+        .set_prompt_snapshot(thread.try_get_prompt_snapshot().cloned())
+        .set_parent_thread_id(thread.try_get_parent_thread_id().clone())
+        .set_subagent_task_id(thread.try_get_subagent_task_id().clone())
+        .set_subagent_name(thread.try_get_subagent_name().clone());
+    conv
 }
 
-/// Deserializes a single [`AgentConversationThread`] from a JSON [`Value`] with safe forward/backward-compatible defaults.
+/// Converts a canonical [`ConversationThread`] back into a GUI [`AgentConversationThread`].
 ///
 /// # Arguments
 ///
-/// - `&Value` - JSON object representing a persisted conversation thread.
+/// - `&ConversationThread` - Canonical conversation thread loaded from shared persistence or session engine.
 ///
 /// # Returns
 ///
-/// - `Option<AgentConversationThread>` - Reconstructed thread or `None` when `val` is not an object.
+/// - `AgentConversationThread` - Lossless GUI conversation thread.
 #[must_use]
-fn thread_from_json_value(val: &Value) -> Option<AgentConversationThread> {
-    let obj: &Map<String, Value> = val.as_object()?;
-    let id: String = obj
-        .get(JKEY_ID)
-        .and_then(|v: &Value| v.as_str())
-        .unwrap_or("")
-        .to_string();
-    let title: String = obj
-        .get(TKEY_TITLE)
-        .and_then(|v: &Value| v.as_str())
-        .unwrap_or(DEFAULT_THREAD_TITLE)
-        .to_string();
-    let updated_at: String = obj
-        .get(TKEY_UPDATED_AT)
-        .and_then(|v: &Value| v.as_str())
-        .unwrap_or("")
-        .to_string();
-    let created_at: String = obj
-        .get(TKEY_CREATED_AT)
-        .and_then(|v: &Value| v.as_str())
-        .filter(|s: &&str| !s.is_empty())
-        .unwrap_or(updated_at.as_str())
-        .to_string();
-    let mut messages: Vec<ChatMessageData> = Vec::new();
-    if let Some(arr) = obj.get(TKEY_MESSAGES).and_then(|v: &Value| v.as_array()) {
-        for item in arr.iter() {
-            if let Some(parsed) = chat_message_from_json_value(item) {
-                messages.push(parsed);
-            }
-        }
-    }
-    let dynamic_blocks: Vec<DynamicUiBlock> = obj
-        .get(TKEY_DYNAMIC_BLOCKS)
-        .and_then(|v: &Value| from_str::<Vec<DynamicUiBlock>>(&v.to_string()).ok())
-        .unwrap_or_default();
-    let message_blocks: BTreeMap<String, Vec<DynamicUiBlock>> = obj
-        .get(TKEY_MESSAGE_BLOCKS)
-        .and_then(|v: &Value| {
-            from_str::<BTreeMap<String, Vec<DynamicUiBlock>>>(&v.to_string()).ok()
-        })
-        .unwrap_or_default();
-    let message_reasonings: BTreeMap<String, String> = obj
-        .get(TKEY_MESSAGE_REASONINGS)
-        .and_then(|v: &Value| from_str::<BTreeMap<String, String>>(&v.to_string()).ok())
-        .unwrap_or_default();
-    let message_timelines: BTreeMap<String, Vec<ChatTimelineSegment>> = obj
-        .get(TKEY_MESSAGE_TIMELINES)
-        .and_then(|v: &Value| {
-            from_str::<BTreeMap<String, Vec<ChatTimelineSegment>>>(&v.to_string()).ok()
-        })
-        .unwrap_or_default();
-    let call_records: Vec<AgentCallRecord> = obj
-        .get(TKEY_CALL_RECORDS)
-        .and_then(|v: &Value| from_str::<Vec<AgentCallRecord>>(&v.to_string()).ok())
-        .unwrap_or_default();
-    let task_charter: TaskCharter = obj
-        .get(TKEY_TASK_CHARTER)
-        .and_then(|v: &Value| from_str::<TaskCharter>(&v.to_string()).ok())
-        .unwrap_or_default();
-    let coordination_metrics: CoordinationMetrics = obj
-        .get(TKEY_COORDINATION_METRICS)
-        .and_then(|v: &Value| from_str::<CoordinationMetrics>(&v.to_string()).ok())
-        .unwrap_or_default();
-    let last_run_status: ThreadRunStatus = obj
-        .get(TKEY_LAST_RUN_STATUS)
-        .and_then(|v: &Value| from_str::<ThreadRunStatus>(&v.to_string()).ok())
-        .unwrap_or_default();
-    let last_run_duration_secs: u64 = obj
-        .get(TKEY_LAST_RUN_DURATION_SECS)
-        .and_then(|v: &Value| v.as_u64())
-        .unwrap_or(0);
-    let queued_prompts: Vec<String> = obj
-        .get(TKEY_QUEUED_PROMPTS)
-        .and_then(|v: &Value| from_str::<Vec<String>>(&v.to_string()).ok())
-        .unwrap_or_default();
-    let execution_target: ThreadExecutionTarget = obj
-        .get(TKEY_EXECUTION_TARGET)
-        .and_then(|v: &Value| from_str::<ThreadExecutionTarget>(&v.to_string()).ok())
-        .unwrap_or_default();
-    let permission_mode: Option<PermissionMode> = obj
-        .get(TKEY_PERMISSION_MODE)
-        .and_then(|v: &Value| from_str::<Option<PermissionMode>>(&v.to_string()).ok())
-        .flatten();
-    let chat_execution_mode: ChatExecutionMode = obj
-        .get(TKEY_CHAT_EXECUTION_MODE)
-        .and_then(|v: &Value| from_str::<ChatExecutionMode>(&v.to_string()).ok())
-        .unwrap_or_default();
-    let composer_draft: String = obj
-        .get(TKEY_COMPOSER_DRAFT)
-        .and_then(|v: &Value| v.as_str())
-        .unwrap_or("")
-        .to_string();
-    let workspace_path: Option<String> = obj
-        .get(TKEY_WORKSPACE_PATH)
-        .and_then(|v: &Value| v.as_str())
-        .map(|s: &str| s.trim().to_string())
-        .filter(|s: &String| !s.is_empty());
-    let model_profile_id: Option<String> = obj
-        .get(TKEY_MODEL_PROFILE_ID)
-        .and_then(|v: &Value| v.as_str())
-        .map(|s: &str| s.trim().to_string())
-        .filter(|s: &String| !s.is_empty());
-    let output_level: Option<ChatOutputLevel> = obj
-        .get(TKEY_OUTPUT_LEVEL)
-        .and_then(|v: &Value| from_str::<Option<ChatOutputLevel>>(&v.to_string()).ok())
-        .flatten();
-    let prompt_snapshot: Option<FrozenPromptSnapshot> = obj
-        .get(TKEY_PROMPT_SNAPSHOT)
-        .and_then(|v: &Value| from_str::<Option<FrozenPromptSnapshot>>(&v.to_string()).ok())
-        .flatten();
-    let parent_thread_id: Option<String> = obj
-        .get(TKEY_PARENT_THREAD_ID)
-        .and_then(|v: &Value| v.as_str())
-        .map(|s: &str| s.trim().to_string())
-        .filter(|s: &String| !s.is_empty() && s.as_str() != id.as_str());
-    let subagent_task_id: Option<String> = obj
-        .get(TKEY_SUBAGENT_TASK_ID)
-        .and_then(|v: &Value| v.as_str())
-        .map(|s: &str| s.trim().to_string())
-        .filter(|s: &String| !s.is_empty());
-    let subagent_name: Option<String> = obj
-        .get(TKEY_SUBAGENT_NAME)
-        .and_then(|v: &Value| v.as_str())
-        .map(|s: &str| s.trim().to_string())
-        .filter(|s: &String| !s.is_empty());
-    let mut thread: AgentConversationThread =
-        AgentConversationThread::new(id, title, updated_at, messages, dynamic_blocks);
-    let _: &mut AgentConversationThread = thread
-        .set_created_at(created_at)
-        .set_message_blocks(message_blocks)
-        .set_message_reasonings(message_reasonings)
-        .set_message_timelines(message_timelines)
-        .set_call_records(call_records)
-        .set_task_charter(task_charter)
-        .set_coordination_metrics(coordination_metrics)
-        .set_last_run_status(last_run_status)
-        .set_last_run_duration_secs(last_run_duration_secs)
-        .set_queued_prompts(queued_prompts)
-        .set_execution_target(execution_target)
-        .set_permission_mode(permission_mode)
-        .set_chat_execution_mode(chat_execution_mode)
-        .set_composer_draft(composer_draft)
-        .set_workspace_path(workspace_path)
-        .set_model_profile_id(model_profile_id)
-        .set_output_level(output_level)
-        .set_prompt_snapshot(prompt_snapshot)
-        .set_parent_thread_id(parent_thread_id)
-        .set_subagent_task_id(subagent_task_id)
-        .set_subagent_name(subagent_name);
-    Some(thread)
+pub(crate) fn conversation_thread_to_app_thread(
+    thread: &ConversationThread,
+) -> AgentConversationThread {
+    let messages: Vec<ChatMessageData> = thread
+        .get_messages()
+        .iter()
+        .map(conversation_to_chat_message)
+        .collect();
+    let mut app_thread: AgentConversationThread = AgentConversationThread::new(
+        thread.get_id().clone(),
+        thread.get_title().clone(),
+        thread.get_updated_at().clone(),
+        messages,
+        thread.get_dynamic_blocks().clone(),
+    );
+    let _: &mut AgentConversationThread = app_thread
+        .set_created_at(thread.get_created_at().clone())
+        .set_message_blocks(thread.get_message_blocks().clone())
+        .set_message_reasonings(thread.get_message_reasonings().clone())
+        .set_message_timelines(thread.get_message_timelines().clone())
+        .set_message_wire_supplements(thread.get_message_wire_supplements().clone())
+        .set_call_records(thread.get_call_records().clone())
+        .set_task_charter(thread.get_task_charter().clone())
+        .set_coordination_metrics(thread.get_coordination_metrics().clone())
+        .set_last_run_status(thread.get_last_run_status())
+        .set_last_run_duration_secs(thread.get_last_run_duration_secs())
+        .set_queued_prompts(thread.get_queued_prompts().clone())
+        .set_execution_target(thread.get_execution_target().clone())
+        .set_permission_mode(thread.try_get_permission_mode())
+        .set_chat_execution_mode(thread.get_chat_execution_mode().clone())
+        .set_composer_draft(thread.get_composer_draft().clone())
+        .set_workspace_path(thread.try_get_workspace_path().clone())
+        .set_model_profile_id(thread.try_get_model_profile_id().clone())
+        .set_model_source(thread.get_model_source().clone())
+        .set_output_level(thread.try_get_output_level())
+        .set_prompt_snapshot(thread.try_get_prompt_snapshot().clone())
+        .set_parent_thread_id(thread.try_get_parent_thread_id().clone())
+        .set_subagent_task_id(thread.try_get_subagent_task_id().clone())
+        .set_subagent_name(thread.try_get_subagent_name().clone());
+    app_thread
 }
 
-/// Returns `true` when `msg` is a dispatched sub-agent or Swarm worker report message that should never display or execute a user-prompt Regenerate action.
+/// Converts a GUI [`PersistedThreadsBundle`] into the canonical [`PersistedConversationBundle`].
+///
+/// # Arguments
+///
+/// - `&PersistedThreadsBundle` - GUI thread bundle snapshot.
+///
+/// # Returns
+///
+/// - `PersistedConversationBundle` - Canonical persistence bundle wire-identical across GUI and CLI.
+#[must_use]
+pub(crate) fn bundle_to_persisted_conversation(
+    bundle: &PersistedThreadsBundle,
+) -> PersistedConversationBundle {
+    let threads: Vec<ConversationThread> = bundle
+        .get_threads()
+        .iter()
+        .map(app_thread_to_conversation_thread)
+        .collect();
+    PersistedConversationBundle::new(
+        bundle.get_version(),
+        bundle.get_active_thread_id().clone(),
+        threads,
+    )
+}
+
+/// Converts a canonical [`PersistedConversationBundle`] back into a GUI [`PersistedThreadsBundle`].
+///
+/// # Arguments
+///
+/// - `&PersistedConversationBundle` - Canonical persisted bundle loaded from `threads.json`.
+///
+/// # Returns
+///
+/// - `PersistedThreadsBundle` - Equivalent GUI thread persistence bundle.
+#[must_use]
+pub(crate) fn persisted_conversation_to_bundle(
+    bundle: &PersistedConversationBundle,
+) -> PersistedThreadsBundle {
+    let threads: Vec<AgentConversationThread> = bundle
+        .get_threads()
+        .iter()
+        .map(conversation_thread_to_app_thread)
+        .collect();
+    PersistedThreadsBundle::new(
+        bundle.get_version(),
+        bundle.get_active_thread_id().clone(),
+        threads,
+    )
+}
+
+/// Returns `true` when `msg` is a dispatched sub-agent or Swarm worker report message via [`ConversationMessage::is_subagent_dispatched`].
 ///
 /// # Arguments
 ///
@@ -1621,68 +1465,23 @@ fn thread_from_json_value(val: &Value) -> Option<AgentConversationThread> {
 /// - `bool` - `true` if `msg` originated from a delegated sub-agent (`@name` author or sub-agent report header).
 #[must_use]
 pub(crate) fn is_subagent_dispatched_message(msg: &ChatMessageData) -> bool {
-    if msg.get_role() != ChatRole::Assistant {
-        return false;
-    }
-    let author: &str = msg.get_author().trim();
-    if author.starts_with('@') && author.len() > 1 {
-        return true;
-    }
-    msg.get_content()
-        .trim_start()
-        .starts_with(SUBAGENT_REPORT_BODY_PREFIX)
+    chat_message_to_conversation(msg).is_subagent_dispatched()
 }
 
-/// Normalizes a restored [`AgentConversationThread`] loaded from disk so stale `Running` / `AwaitingApproval` statuses from terminated processes recover cleanly.
+/// Normalizes a restored [`AgentConversationThread`] loaded from disk via [`ConversationThread::normalize_restored`] so stale `Running` / `AwaitingApproval` statuses recover cleanly.
 ///
 /// # Arguments
 ///
 /// - `&mut AgentConversationThread` - Restored thread entry to sanitize in place.
+#[cfg(test)]
 pub(crate) fn normalize_restored_thread(thread: &mut AgentConversationThread) {
-    if thread.get_title().trim().is_empty() {
-        let _: &mut AgentConversationThread = thread.set_title(DEFAULT_THREAD_TITLE.to_string());
-    }
-    let fallback_ts: String = if thread.get_updated_at().trim().is_empty() {
-        AgentRuntimeEngine::current_timestamp()
-    } else {
-        thread.get_updated_at().clone()
-    };
-    if thread.get_updated_at().trim().is_empty() {
-        let _: &mut AgentConversationThread = thread.set_updated_at(fallback_ts.clone());
-    }
-    if thread.get_created_at().trim().is_empty() {
-        let _: &mut AgentConversationThread = thread.set_created_at(fallback_ts);
-    }
-    for msg in thread.get_mut_messages().iter_mut() {
-        let _: &mut ChatMessageData = msg.set_is_streaming(false);
-    }
-    for call in thread.get_mut_call_records().iter_mut() {
-        if matches!(
-            call.get_status(),
-            AgentCallStatus::Running | AgentCallStatus::AwaitingApproval
-        ) {
-            let _: &mut AgentCallRecord = call.set_status(AgentCallStatus::Cancelled);
-        }
-    }
-    let last_is_assistant: bool = thread
-        .get_messages()
-        .last()
-        .is_some_and(|m: &ChatMessageData| m.get_role() == ChatRole::Assistant);
-    let normalized_status: ThreadRunStatus = match thread.get_last_run_status() {
-        ThreadRunStatus::Running => {
-            if last_is_assistant {
-                ThreadRunStatus::Completed
-            } else {
-                ThreadRunStatus::Idle
-            }
-        }
-        ThreadRunStatus::AwaitingApproval => ThreadRunStatus::Idle,
-        other => other,
-    };
-    let _: &mut AgentConversationThread = thread.set_last_run_status(normalized_status);
+    let mut conv: ConversationThread = app_thread_to_conversation_thread(thread);
+    let fallback_ts: String = AgentRuntimeEngine::current_timestamp();
+    conv.normalize_restored(&fallback_ts);
+    *thread = conversation_thread_to_app_thread(&conv);
 }
 
-/// Serializes a [`PersistedThreadsBundle`] into formatted JSON text.
+/// Serializes a [`PersistedThreadsBundle`] into canonical compact JSON via [`ThreadStorePersistence::serialize_bundle`].
 ///
 /// # Arguments
 ///
@@ -1690,24 +1489,15 @@ pub(crate) fn normalize_restored_thread(thread: &mut AgentConversationThread) {
 ///
 /// # Returns
 ///
-/// - `Result<String, String>` - Formatted JSON string or serialization error.
+/// - `Result<String, String>` - Encoded JSON string or serialization error.
 pub(crate) fn serialize_threads_bundle_json(
     bundle: &PersistedThreadsBundle,
 ) -> Result<String, String> {
-    let encoded_threads: Vec<Value> = bundle
-        .get_threads()
-        .iter()
-        .map(thread_to_json_value)
-        .collect();
-    let payload: Value = json!({
-        TKEY_VERSION: bundle.get_version(),
-        TKEY_ACTIVE_THREAD_ID: bundle.get_active_thread_id(),
-        TKEY_THREADS: encoded_threads,
-    });
-    to_string(&payload).map_err(|err: Error| err.to_string())
+    let canonical: PersistedConversationBundle = bundle_to_persisted_conversation(bundle);
+    ThreadStorePersistence::serialize_bundle(&canonical)
 }
 
-/// Deserializes a [`PersistedThreadsBundle`] from raw JSON text with safe defaults for missing fields.
+/// Deserializes a [`PersistedThreadsBundle`] from raw JSON text via [`ThreadStorePersistence::deserialize_bundle`] with safe defaults for missing fields.
 ///
 /// # Arguments
 ///
@@ -1715,51 +1505,12 @@ pub(crate) fn serialize_threads_bundle_json(
 ///
 /// # Returns
 ///
-/// - `Result<PersistedThreadsBundle, String>` - Parsed thread bundle or diagnostic error.
+/// - `Result<PersistedThreadsBundle, String>` - Parsed normalized thread bundle or diagnostic error.
 pub(crate) fn deserialize_threads_bundle_json(raw: &str) -> Result<PersistedThreadsBundle, String> {
-    let root: Value = from_str::<Value>(raw).map_err(|err: Error| err.to_string())?;
-    let Some(obj) = root.as_object() else {
-        return Ok(PersistedThreadsBundle::new(
-            THREADS_BUNDLE_VERSION,
-            String::new(),
-            Vec::new(),
-        ));
-    };
-    let version: u32 = obj
-        .get(TKEY_VERSION)
-        .and_then(|v: &Value| v.as_u64())
-        .unwrap_or(u64::from(THREADS_BUNDLE_VERSION)) as u32;
-    let active_thread_id: String = obj
-        .get(TKEY_ACTIVE_THREAD_ID)
-        .and_then(|v: &Value| v.as_str())
-        .unwrap_or("")
-        .to_string();
-    let mut threads: Vec<AgentConversationThread> = Vec::new();
-    if let Some(arr) = obj.get(TKEY_THREADS).and_then(|v: &Value| v.as_array()) {
-        for item in arr.iter() {
-            if let Some(mut parsed) = thread_from_json_value(item)
-                && !parsed.get_id().trim().is_empty()
-            {
-                normalize_restored_thread(&mut parsed);
-                threads.push(parsed);
-            }
-        }
-    }
-    Ok(PersistedThreadsBundle::new(
-        version,
-        active_thread_id,
-        threads,
-    ))
-}
-
-/// Returns the process-wide serialization lock protecting `threads.json` commits.
-///
-/// # Returns
-///
-/// - `&'static RwLock<()>` - Shared I/O serialization lock.
-#[cfg(not(target_arch = "wasm32"))]
-fn threads_io_lock() -> &'static RwLock<()> {
-    THREADS_IO_LOCK.get_or_init(|| RwLock::new(()))
+    let fallback_ts: String = AgentRuntimeEngine::current_timestamp();
+    let parsed: PersistedConversationBundle =
+        ThreadStorePersistence::deserialize_bundle(raw, &fallback_ts)?;
+    Ok(persisted_conversation_to_bundle(&parsed))
 }
 
 /// Returns the latest-wins pending write slot drained by the single background `threads.json` writer.
@@ -1772,7 +1523,7 @@ fn threads_pending_write_slot() -> &'static RwLock<Option<(PathBuf, PersistedThr
     THREADS_PENDING_WRITE.get_or_init(|| RwLock::new(None))
 }
 
-/// Atomically persists `bundle` to `path` under the serialized `threads.json` I/O lock using a unique temp file and `.bak` rotation.
+/// Atomically persists `bundle` to `path` via [`ThreadStorePersistence::save_bundle`] on native or platform storage hooks on WebAssembly.
 ///
 /// # Arguments
 ///
@@ -1788,9 +1539,10 @@ pub(crate) fn save_threads_bundle(
 ) -> Result<(), String> {
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let json_text: String = serialize_threads_bundle_json(bundle)?;
-        let _io_guard: RwLockWriteGuard<'_, ()> = AgentSafeSync::rwlock_write(threads_io_lock());
-        AgentConfigStore::write_file_atomically(path, json_text.as_bytes(), None, true)
+        let canonical: PersistedConversationBundle = bundle_to_persisted_conversation(bundle);
+        let hooks: NativeFsStorageHooks =
+            NativeFsStorageHooks::new(path.to_path_buf(), PathBuf::new());
+        ThreadStorePersistence::save_bundle(&hooks, &canonical)
     }
     #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
     {
@@ -1880,7 +1632,7 @@ pub(crate) fn drain_and_save_threads_bundle(
     save_threads_bundle(path, bundle)
 }
 
-/// Strictly loads a persisted [`PersistedThreadsBundle`] from `path`, falling back to `threads.json.bak` and quarantining corrupt files without overwriting `path`.
+/// Strictly loads a persisted [`PersistedThreadsBundle`] from `path` via [`ThreadStorePersistence`], falling back to `threads.json.bak` and quarantining corrupt files without overwriting `path`.
 ///
 /// # Arguments
 ///
@@ -1894,42 +1646,42 @@ pub(crate) fn try_load_threads_bundle(
 ) -> Result<Option<PersistedThreadsBundle>, String> {
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let raw: String = match fs::read_to_string(path) {
-            Ok(raw) => raw,
-            Err(err) if err.kind() == ErrorKind::NotFound => return Ok(None),
-            Err(err) => {
-                return Err(format!(
-                    "read threads store '{}' failed: {err}",
-                    path.display()
-                ));
-            }
-        };
-        if raw.trim().is_empty() {
-            let bak_path: PathBuf = AgentConfigStore::backup_path_for(path);
-            if let Ok(bak_raw) = fs::read_to_string(&bak_path)
-                && let Ok(bak_bundle) = deserialize_threads_bundle_json(&bak_raw)
-                && !bak_bundle.get_threads().is_empty()
-            {
-                return Ok(Some(bak_bundle));
-            }
-            return Err(format!("threads store '{}' is empty", path.display()));
+        if path.is_dir() {
+            return Err(format!(
+                "read threads store '{}' failed: path is a directory",
+                path.display()
+            ));
         }
-        match deserialize_threads_bundle_json(&raw) {
-            Ok(bundle) => {
-                if bundle.get_threads().is_empty() {
+        if !path.exists() {
+            return Ok(None);
+        }
+        let hooks: NativeFsStorageHooks =
+            NativeFsStorageHooks::new(path.to_path_buf(), PathBuf::new());
+        let raw_opt: Option<String> = hooks.load_threads_json().map_err(|err: String| {
+            format!("read threads store '{}' failed: {err}", path.display())
+        })?;
+        let Some(raw) = raw_opt else {
+            return Err(format!("threads store '{}' is empty", path.display()));
+        };
+        let now_ts: String = AgentRuntimeEngine::current_timestamp();
+        match ThreadStorePersistence::deserialize_bundle(&raw, &now_ts) {
+            Ok(parsed) => {
+                if parsed.get_threads().is_empty() {
                     Ok(None)
                 } else {
-                    Ok(Some(bundle))
+                    Ok(Some(persisted_conversation_to_bundle(&parsed)))
                 }
             }
             Err(err_msg) => {
                 let bak_path: PathBuf = AgentConfigStore::backup_path_for(path);
-                if let Ok(bak_raw) = fs::read_to_string(&bak_path)
-                    && let Ok(bak_bundle) = deserialize_threads_bundle_json(&bak_raw)
+                let bak_hooks: NativeFsStorageHooks =
+                    NativeFsStorageHooks::new(bak_path, PathBuf::new());
+                if let Ok(Some(bak_bundle)) =
+                    ThreadStorePersistence::load_bundle(&bak_hooks, &now_ts)
                     && !bak_bundle.get_threads().is_empty()
                 {
                     let _: Option<PathBuf> = AgentConfigStore::quarantine_corrupt_file(path);
-                    return Ok(Some(bak_bundle));
+                    return Ok(Some(persisted_conversation_to_bundle(&bak_bundle)));
                 }
                 let _: Option<PathBuf> = AgentConfigStore::quarantine_corrupt_file(path);
                 Err(format!(
@@ -3237,74 +2989,6 @@ pub(crate) fn pick_native_attachment_file_dialog(
     }
 }
 
-/// Converts a [`ChatMessageData`] slice paired with per-message timelines, reasoning traces, and dynamic blocks into [`ExportMessageRecord`] entries.
-///
-/// # Arguments
-///
-/// - `&[ChatMessageData]` - Ordered chat messages.
-/// - `&BTreeMap<String, Vec<ChatTimelineSegment>>` - Chronological segment timelines keyed by message ID.
-/// - `&BTreeMap<String, String>` - Model thinking/reasoning traces keyed by message ID.
-/// - `&BTreeMap<String, Vec<DynamicUiBlock>>` - Mounted dynamic UI blocks keyed by message ID.
-///
-/// # Returns
-///
-/// - `Vec<ExportMessageRecord>` - Complete chronological message records ready for [`ConversationExportInput`].
-#[must_use]
-pub(crate) fn build_export_messages(
-    messages: &[ChatMessageData],
-    timelines: &BTreeMap<String, Vec<ChatTimelineSegment>>,
-    reasonings: &BTreeMap<String, String>,
-    blocks_by_msg: &BTreeMap<String, Vec<DynamicUiBlock>>,
-) -> Vec<ExportMessageRecord> {
-    let mut export_msgs: Vec<ExportMessageRecord> = Vec::with_capacity(messages.len());
-    for msg in messages.iter() {
-        let role_str: &str = match msg.get_role() {
-            ChatRole::User => EXPORT_ROLE_USER,
-            ChatRole::Assistant => EXPORT_ROLE_ASSISTANT,
-            ChatRole::System => EXPORT_ROLE_SYSTEM,
-        };
-        let author_str: String = match msg.get_role() {
-            ChatRole::User => CHAT_AUTHOR_USER.to_string(),
-            ChatRole::Assistant => msg.get_author().clone(),
-            ChatRole::System => CHAT_AUTHOR_CLIENT.to_string(),
-        };
-        let msg_id: &str = msg.get_id().as_str();
-        let timeline: Vec<ChatTimelineSegment> = timelines.get(msg_id).cloned().unwrap_or_default();
-        let reasoning: String = reasonings.get(msg_id).cloned().unwrap_or_default();
-        let dynamic_blocks: Vec<DynamicUiBlock> =
-            blocks_by_msg.get(msg_id).cloned().unwrap_or_default();
-        let attachments: Vec<ExportAttachmentMeta> = msg
-            .get_attachments()
-            .iter()
-            .map(|att: &ChatAttachment| {
-                ExportAttachmentMeta::new(att.get_name().clone(), att.get_mime().clone(), 0)
-            })
-            .collect();
-        let citations: Vec<ExportCitation> = msg
-            .get_citations()
-            .iter()
-            .map(|cit: &CitationSource| {
-                ExportCitation::new(cit.get_title().clone(), cit.get_url().clone())
-            })
-            .collect();
-        let mut rec: ExportMessageRecord = ExportMessageRecord::new(
-            msg.get_id().clone(),
-            role_str.to_string(),
-            author_str,
-            msg.get_timestamp().clone(),
-            msg.get_content().clone(),
-        );
-        let _: &mut ExportMessageRecord = rec
-            .set_reasoning(reasoning)
-            .set_timeline(timeline)
-            .set_dynamic_blocks(dynamic_blocks)
-            .set_attachments(attachments)
-            .set_citations(citations);
-        export_msgs.push(rec);
-    }
-    export_msgs
-}
-
 /// Appends a streaming model reasoning delta onto `timeline` at its exact chronological arrival position.
 ///
 /// # Arguments
@@ -3427,81 +3111,17 @@ pub(crate) fn reconcile_final_timeline(
     persisted_blocks: &[DynamicUiBlock],
 ) -> Vec<ChatTimelineSegment> {
     let (body, final_reasoning): (&str, &str) = body_and_reasoning;
-    let mut mapped_live_blocks: Vec<Option<usize>> =
-        Vec::with_capacity(mounted_dynamic_blocks.len());
-    let mut used_persisted_indices: BTreeSet<usize> = BTreeSet::new();
-    for live_blk in mounted_dynamic_blocks.iter() {
-        let found: Option<usize> = persisted_blocks
-            .iter()
-            .enumerate()
-            .find(|(idx, cand): &(usize, &DynamicUiBlock)| {
-                !used_persisted_indices.contains(idx) && *cand == live_blk
-            })
-            .map(|(idx, _): (usize, &DynamicUiBlock)| idx);
-        if let Some(idx) = found {
-            let _: bool = used_persisted_indices.insert(idx);
-        }
-        mapped_live_blocks.push(found);
-    }
-    let mut out: Vec<ChatTimelineSegment> = Vec::with_capacity(live_timeline.len() + 4);
-    let mut referenced_blocks: BTreeSet<usize> = BTreeSet::new();
-    for seg in live_timeline.into_iter() {
-        match seg {
-            ChatTimelineSegment::DynamicBlock { block_index } => {
-                if let Some(Some(mapped_idx)) = mapped_live_blocks.get(block_index)
-                    && referenced_blocks.insert(*mapped_idx)
-                {
-                    out.push(ChatTimelineSegment::DynamicBlock {
-                        block_index: *mapped_idx,
-                    });
-                }
-            }
-            ChatTimelineSegment::Reasoning { text } => {
-                if !text.trim().is_empty() {
-                    out.push(ChatTimelineSegment::Reasoning { text });
-                }
-            }
-            ChatTimelineSegment::Text { markdown } => {
-                if !markdown.trim().is_empty() {
-                    out.push(ChatTimelineSegment::Text { markdown });
-                }
-            }
-            ChatTimelineSegment::Call { call_id } => {
-                push_timeline_call(&mut out, &call_id);
-            }
-        }
-    }
-    let has_reasoning_seg: bool = out
-        .iter()
-        .any(|seg: &ChatTimelineSegment| matches!(seg, ChatTimelineSegment::Reasoning { .. }));
-    if !has_reasoning_seg && !final_reasoning.trim().is_empty() {
-        out.insert(
-            0,
-            ChatTimelineSegment::Reasoning {
-                text: final_reasoning.to_string(),
-            },
-        );
-    }
-    let has_text_seg: bool = out
-        .iter()
-        .any(|seg: &ChatTimelineSegment| matches!(seg, ChatTimelineSegment::Text { .. }));
-    if !has_text_seg && !body.trim().is_empty() {
-        out.push(ChatTimelineSegment::Text {
-            markdown: body.to_string(),
-        });
-    }
-    for rec in final_call_records.iter() {
-        push_timeline_call(&mut out, rec.get_id());
-    }
-    for idx in 0..persisted_blocks.len() {
-        if referenced_blocks.insert(idx) {
-            out.push(ChatTimelineSegment::DynamicBlock { block_index: idx });
-        }
-    }
-    out
+    WireHistoryBuilder::reconcile_final_timeline(
+        live_timeline,
+        body,
+        final_reasoning,
+        final_call_records,
+        mounted_dynamic_blocks,
+        persisted_blocks,
+    )
 }
 
-/// Removes resolved `ApprovalGate` blocks matching `approval_id` from `blocks_map` and remaps surviving `DynamicBlock` indices in `timelines_map`.
+/// Removes resolved `ApprovalGate` blocks matching `approval_id` from `blocks_map` and remaps surviving `DynamicBlock` indices in `timelines_map` via [`WireHistoryBuilder::prune_approval_gates_from_blocks_and_timelines`].
 ///
 /// # Arguments
 ///
@@ -3513,46 +3133,11 @@ pub(crate) fn prune_approval_gates_from_blocks_and_timelines(
     blocks_map: &mut BTreeMap<String, Vec<DynamicUiBlock>>,
     timelines_map: &mut BTreeMap<String, Vec<ChatTimelineSegment>>,
 ) {
-    let msg_ids: Vec<String> = blocks_map.keys().cloned().collect();
-    for msg_id in msg_ids.into_iter() {
-        if let Some(list) = blocks_map.get_mut(&msg_id) {
-            let mut remap: Vec<Option<usize>> = Vec::with_capacity(list.len());
-            let mut kept: Vec<DynamicUiBlock> = Vec::with_capacity(list.len());
-            for blk in list.drain(..) {
-                let is_target_gate: bool = matches!(
-                    &blk,
-                    DynamicUiBlock::ApprovalGate {
-                        approval_id: bid, ..
-                    } if bid.as_str() == approval_id
-                );
-                if is_target_gate {
-                    remap.push(None);
-                } else {
-                    let next_idx: usize = kept.len();
-                    remap.push(Some(next_idx));
-                    kept.push(blk);
-                }
-            }
-            *list = kept;
-            if let Some(tl) = timelines_map.get_mut(&msg_id) {
-                let mut updated_tl: Vec<ChatTimelineSegment> = Vec::with_capacity(tl.len());
-                for seg in tl.drain(..) {
-                    match seg {
-                        ChatTimelineSegment::DynamicBlock { block_index } => {
-                            if let Some(Some(new_idx)) = remap.get(block_index) {
-                                updated_tl.push(ChatTimelineSegment::DynamicBlock {
-                                    block_index: *new_idx,
-                                });
-                            }
-                        }
-                        other => updated_tl.push(other),
-                    }
-                }
-                *tl = updated_tl;
-            }
-        }
-    }
-    blocks_map.retain(|_: &String, list: &mut Vec<DynamicUiBlock>| !list.is_empty());
+    WireHistoryBuilder::prune_approval_gates_from_blocks_and_timelines(
+        approval_id,
+        blocks_map,
+        timelines_map,
+    );
 }
 
 /// Serializes shell command text and working directory into a compact JSON argument payload for [`AgentCallRecord`] cards.
@@ -3892,59 +3477,34 @@ pub(crate) fn build_sandbox_policy_from_preferences(
     base: &SandboxPolicy,
     preserve_confirmed_bypass: bool,
 ) -> SandboxPolicy {
-    let mut policy: SandboxPolicy = base.clone();
-    let read_paths: Vec<PathBuf> = prefs
-        .get_sandbox_allowed_read_paths()
-        .iter()
-        .map(PathBuf::from)
-        .collect();
-    let write_paths: Vec<PathBuf> = prefs
-        .get_sandbox_allowed_write_paths()
-        .iter()
-        .map(PathBuf::from)
-        .collect();
-    let denied_paths: Vec<PathBuf> = prefs
-        .get_sandbox_denied_paths()
-        .iter()
-        .map(PathBuf::from)
-        .collect();
-    let network: SandboxNetworkPolicy =
+    let mut policy: SandboxPolicy = SessionWorkspaceServices::effective_sandbox_policy(
+        workspace_root,
+        PermissionMode::AutoSafe,
+        prefs,
+        base,
+    );
+    let parsed_network: SandboxNetworkPolicy =
         parse_sandbox_network_preference(prefs.get_sandbox_network());
-    let parsed_mode: SandboxMode =
-        SandboxMode::parse(prefs.get_sandbox_mode()).unwrap_or(SandboxMode::WorkspaceWrite);
-    let (eff_mode, full_ok, dis_ok): (SandboxMode, bool, bool) = match parsed_mode {
-        SandboxMode::FullAccess => {
-            if preserve_confirmed_bypass
-                && base.get_mode() == SandboxMode::FullAccess
-                && base.get_full_access_confirmed()
-            {
-                (SandboxMode::FullAccess, true, false)
+    match policy.get_mode() {
+        SandboxMode::FullAccess | SandboxMode::Disabled => {
+            let eff_network: SandboxNetworkPolicy = if preserve_confirmed_bypass {
+                parsed_network
             } else {
-                (SandboxMode::WorkspaceWrite, false, false)
-            }
-        }
-        SandboxMode::Disabled => {
-            if preserve_confirmed_bypass
-                && base.get_mode() == SandboxMode::Disabled
-                && base.get_disabled_override()
-            {
-                (SandboxMode::Disabled, false, true)
+                SandboxNetworkPolicy::AllowAll
+            };
+            let eff_require_os: bool = if preserve_confirmed_bypass {
+                prefs.get_sandbox_require_os_isolation()
             } else {
-                (SandboxMode::WorkspaceWrite, false, false)
-            }
+                false
+            };
+            let _: &mut SandboxPolicy = policy
+                .set_network(eff_network)
+                .set_require_os_isolation(eff_require_os);
         }
-        other => (other, false, false),
-    };
-    let _: &mut SandboxPolicy = policy
-        .set_workspace_root(workspace_root.to_path_buf())
-        .set_mode(eff_mode)
-        .set_full_access_confirmed(full_ok)
-        .set_disabled_override(dis_ok)
-        .set_allowed_read_paths(read_paths)
-        .set_allowed_write_paths(write_paths)
-        .set_denied_paths(denied_paths)
-        .set_network(network)
-        .set_require_os_isolation(prefs.get_sandbox_require_os_isolation());
+        _ => {
+            let _: &mut SandboxPolicy = policy.set_network(parsed_network);
+        }
+    }
     policy
 }
 

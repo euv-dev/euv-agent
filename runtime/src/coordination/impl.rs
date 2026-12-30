@@ -524,6 +524,42 @@ impl CoordinationBlackboard {
             owned_paths,
         )
     }
+
+    /// Constructs a scoped [`WorkContract`] for a sub-agent while preserving the inherited parent [`PermissionMode`] (including [`PermissionMode::Yolo`]) unless the profile enforces read-only execution.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SubAgentProfile` - Sub-agent profile supplying roster name, role, read-only policy, and step limit.
+    /// - `&TaskCharter` - Parent thread mission charter supplying hard constraints.
+    /// - `&CoordinationBlackboard` - Shared blackboard supplying relevant verified workspace facts.
+    /// - `&str` - Assigned task identifier.
+    /// - `&str` - Concise single-purpose assignment objective.
+    /// - `Vec<String>` - Explicit workspace paths owned by this sub-agent.
+    /// - `PermissionMode` - Inherited parent permission posture preserved when writable.
+    ///
+    /// # Returns
+    ///
+    /// - `WorkContract` - Compact structured work order preserving effective permission mode and scoped context.
+    #[must_use]
+    pub fn build_subagent_work_contract_with_permission(
+        profile: &SubAgentProfile,
+        charter: &TaskCharter,
+        blackboard: &CoordinationBlackboard,
+        task_id: &str,
+        objective: &str,
+        owned_paths: Vec<String>,
+        parent_mode: PermissionMode,
+    ) -> WorkContract {
+        build_subagent_work_contract_with_permission(
+            profile,
+            charter,
+            blackboard,
+            task_id,
+            objective,
+            owned_paths,
+            parent_mode,
+        )
+    }
 }
 
 /// Static associated helpers on [`ToolFilterOutcome`] for deferred tool loading and depth-scoped discovery.

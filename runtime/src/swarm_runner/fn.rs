@@ -55,6 +55,70 @@ pub(crate) fn find_profile_in_inner(
     }
 }
 
+/// Copies full untruncated child Markdown, tool records, reasoning, dynamic UI blocks, pending approvals, model identity, and token counters from `report` onto `rec`.
+///
+/// # Arguments
+///
+/// - `&mut AsyncSubAgentTaskRecord` - Target task record to enrich in place.
+/// - `&HandoverReport` - Completed child handover report carrying full session details.
+pub(crate) fn apply_handover_to_task_record(
+    rec: &mut AsyncSubAgentTaskRecord,
+    report: &HandoverReport,
+) {
+    let full_md: String = report.effective_full_output().to_string();
+    let _: &mut AsyncSubAgentTaskRecord = rec
+        .set_full_output_markdown(full_md)
+        .set_call_records(report.get_call_records().clone())
+        .set_reasoning_content(report.get_reasoning_content().clone())
+        .set_dynamic_blocks(report.get_dynamic_blocks().clone())
+        .set_pending_approvals(report.get_pending_approvals().clone())
+        .set_model_id(report.get_model_id().clone())
+        .set_prompt_tokens(report.get_prompt_tokens())
+        .set_completion_tokens(report.get_completion_tokens())
+        .set_cache_read_tokens(report.get_cache_read_tokens());
+}
+
+/// Resolves a child sub-agent's [`SandboxEngine`] by inheriting `parent_sandbox` and `parent_mode` (including [`PermissionMode::Yolo`]) instead of forcing `WorkspaceWrite`.
+///
+/// # Arguments
+///
+/// - `&Path` - Workspace root directory path.
+/// - `PermissionMode` - Inherited parent permission posture.
+/// - `Option<&SandboxEngine>` - Optional parent sandbox engine to inherit.
+/// - `bool` - Whether the child profile or role enforces read-only execution.
+///
+/// # Returns
+///
+/// - `SandboxEngine` - Effective sandbox engine matching the inherited posture and read-only guardrails.
+#[must_use]
+pub(crate) fn resolve_subagent_sandbox_engine(
+    base_root: &Path,
+    parent_mode: PermissionMode,
+    parent_sandbox: Option<&SandboxEngine>,
+    read_only: bool,
+) -> SandboxEngine {
+    let enforce_ro: bool = read_only || parent_mode == PermissionMode::PlanReadOnly;
+    if let Some(sb) = parent_sandbox {
+        if enforce_ro {
+            let mut child_policy: SandboxPolicy = sb.policy();
+            if child_policy.get_mode() == SandboxMode::WorkspaceWrite {
+                let _: &mut SandboxPolicy = child_policy.set_mode(SandboxMode::ReadOnly);
+            }
+            return SandboxEngine::with_capabilities(child_policy, sb.capabilities());
+        }
+        return sb.clone();
+    }
+    if enforce_ro {
+        SandboxEngine::new(SandboxPolicy::read_only(base_root.to_path_buf()))
+    } else if parent_mode == PermissionMode::Yolo {
+        SandboxEngine::new(SandboxPolicy::full_access_confirmed(
+            base_root.to_path_buf(),
+        ))
+    } else {
+        SandboxEngine::new(SandboxPolicy::workspace_write(base_root.to_path_buf()))
+    }
+}
+
 /// Transitions an async sub-agent task to a terminal state once, enqueues it in the completed inbox, and notifies waiters.
 ///
 /// # Arguments
@@ -79,6 +143,17 @@ pub(crate) async fn finalize_async_task(
     let finished_ts: String = current_runtime_timestamp();
     {
         let mut guard: RwLockWriteGuard<'_, AsyncSubAgentSchedulerInner> = inner.write().await;
+        let agent_name_lookup: Option<String> = guard
+            .tasks
+            .iter()
+            .find(|item: &&AsyncSubAgentTaskRecord| item.get_task_id() == task_id)
+            .map(|rec: &AsyncSubAgentTaskRecord| rec.get_agent_name().clone());
+        let stashed_handover: Option<HandoverReport> =
+            guard.pending_handovers.remove(task_id).or_else(|| {
+                agent_name_lookup
+                    .as_deref()
+                    .and_then(|name: &str| guard.pending_handovers.remove(name))
+            });
         let maybe_rec: Option<AsyncSubAgentTaskRecord> = guard
             .tasks
             .iter_mut()
@@ -86,6 +161,12 @@ pub(crate) async fn finalize_async_task(
             .and_then(|rec: &mut AsyncSubAgentTaskRecord| {
                 if rec.get_state().is_terminal() {
                     return None;
+                }
+                if let Some(ref rep) = stashed_handover {
+                    apply_handover_to_task_record(rec, rep);
+                } else if rec.get_full_output_markdown().is_empty() && !output.is_empty() {
+                    let _: &mut AsyncSubAgentTaskRecord =
+                        rec.set_full_output_markdown(output.clone());
                 }
                 let _: &mut AsyncSubAgentTaskRecord = rec
                     .set_state(next_state)
@@ -373,7 +454,66 @@ pub(crate) fn save_subagent_config_store(
     Ok(())
 }
 
-/// Spawns a Swarm roster member directly from a configured [`SubAgentProfile`] and prepares its workspace isolation directory.
+/// Spawns a Swarm roster member directly from a configured [`SubAgentProfile`] and prepares its workspace isolation directory inheriting `parent_mode` and `parent_sandbox`.
+///
+/// # Arguments
+///
+/// - `&mut SwarmSession` - Mutable target swarm session.
+/// - `&SubAgentProfile` - Configured sub-agent profile.
+/// - `&str` - Assignment brief posted publicly to the board.
+/// - `&Path` - Coordinator workspace root directory.
+/// - `&str` - Requesting roster actor (`coordinator` or delegating worker).
+/// - `&str` - Formatted creation timestamp.
+/// - `SubAgentSandboxContext<'_>` - Inherited parent permission posture and optional parent sandbox engine.
+///
+/// # Returns
+///
+/// - `Result<SwarmMember, String>` - Newly spawned roster member or validation error.
+pub(crate) fn spawn_member_from_profile_with_sandbox(
+    session: &mut SwarmSession,
+    profile: &SubAgentProfile,
+    brief: &str,
+    base_root: &Path,
+    requested_by: &str,
+    timestamp: &str,
+    sandbox_context: SubAgentSandboxContext<'_>,
+) -> Result<SwarmMember, String> {
+    let (parent_mode, parent_sandbox): SubAgentSandboxContext<'_> = sandbox_context;
+    let clean: SubAgentProfile = profile.sanitized();
+    let mut spec: SwarmSpawnSpec = SwarmSpawnSpec::new(
+        clean.get_name().clone(),
+        brief.to_string(),
+        clean.get_workspace_mode(),
+        requested_by.to_string(),
+    );
+    let _: &mut SwarmSpawnSpec = spec.set_count(1);
+    if !clean.get_model_profile_id().is_empty() {
+        let _: &mut SwarmSpawnSpec = spec.set_model(Some(clean.get_model_profile_id().clone()));
+    }
+    let base_text: String = base_root.to_string_lossy().to_string();
+    let spawned: Vec<SwarmMember> = session.spawn_workers(spec, &base_text, timestamp)?;
+    let Some(mut member) = spawned.into_iter().next() else {
+        return Err(ERR_SUBAGENT_PROFILE_NOT_FOUND.to_string());
+    };
+    let sandbox: SandboxEngine = resolve_subagent_sandbox_engine(
+        base_root,
+        parent_mode,
+        parent_sandbox,
+        clean.get_read_only(),
+    );
+    let effective_ws: String = prepare_swarm_workspace_with_sandbox(&sandbox, base_root, &member)?;
+    let _: &mut SwarmMember = member.set_workspace_path(effective_ws.clone());
+    if let Some(entry) = session
+        .get_mut_members()
+        .iter_mut()
+        .find(|item: &&mut SwarmMember| item.get_name() == member.get_name())
+    {
+        let _: &mut SwarmMember = entry.set_workspace_path(effective_ws);
+    }
+    Ok(member)
+}
+
+/// Spawns a Swarm roster member directly from a configured [`SubAgentProfile`] and prepares its workspace isolation directory using default [`PermissionMode::AutoSafe`].
 ///
 /// # Arguments
 ///
@@ -396,34 +536,15 @@ pub(crate) fn spawn_member_from_profile(
     requested_by: &str,
     timestamp: &str,
 ) -> Result<SwarmMember, String> {
-    let clean: SubAgentProfile = profile.sanitized();
-    let mut spec: SwarmSpawnSpec = SwarmSpawnSpec::new(
-        clean.get_name().clone(),
-        brief.to_string(),
-        clean.get_workspace_mode(),
-        requested_by.to_string(),
-    );
-    let _: &mut SwarmSpawnSpec = spec.set_count(1);
-    if !clean.get_model_profile_id().is_empty() {
-        let _: &mut SwarmSpawnSpec = spec.set_model(Some(clean.get_model_profile_id().clone()));
-    }
-    let base_text: String = base_root.to_string_lossy().to_string();
-    let spawned: Vec<SwarmMember> = session.spawn_workers(spec, &base_text, timestamp)?;
-    let Some(mut member) = spawned.into_iter().next() else {
-        return Err(ERR_SUBAGENT_PROFILE_NOT_FOUND.to_string());
-    };
-    let sandbox: SandboxEngine =
-        SandboxEngine::new(SandboxPolicy::workspace_write(base_root.to_path_buf()));
-    let effective_ws: String = prepare_swarm_workspace_with_sandbox(&sandbox, base_root, &member)?;
-    let _: &mut SwarmMember = member.set_workspace_path(effective_ws.clone());
-    if let Some(entry) = session
-        .get_mut_members()
-        .iter_mut()
-        .find(|item: &&mut SwarmMember| item.get_name() == member.get_name())
-    {
-        let _: &mut SwarmMember = entry.set_workspace_path(effective_ws);
-    }
-    Ok(member)
+    spawn_member_from_profile_with_sandbox(
+        session,
+        profile,
+        brief,
+        base_root,
+        requested_by,
+        timestamp,
+        (PermissionMode::AutoSafe, None),
+    )
 }
 
 /// Builds an isolated per-agent conversation context containing its custom system prompt, role/workspace rules, unread shared board messages (`id > since_seq`), and `@mention` handoff instructions.
@@ -791,7 +912,7 @@ pub(crate) fn execute_subagent_work_contract(
     )
 }
 
-/// Executes a sub-agent strictly scoped to a [`WorkContract`], optionally sharing the parent's committed [`FrozenPromptSnapshot`] so top-level `tools` and `system` prefixes remain byte-identical while role/allowlist limits are enforced at execution time.
+/// Executes a sub-agent strictly scoped to a [`WorkContract`], optionally sharing the parent's committed [`FrozenPromptSnapshot`] and forwarding live [`LlmStreamEvent`] updates through `on_event`.
 ///
 /// # Arguments
 ///
@@ -800,22 +921,26 @@ pub(crate) fn execute_subagent_work_contract(
 /// - `&SubAgentProfile` - Target sub-agent profile.
 /// - `&WorkContract` - Scoped work order replacing raw parent chat history.
 /// - `&CoordinationBlackboard` - Shared blackboard enforcing territory leases and verified fact sharing.
-/// - `Option<&FrozenPromptSnapshot>` - Optional parent committed prompt snapshot shared for KV-cache prefix reuse.
-/// - `&AtomicBool` - Cooperative cancellation flag.
+/// - `SubAgentExecutionControl<'_>` - Optional parent committed prompt snapshot and cooperative cancellation flag.
+/// - `EventFn` - Live streaming event callback receiving incremental text, reasoning, tool calls, and dynamic UI events.
 ///
 /// # Returns
 ///
-/// - `Result<HandoverReport, String>` - Compact bounded handover report or execution error.
+/// - `Result<HandoverReport, String>` - Handover report carrying compact parent summary plus full untruncated child session details.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn execute_subagent_work_contract_with_snapshot(
+pub(crate) fn execute_subagent_work_contract_with_events<EventFn>(
     parent_engine: &AgentRuntimeEngine,
     model_store: &ModelConfigStore,
     profile: &SubAgentProfile,
     contract: &WorkContract,
     blackboard: &CoordinationBlackboard,
-    parent_snapshot: Option<&FrozenPromptSnapshot>,
-    cancel_flag: &AtomicBool,
-) -> Result<HandoverReport, String> {
+    control: SubAgentExecutionControl<'_>,
+    mut on_event: EventFn,
+) -> Result<HandoverReport, String>
+where
+    EventFn: FnMut(LlmStreamEvent),
+{
+    let (parent_snapshot, cancel_flag): SubAgentExecutionControl<'_> = control;
     let clean: SubAgentProfile = profile.sanitized();
     let exclusive: bool = !contract.get_role().is_read_only() && !clean.get_read_only();
     if !contract.get_owned_paths().is_empty()
@@ -831,7 +956,9 @@ pub(crate) fn execute_subagent_work_contract_with_snapshot(
             HandoverStatus::Blocked,
             conflict.clone(),
         );
-        let _: &mut HandoverReport = blocked.set_open_risks(vec![conflict]);
+        let _: &mut HandoverReport = blocked
+            .set_full_output_markdown(conflict.clone())
+            .set_open_risks(vec![conflict]);
         return Ok(blocked.sanitized());
     }
     let chosen_model: Option<&ModelProviderProfile> = if !clean.get_model_profile_id().is_empty() {
@@ -849,8 +976,11 @@ pub(crate) fn execute_subagent_work_contract_with_snapshot(
         return Err(ERR_SUBAGENT_NO_MODEL.to_string());
     };
     let parent_device: PeerDeviceInfo = parent_engine.device_info();
+    let inherited_mode: PermissionMode = contract
+        .get_permission_mode()
+        .unwrap_or_else(|| parent_device.get_permission_mode());
     let effective_mode: PermissionMode = resolve_subagent_effective_permission_mode(
-        parent_device.get_permission_mode(),
+        inherited_mode,
         contract.get_role(),
         clean.get_read_only(),
     );
@@ -861,25 +991,24 @@ pub(crate) fn execute_subagent_work_contract_with_snapshot(
     } else {
         None
     };
+    let child_ws_root: PathBuf = parent_engine.workspace_root();
     let child_engine: AgentRuntimeEngine = AgentRuntimeEngine::create(
-        parent_engine.workspace_root(),
+        child_ws_root.clone(),
         child_home,
         parent_device.get_platform(),
         effective_mode,
     );
     let parent_sandbox: SandboxEngine = parent_engine.sandbox_engine();
-    if effective_mode == PermissionMode::PlanReadOnly {
-        let mut child_policy: SandboxPolicy = parent_sandbox.policy();
-        if child_policy.get_mode() == SandboxMode::WorkspaceWrite {
-            let _: &mut SandboxPolicy = child_policy.set_mode(SandboxMode::ReadOnly);
-        }
-        child_engine.set_sandbox_engine(SandboxEngine::with_capabilities(
-            child_policy,
-            parent_sandbox.capabilities(),
-        ));
-    } else {
-        child_engine.set_sandbox_engine(parent_sandbox);
-    }
+    let child_sandbox: SandboxEngine = resolve_subagent_sandbox_engine(
+        &child_ws_root,
+        effective_mode,
+        Some(&parent_sandbox),
+        effective_mode == PermissionMode::PlanReadOnly,
+    );
+    child_engine.set_sandbox_engine(child_sandbox);
+    let shared_plugin_disp: Option<SharedPluginDispatcher> =
+        parent_engine.parallel_plugin_dispatcher();
+    child_engine.set_parallel_plugin_dispatcher(shared_plugin_disp.clone());
     let scoped_msgs: Vec<LlmChatMessage> = if share_parent_snapshot {
         build_subagent_user_messages_from_contract(&clean, contract)
     } else {
@@ -907,8 +1036,29 @@ pub(crate) fn execute_subagent_work_contract_with_snapshot(
         (parent_snapshot, Some(&turn_limits)),
         (
             cancel_flag,
-            |_: LlmStreamEvent| {},
-            |_: &PluginToolCallRequest| None,
+            |ev: LlmStreamEvent| match ev {
+                LlmStreamEvent::Delta(_)
+                | LlmStreamEvent::ReasoningDelta(_)
+                | LlmStreamEvent::ToolStarted(_)
+                | LlmStreamEvent::CallStarted(_)
+                | LlmStreamEvent::CallFinished(_)
+                | LlmStreamEvent::DynamicUiMounted(_)
+                | LlmStreamEvent::CharterUpdated(_)
+                | LlmStreamEvent::MetricsUpdated(_)
+                | LlmStreamEvent::SubagentStarted(_)
+                | LlmStreamEvent::SubagentFinished(_)
+                | LlmStreamEvent::SubagentEvent { .. } => {
+                    on_event(ev);
+                }
+                LlmStreamEvent::PromptEpochRefreshed(_)
+                | LlmStreamEvent::TurnCheckpoint(_)
+                | LlmStreamEvent::Completed(_) => {}
+            },
+            |req: &PluginToolCallRequest| -> Option<PluginToolCallResult> {
+                shared_plugin_disp
+                    .as_ref()
+                    .and_then(|disp: &SharedPluginDispatcher| disp(req))
+            },
         ),
     );
     let _: usize = blackboard.release_paths(contract.get_agent_name());
@@ -916,6 +1066,42 @@ pub(crate) fn execute_subagent_work_contract_with_snapshot(
     Ok(AsyncSubAgentScheduler::build_handover_from_turn_result(
         contract, &outcome, None,
     ))
+}
+
+/// Executes a sub-agent strictly scoped to a [`WorkContract`], optionally sharing the parent's committed [`FrozenPromptSnapshot`] so top-level `tools` and `system` prefixes remain byte-identical while role/allowlist limits are enforced at execution time.
+///
+/// # Arguments
+///
+/// - `&AgentRuntimeEngine` - Parent runtime engine supplying workspace root and device metadata.
+/// - `&ModelConfigStore` - User-configured custom model provider catalog.
+/// - `&SubAgentProfile` - Target sub-agent profile.
+/// - `&WorkContract` - Scoped work order replacing raw parent chat history.
+/// - `&CoordinationBlackboard` - Shared blackboard enforcing territory leases and verified fact sharing.
+/// - `Option<&FrozenPromptSnapshot>` - Optional parent committed prompt snapshot shared for KV-cache prefix reuse.
+/// - `&AtomicBool` - Cooperative cancellation flag.
+///
+/// # Returns
+///
+/// - `Result<HandoverReport, String>` - Compact bounded handover report or execution error.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn execute_subagent_work_contract_with_snapshot(
+    parent_engine: &AgentRuntimeEngine,
+    model_store: &ModelConfigStore,
+    profile: &SubAgentProfile,
+    contract: &WorkContract,
+    blackboard: &CoordinationBlackboard,
+    parent_snapshot: Option<&FrozenPromptSnapshot>,
+    cancel_flag: &AtomicBool,
+) -> Result<HandoverReport, String> {
+    execute_subagent_work_contract_with_events(
+        parent_engine,
+        model_store,
+        profile,
+        contract,
+        blackboard,
+        (parent_snapshot, cancel_flag),
+        |_: LlmStreamEvent| {},
+    )
 }
 
 /// WebAssembly stub returning an unsupported error for native coordinated sub-agent work-contract execution.
@@ -941,6 +1127,37 @@ pub(crate) fn execute_subagent_work_contract(
     _blackboard: &CoordinationBlackboard,
     _cancel_flag: &AtomicBool,
 ) -> Result<HandoverReport, String> {
+    Err(ERR_SUBAGENT_WASM_UNSUPPORTED.to_string())
+}
+
+/// WebAssembly stub returning an unsupported error for streaming sub-agent work-contract execution.
+///
+/// # Arguments
+///
+/// - `&AgentRuntimeEngine` - Unused parent runtime engine on WebAssembly.
+/// - `&ModelConfigStore` - Unused model store on WebAssembly.
+/// - `&SubAgentProfile` - Unused sub-agent profile on WebAssembly.
+/// - `&WorkContract` - Unused scoped work contract on WebAssembly.
+/// - `&CoordinationBlackboard` - Unused shared blackboard on WebAssembly.
+/// - `SubAgentExecutionControl<'_>` - Unused optional parent prompt snapshot and cancellation flag on WebAssembly.
+/// - `EventFn` - Unused streaming event callback on WebAssembly.
+///
+/// # Returns
+///
+/// - `Result<HandoverReport, String>` - Always returns `Err(ERR_SUBAGENT_WASM_UNSUPPORTED)`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn execute_subagent_work_contract_with_events<EventFn>(
+    _parent_engine: &AgentRuntimeEngine,
+    _model_store: &ModelConfigStore,
+    _profile: &SubAgentProfile,
+    _contract: &WorkContract,
+    _blackboard: &CoordinationBlackboard,
+    _control: SubAgentExecutionControl<'_>,
+    _on_event: EventFn,
+) -> Result<HandoverReport, String>
+where
+    EventFn: FnMut(LlmStreamEvent),
+{
     Err(ERR_SUBAGENT_WASM_UNSUPPORTED.to_string())
 }
 

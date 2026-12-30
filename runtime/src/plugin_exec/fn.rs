@@ -287,7 +287,7 @@ pub(crate) fn execute_cli_tool(
     }
     let cmd_line: String = parts.join(" ");
     let effective_mode: PermissionMode = engine.device_info().get_permission_mode();
-    let is_yolo: bool = permission_mode.is_yolo() && effective_mode.is_yolo();
+    let is_yolo: bool = permission_mode.is_yolo() || effective_mode.is_yolo();
     if !is_yolo && permission_mode == PermissionMode::PlanReadOnly && !*read_only {
         let payload: String = format_cli_gate_json(
             PLUGIN_CLI_STATUS_DENIED,

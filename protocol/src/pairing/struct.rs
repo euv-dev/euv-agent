@@ -20,7 +20,7 @@ pub struct PeerPairingPayload {
 }
 
 /// Persisted profile describing a paired remote PC reachable from a mobile or secondary client.
-#[derive(Clone, Data, Debug, Default, Deserialize, Eq, New, PartialEq, Serialize)]
+#[derive(Clone, Data, Default, Deserialize, Eq, New, PartialEq, Serialize)]
 #[serde(default)]
 pub struct PairedPcProfile {
     /// Stable unique paired PC device identifier.
@@ -61,7 +61,7 @@ pub struct PairedPcStore {
 }
 
 /// Request payload sent by a mobile client to `POST /api/v1/chat/stream` to execute an agent turn on a paired PC.
-#[derive(Clone, Data, Debug, Default, Deserialize, Eq, New, PartialEq, Serialize)]
+#[derive(Clone, Data, Default, Deserialize, Eq, New, PartialEq, Serialize)]
 #[serde(default)]
 pub struct RemoteChatStreamRequest {
     /// Conversation thread identifier used for remote execution tracking and cancellation.
@@ -81,6 +81,10 @@ pub struct RemoteChatStreamRequest {
     /// Configured automatic compaction threshold percentage (`0..=100`).
     #[get(type(copy))]
     pub(crate) compact_threshold_pct: u8,
+    /// Optional model routing selection for this remote turn (host default, named host profile, or encrypted ephemeral forward).
+    #[new(skip)]
+    #[serde(default)]
+    pub(crate) model_selection: RemoteChatModelSelection,
 }
 
 /// Request payload sent by a mobile client to `POST /api/v1/chat/cancel` to abort an active remote PC turn.
@@ -92,7 +96,7 @@ pub struct RemoteChatCancelRequest {
 }
 
 /// Response payload returned by `POST /api/v1/pair/claim` confirming authenticated PC identity and workspace metadata.
-#[derive(Clone, Data, Debug, Deserialize, Eq, New, PartialEq, Serialize)]
+#[derive(Clone, Data, Debug, Deserialize, New, PartialEq, Serialize)]
 #[serde(default)]
 pub struct RemotePairClaimResponse {
     /// Stable unique host PC device identifier.
@@ -107,6 +111,19 @@ pub struct RemotePairClaimResponse {
     pub(crate) active_model_label: String,
     /// Pairing wire protocol version string reported by the PC bridge.
     pub(crate) protocol_version: String,
+    /// Sanitized model catalog advertised by the host PC (never includes API keys or secret headers).
+    #[new(skip)]
+    #[serde(default)]
+    pub(crate) remote_models: Vec<RemoteModelCatalogEntry>,
+    /// Monotonic catalog version incremented whenever the host's advertised model catalog changes.
+    #[new(skip)]
+    #[get(type(copy))]
+    #[serde(default)]
+    pub(crate) remote_model_catalog_version: u64,
+    /// Active model profile identifier selected on the host PC.
+    #[new(skip)]
+    #[serde(default)]
+    pub(crate) active_profile_id: String,
 }
 
 /// Compact QR payload directing a scanner to pull a full configuration overwrite envelope from `GET /api/v1/config/export`.
@@ -141,7 +158,7 @@ pub struct RemoteApprovalResolveRequest {
 }
 
 /// Live isolated execution state snapshot returned by `GET /api/v1/remote/state` on a controlled remote PC.
-#[derive(Clone, Data, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Data, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(default)]
 pub struct RemoteHostStateSnapshot {
     /// Stable unique host device identifier.
@@ -162,4 +179,130 @@ pub struct RemoteHostStateSnapshot {
     pub(crate) pending_approval_count: usize,
     /// Pairing wire protocol version string reported by the host bridge.
     pub(crate) protocol_version: String,
+    /// Sanitized model catalog advertised by the host PC (never includes API keys or secret headers).
+    #[serde(default)]
+    pub(crate) remote_models: Vec<RemoteModelCatalogEntry>,
+    /// Monotonic catalog version incremented whenever the host's advertised model catalog changes.
+    #[get(type(copy))]
+    #[serde(default)]
+    pub(crate) remote_model_catalog_version: u64,
+    /// Active model profile identifier selected on the host PC.
+    #[serde(default)]
+    pub(crate) active_profile_id: String,
+}
+
+/// Strictly sanitized public catalog descriptor for one model profile configured on a remote host PC (never holds secrets).
+#[derive(Clone, Data, Debug, Default, Deserialize, New, PartialEq, Serialize)]
+#[serde(default)]
+pub struct RemoteModelCatalogEntry {
+    /// Stable remote profile identifier on the host PC.
+    pub(crate) profile_id: String,
+    /// Human-readable profile display name shown in pickers.
+    pub(crate) display_name: String,
+    /// Upstream model identifier configured on this profile.
+    pub(crate) model_id: String,
+    /// Upstream HTTP wire protocol spoken by this profile.
+    #[get(type(copy))]
+    pub(crate) wire_api: ProviderWireApi,
+    /// Configured context window token capacity.
+    #[get(type(copy))]
+    pub(crate) context_window: u32,
+    /// `true` when this profile is currently active on the host PC.
+    #[get(type(copy))]
+    pub(crate) is_active: bool,
+    /// `true` when the host PC has a non-empty API key configured for this profile (never exposes the key itself).
+    #[get(type(copy))]
+    pub(crate) has_api_key: bool,
+    /// Optional per-million-token pricing table for client cost telemetry.
+    #[new(skip)]
+    #[get(skip)]
+    pub(crate) pricing: Option<ModelPricingPerMillion>,
+}
+
+/// Authenticated response payload returned by `GET /api/v1/models` on a paired remote host PC.
+#[derive(Clone, Data, Debug, Default, Deserialize, New, PartialEq, Serialize)]
+#[serde(default)]
+pub struct RemoteModelCatalogResponse {
+    /// Monotonic version counter matching the HTTP `ETag` header for `304 Not Modified` revalidation.
+    #[get(type(copy))]
+    pub(crate) catalog_version: u64,
+    /// Identifier of the host PC's currently active model profile.
+    pub(crate) active_profile_id: String,
+    /// Ordered list of sanitized host model catalog entries.
+    pub(crate) models: Vec<RemoteModelCatalogEntry>,
+    /// Unix epoch timestamp in milliseconds when this catalog version was published.
+    #[get(type(copy))]
+    pub(crate) updated_at_ms: u64,
+}
+
+/// RAM-only decrypted ephemeral model configuration forwarded for a single remote chat turn and zeroized on drop.
+#[derive(Clone, Data, Default, Deserialize, New, PartialEq, Serialize)]
+pub struct EphemeralModelForwardPayload {
+    /// Upstream HTTP wire protocol spoken by `base_url`.
+    #[get(type(copy))]
+    #[serde(default)]
+    pub(crate) wire_api: ProviderWireApi,
+    /// Upstream provider base URL (zeroized on drop).
+    #[serde(default)]
+    pub(crate) base_url: String,
+    /// Resolved upstream API key credential (redacted in `Debug` and zeroized on drop).
+    #[serde(default)]
+    pub(crate) api_key: String,
+    /// Exact upstream model identifier.
+    #[serde(default)]
+    pub(crate) model_id: String,
+    /// Context window token capacity.
+    #[get(type(copy))]
+    #[serde(default)]
+    pub(crate) context_window: u32,
+    /// Arbitrary JSON request body parameters merged into upstream calls.
+    #[new(skip)]
+    #[serde(default)]
+    pub(crate) request_params: BTreeMap<String, serde_json::Value>,
+    /// Extra HTTP headers attached to upstream requests (sensitive values redacted in `Debug` and zeroized on drop).
+    #[new(skip)]
+    #[serde(default)]
+    pub(crate) custom_headers: BTreeMap<String, String>,
+    /// Optional per-million-token pricing table for turn telemetry.
+    #[new(skip)]
+    #[get(skip)]
+    #[serde(default)]
+    pub(crate) pricing: Option<ModelPricingPerMillion>,
+}
+
+/// Encrypt-then-MAC (`ChaCha20` + `HMAC-SHA256`) wire envelope carrying an [`EphemeralModelForwardPayload`] over `POST /api/v1/chat/stream`.
+#[derive(Clone, Data, Default, Deserialize, Eq, New, PartialEq, Serialize)]
+#[serde(default)]
+pub struct EncryptedEphemeralModelEnvelope {
+    /// Envelope cryptographic wire version (`1`).
+    #[get(type(copy))]
+    pub(crate) version: u8,
+    /// Unique per-turn lease identifier bound into the MAC transcript and used for revocation.
+    pub(crate) lease_id: String,
+    /// Requested RAM lease TTL in seconds (clamped to `10..=600`, defaulting `0` to `120`).
+    #[get(type(copy))]
+    pub(crate) ttl_secs: u64,
+    /// Base64url-encoded 12-byte ChaCha20 nonce.
+    pub(crate) nonce_b64: String,
+    /// Base64url-encoded ChaCha20 ciphertext of the serialized [`EphemeralModelForwardPayload`].
+    pub(crate) ciphertext_b64: String,
+    /// Base64url-encoded 32-byte HMAC-SHA256 authentication tag.
+    pub(crate) tag_b64: String,
+}
+
+/// Request payload sent to `POST /api/v1/ephemeral-models/revoke` to immediately purge and zeroize an ephemeral lease on the host PC.
+#[derive(Clone, Data, Debug, Default, Deserialize, Eq, New, PartialEq, Serialize)]
+#[serde(default)]
+pub struct RemoteEphemeralRevokeRequest {
+    /// Lease identifier of the ephemeral model credential to purge immediately.
+    pub(crate) lease_id: String,
+}
+
+/// Response payload returned by `POST /api/v1/ephemeral-models/revoke`.
+#[derive(Clone, Data, Debug, Default, Deserialize, Eq, New, PartialEq, Serialize)]
+#[serde(default)]
+pub struct RemoteEphemeralRevokeResponse {
+    /// `true` when an active lease matched `lease_id` and was purged and zeroized.
+    #[get(type(copy))]
+    pub(crate) revoked: bool,
 }

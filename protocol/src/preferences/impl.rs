@@ -420,7 +420,11 @@ impl UserPreferences {
         };
         let raw_sb_net: String = out.get_sandbox_network().trim().to_string();
         let clean_sb_net: String = if raw_sb_net.is_empty() || raw_sb_net.contains('\0') {
-            DEFAULT_SANDBOX_NETWORK.to_string()
+            if clean_sb_mode == SANDBOX_MODE_READ_ONLY || clean_sb_mode == SANDBOX_MODE_RESTRICTED {
+                SANDBOX_NETWORK_DENY_ALL.to_string()
+            } else {
+                DEFAULT_SANDBOX_NETWORK.to_string()
+            }
         } else {
             raw_sb_net
         };

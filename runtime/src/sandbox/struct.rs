@@ -268,7 +268,7 @@ pub struct SandboxCommandRequest {
     /// Additional per-command environment overrides (still subject to secret scrubbing).
     #[serde(default)]
     pub(crate) env_overrides: BTreeMap<String, String>,
-    /// Optional shorter wall-clock timeout in milliseconds (capped by `policy.limits.timeout_ms`).
+    /// Optional per-command wall-clock timeout override in milliseconds (capped by `SANDBOX_MAX_TIMEOUT_OVERRIDE_MS`).
     #[get(skip)]
     #[serde(default)]
     pub(crate) timeout_override_ms: Option<u64>,

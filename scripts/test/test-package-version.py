@@ -112,12 +112,24 @@ class PackageVersionTests(unittest.TestCase):
         self.assertNotIn("tomllib", setup)
         self.assertLess(setup.index(checkout), setup.index("- name: Read workspace metadata"))
 
+    def _env_with_current_python3(self, directory: Path, **extra: str) -> dict[str, str]:
+        env = dict(os.environ, **extra)
+        if os.name == "posix" and sys.executable:
+            shim_dir = directory / "py3-shim"
+            shim_dir.mkdir(parents=True, exist_ok=True)
+            py3_shim = shim_dir / "python3"
+            if not py3_shim.exists():
+                py3_shim.symlink_to(sys.executable)
+            existing_path = env.get("PATH", "")
+            env["PATH"] = f"{shim_dir}{os.pathsep}{existing_path}" if existing_path else str(shim_dir)
+        return env
+
     def test_setup_shell_reads_real_cargo_metadata_offline(self):
         script = self.setup_read_script()
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "github-output"
-            env = dict(
-                os.environ,
+            env = self._env_with_current_python3(
+                Path(directory),
                 BRANCH_NAME="master",
                 GITHUB_OUTPUT=str(output),
                 CARGO_NET_OFFLINE="true",
@@ -203,7 +215,12 @@ class PackageVersionTests(unittest.TestCase):
 
         def resolve(override):
             outputs.unlink(missing_ok=True)
-            env = dict(os.environ, GITHUB_OUTPUT=str(outputs), VERSION_OVERRIDE=override, CARGO_NET_OFFLINE="true")
+            env = self._env_with_current_python3(
+                root,
+                GITHUB_OUTPUT=str(outputs),
+                VERSION_OVERRIDE=override,
+                CARGO_NET_OFFLINE="true",
+            )
             return subprocess.run(["bash", "-c", shell], cwd=root, capture_output=True, text=True, env=env)
 
         for override in ("", "2.7.9"):

@@ -258,26 +258,24 @@ fn sandbox_command_guards_modes_and_overrides() {
         engine.evaluate_command(&sudo_req).get_rule(),
         "command_denied"
     );
-    let inj_semi: SandboxCommandRequest = SandboxCommandRequest::shell("echo ok; id".to_string());
-    assert_eq!(
-        engine.evaluate_command(&inj_semi).get_rule(),
-        "shell_injection"
-    );
-    let inj_subst: SandboxCommandRequest =
+    let semi_cmd: SandboxCommandRequest = SandboxCommandRequest::shell("echo ok; id".to_string());
+    assert!(engine.evaluate_command(&semi_cmd).is_allowed());
+    let subst_cmd: SandboxCommandRequest =
         SandboxCommandRequest::shell("echo $(whoami)".to_string());
-    assert_eq!(
-        engine.evaluate_command(&inj_subst).get_rule(),
-        "shell_injection"
-    );
+    assert!(engine.evaluate_command(&subst_cmd).is_allowed());
+    let ro_shell_eng: SandboxEngine = SandboxEngine::new(SandboxPolicy::read_only(ws.clone()));
     let inj_bt: SandboxCommandRequest = SandboxCommandRequest::shell("echo `id`".to_string());
     assert_eq!(
-        engine.evaluate_command(&inj_bt).get_rule(),
+        ro_shell_eng.evaluate_command(&inj_bt).get_rule(),
         "shell_injection"
     );
     let danger: SandboxCommandRequest = SandboxCommandRequest::shell("rm -rf /".to_string());
     assert!(!engine.evaluate_command(&danger).is_allowed());
     let pipe_sh: SandboxCommandRequest = SandboxCommandRequest::shell("echo hi | sh".to_string());
     assert!(!engine.evaluate_command(&pipe_sh).is_allowed());
+    let mut deny_net_policy: SandboxPolicy = SandboxPolicy::workspace_write(ws.clone());
+    let _: &mut SandboxPolicy = deny_net_policy.set_network(SandboxNetworkPolicy::DenyAll);
+    engine.set_policy(deny_net_policy);
     let net_denied: SandboxCommandRequest =
         SandboxCommandRequest::program("curl".to_string(), vec!["https://example.com".to_string()]);
     assert_eq!(
@@ -391,9 +389,14 @@ fn sandbox_capability_probe_seatbelt_escaping_and_backend_plans() {
     let profile: String = SandboxEngine::generate_seatbelt_profile(&policy, &ws).unwrap();
     assert!(profile.starts_with("(version 1)"));
     assert!(profile.contains("(deny default)"));
-    assert!(profile.contains("(deny network*)"));
+    assert!(profile.contains("(allow network*)"));
     assert!(profile.contains("quoted\\\"dir"));
     assert!(profile.contains("\\.env"));
+    let mut deny_net_pol: SandboxPolicy = policy.clone();
+    let _: &mut SandboxPolicy = deny_net_pol.set_network(SandboxNetworkPolicy::DenyAll);
+    let deny_profile: String =
+        SandboxEngine::generate_seatbelt_profile(&deny_net_pol, &ws).unwrap();
+    assert!(deny_profile.contains("(deny network*)"));
     let mut lo_policy: SandboxPolicy = policy.clone();
     let _: &mut SandboxPolicy = lo_policy.set_network(SandboxNetworkPolicy::LoopbackOnly);
     let lo_profile: String = SandboxEngine::generate_seatbelt_profile(&lo_policy, &ws).unwrap();
@@ -423,7 +426,7 @@ fn sandbox_capability_probe_seatbelt_escaping_and_backend_plans() {
         vec!["--flag".to_string(), "hi".to_string()],
     );
     let bwrap_plan: SandboxCommandPlan = SandboxEngine::plan_command_for_backend(
-        &policy,
+        &deny_net_pol,
         &bwrap_caps,
         SandboxBackend::LinuxBubblewrap,
         &req,
@@ -853,11 +856,12 @@ fn sandbox_additional_backends_modes_and_edge_cases() {
             .evaluate_command(&SandboxCommandRequest::shell("eval echo hi".to_string()))
             .is_allowed()
     );
+    let ro_cmd_eng: SandboxEngine = SandboxEngine::new(SandboxPolicy::read_only(ws.clone()));
     assert!(
-        !engine
+        !ro_cmd_eng
             .evaluate_command(&SandboxCommandRequest::program(
                 "sh".to_string(),
-                vec!["-c".to_string(), "echo $(id)".to_string()],
+                vec!["-c".to_string(), "echo `id`".to_string()],
             ))
             .is_allowed()
     );
@@ -1064,18 +1068,23 @@ fn sandbox_coverage_shell_paths_rlimits_and_exec_branches() {
         eng.evaluate_command(&SandboxCommandRequest::shell("echo ok && pwd".to_string()))
             .is_allowed()
     );
+    let mut deny_net_pol: SandboxPolicy = pol.clone();
+    let _: &mut SandboxPolicy = deny_net_pol.set_network(SandboxNetworkPolicy::DenyAll);
+    let deny_net_eng: SandboxEngine = SandboxEngine::new(deny_net_pol);
     assert_eq!(
-        eng.evaluate_command(&SandboxCommandRequest::shell(
-            "curl https://example.com && echo ok".to_string(),
-        ))
-        .get_rule(),
+        deny_net_eng
+            .evaluate_command(&SandboxCommandRequest::shell(
+                "curl https://example.com && echo ok".to_string(),
+            ))
+            .get_rule(),
         "network_denied"
     );
     assert_eq!(
-        eng.evaluate_command(&SandboxCommandRequest::shell(
-            "echo ok && curl https://example.com".to_string(),
-        ))
-        .get_rule(),
+        deny_net_eng
+            .evaluate_command(&SandboxCommandRequest::shell(
+                "echo ok && curl https://example.com".to_string(),
+            ))
+            .get_rule(),
         "network_denied"
     );
     assert!(
@@ -1576,8 +1585,16 @@ fn sandbox_macos_live_seatbelt_blocks_escapes_and_allows_workspace_and_git() {
                 .success()
         );
     }
+    let mut deny_net_pol: SandboxPolicy = pol.clone();
+    let _: &mut SandboxPolicy = deny_net_pol.set_network(SandboxNetworkPolicy::DenyAll);
+    let deny_net_profile: String = SandboxEngine::generate_seatbelt_profile_with_temp(
+        &deny_net_pol,
+        &canon_ws,
+        Some(&canon_tmp),
+    )
+    .unwrap();
     let net_out: Output = run_sb(
-        &profile,
+        &deny_net_profile,
         &canon_ws,
         &canon_tmp,
         "/usr/bin/python3 -c 'import socket; s=socket.socket(); s.settimeout(1); s.connect((\"1.1.1.1\",80))'",

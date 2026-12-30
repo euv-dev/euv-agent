@@ -38,12 +38,12 @@ pub(crate) fn detect_code_language(file_path: &str) -> &'static str {
     }
 }
 
-/// Resolves `rel_path` strictly inside `workspace_root`, rejecting absolute paths and `..` traversal.
+/// Resolves `rel_path` inside `workspace_root`, accepting relative paths and absolute paths that canonicalize within `workspace_root` while rejecting escapes and `..` traversal.
 ///
 /// # Arguments
 ///
 /// - `&Path` - Canonical workspace root directory.
-/// - `&str` - Workspace-relative path string.
+/// - `&str` - Workspace-relative or in-workspace absolute path string.
 ///
 /// # Returns
 ///
@@ -62,20 +62,21 @@ pub(crate) fn resolve_workspace_path(
         canon_root.clone()
     } else {
         let rel: &Path = Path::new(trimmed);
-        if rel.is_absolute() {
-            return Err(ERR_PATH_OUTSIDE_WORKSPACE.to_string());
-        }
-        let mut clean: PathBuf = canon_root.clone();
-        for comp in rel.components() {
-            match comp {
-                Component::Normal(part) => clean.push(part),
-                Component::CurDir => {}
-                Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
-                    return Err(ERR_PATH_OUTSIDE_WORKSPACE.to_string());
+        if rel.is_absolute() || trimmed.starts_with('~') {
+            rel.to_path_buf()
+        } else {
+            let mut clean: PathBuf = canon_root.clone();
+            for comp in rel.components() {
+                match comp {
+                    Component::Normal(part) => clean.push(part),
+                    Component::CurDir => {}
+                    Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                        return Err(ERR_PATH_OUTSIDE_WORKSPACE.to_string());
+                    }
                 }
             }
+            clean
         }
-        clean
     };
     let canon_target: PathBuf = canonicalize_with_leaf(&canon_root, &candidate)
         .map_err(|_: String| ERR_PATH_OUTSIDE_WORKSPACE.to_string())?;
@@ -83,6 +84,84 @@ pub(crate) fn resolve_workspace_path(
         return Err(ERR_PATH_OUTSIDE_WORKSPACE.to_string());
     }
     Ok(canon_target)
+}
+
+/// Resolves `raw_path` relative to `workspace_root` and validates access against `sandbox`, permitting workspace paths, configured allowed roots, or arbitrary paths when `bypass_sandbox` or unrestricted sandbox mode is active.
+///
+/// # Arguments
+///
+/// - `&SandboxEngine` - Active sandbox engine providing confinement mode and allowed roots.
+/// - `&Path` - Workspace root directory.
+/// - `&str` - Relative or absolute path string.
+/// - `SandboxAccessKind` - Requested filesystem access category.
+/// - `bool` - When `true`, performs one-shot escalated resolution without sandbox denial checks.
+///
+/// # Returns
+///
+/// - `Result<PathBuf, String>` - Canonicalized target path or structured sandbox denial error.
+pub(crate) fn resolve_sandboxed_path(
+    sandbox: &SandboxEngine,
+    workspace_root: &Path,
+    raw_path: &str,
+    access: SandboxAccessKind,
+    bypass_sandbox: bool,
+) -> Result<PathBuf, String> {
+    if raw_path.contains('\0') {
+        return Err(format!(
+            "sandbox denied ({SB_RULE_NULL_BYTE}): {SB_ERR_NUL_BYTE}"
+        ));
+    }
+    let canon_root: PathBuf = canonicalize_with_leaf(workspace_root, Path::new(""))
+        .map_err(|err: String| format!("sandbox denied ({SB_RULE_INVALID_PATH}): {err}"))?;
+    let trimmed: &str = raw_path.trim();
+    let canon_target: PathBuf = if trimmed.is_empty() || trimmed == "." {
+        canon_root
+    } else {
+        canonicalize_with_leaf(&canon_root, Path::new(trimmed))
+            .map_err(|err: String| format!("sandbox denied ({SB_RULE_INVALID_PATH}): {err}"))?
+    };
+    if bypass_sandbox || sandbox.policy().is_unrestricted() {
+        return Ok(canon_target);
+    }
+    let decision: SandboxDecision = sandbox.check_path(&canon_target, access);
+    if !decision.is_allowed() {
+        return Err(format!(
+            "sandbox denied ({}): {}",
+            decision.get_rule(),
+            decision.get_reason()
+        ));
+    }
+    Ok(canon_target)
+}
+
+/// Recursively builds a sorted directory tree rooted at an already-validated `start_path`.
+///
+/// # Arguments
+///
+/// - `&Path` - Workspace root directory used for relative path labels when `start_path` lies within it.
+/// - `&Path` - Canonicalized starting directory path.
+/// - `usize` - Maximum recursion depth.
+///
+/// # Returns
+///
+/// - `Result<FileTreeNode, String>` - Hierarchical directory tree or filesystem error.
+pub(crate) fn list_resolved_directory_tree(
+    workspace_root: &Path,
+    start_path: &Path,
+    max_depth: usize,
+) -> Result<FileTreeNode, String> {
+    let canon_ws: PathBuf = canonicalize_with_leaf(workspace_root, Path::new(""))
+        .map_err(|_: String| ERR_PATH_OUTSIDE_WORKSPACE.to_string())?;
+    if !start_path.exists() {
+        return Err(ERR_PATH_NOT_FOUND.to_string());
+    }
+    let tree_root: &Path = if path_starts_with_normalized(start_path, &canon_ws) {
+        &canon_ws
+    } else {
+        start_path
+    };
+    let mut visited: usize = 0;
+    build_tree_node(tree_root, start_path, 0, max_depth.max(1), &mut visited)
 }
 
 /// Recursively builds a sorted workspace directory tree suitable for `EuvTree` rendering.
@@ -96,6 +175,7 @@ pub(crate) fn resolve_workspace_path(
 /// # Returns
 ///
 /// - `Result<FileTreeNode, String>` - Hierarchical workspace directory tree or error.
+#[cfg(test)]
 pub(crate) fn list_directory_tree(
     workspace_root: &Path,
     rel_subpath: &str,
@@ -104,11 +184,7 @@ pub(crate) fn list_directory_tree(
     let canon_root: PathBuf = canonicalize_with_leaf(workspace_root, Path::new(""))
         .map_err(|_: String| ERR_PATH_OUTSIDE_WORKSPACE.to_string())?;
     let start_path: PathBuf = resolve_workspace_path(&canon_root, rel_subpath)?;
-    if !start_path.exists() {
-        return Err(ERR_PATH_NOT_FOUND.to_string());
-    }
-    let mut visited: usize = 0;
-    build_tree_node(&canon_root, &start_path, 0, max_depth.max(1), &mut visited)
+    list_resolved_directory_tree(&canon_root, &start_path, max_depth)
 }
 
 /// Recursive helper populating one `FileTreeNode` with bounded entry count and deterministic sorting.
@@ -246,28 +322,27 @@ pub(crate) fn is_likely_binary_bytes(bytes: &[u8], truncated: bool) -> bool {
     non_text.saturating_mul(100) >= sample_len.saturating_mul(WORKSPACE_BINARY_NON_TEXT_RATIO_PCT)
 }
 
-/// Reads a workspace source file with byte-cap safety and automatic syntax language detection.
+/// Reads a bounded UTF-8 file preview from an already-validated canonical file path.
 ///
 /// # Arguments
 ///
-/// - `&Path` - Workspace root directory.
-/// - `&str` - Workspace-relative file path.
+/// - `&Path` - Canonicalized file path authorized by sandbox or approval.
+/// - `&str` - Display path label recorded on the returned payload.
 /// - `usize` - Maximum byte length returned (`0` falls back to `DEFAULT_MAX_PREVIEW_BYTES`).
 ///
 /// # Returns
 ///
 /// - `Result<FilePreviewPayload, String>` - Preview payload or filesystem error.
-pub(crate) fn read_workspace_file(
-    workspace_root: &Path,
-    rel_path: &str,
+pub(crate) fn read_resolved_file(
+    resolved: &Path,
+    display_path: &str,
     max_bytes: usize,
 ) -> Result<FilePreviewPayload, String> {
-    let resolved: PathBuf = resolve_workspace_path(workspace_root, rel_path)?;
     if !resolved.exists() {
         return Err(ERR_PATH_NOT_FOUND.to_string());
     }
     let meta: Metadata =
-        fs::metadata(&resolved).map_err(|err: io::Error| format!("metadata error: {err}"))?;
+        fs::metadata(resolved).map_err(|err: io::Error| format!("metadata error: {err}"))?;
     if meta.is_dir() {
         return Err(ERR_PATH_IS_DIRECTORY.to_string());
     }
@@ -279,7 +354,7 @@ pub(crate) fn read_workspace_file(
     let (raw_bytes, truncated): (Vec<u8>, bool) = if meta.len() > cap as u64 {
         let mut buf: Vec<u8> = Vec::with_capacity(cap.min(DEFAULT_MAX_PREVIEW_BYTES));
         let file: File =
-            File::open(&resolved).map_err(|err: io::Error| format!("read error: {err}"))?;
+            File::open(resolved).map_err(|err: io::Error| format!("read error: {err}"))?;
         let _: usize = file
             .take(cap as u64)
             .read_to_end(&mut buf)
@@ -287,7 +362,7 @@ pub(crate) fn read_workspace_file(
         (buf, true)
     } else {
         let bytes: Vec<u8> =
-            fs::read(&resolved).map_err(|err: io::Error| format!("read error: {err}"))?;
+            fs::read(resolved).map_err(|err: io::Error| format!("read error: {err}"))?;
         let is_trunc: bool = bytes.len() > cap;
         let out: Vec<u8> = if is_trunc {
             bytes[..cap].to_vec()
@@ -297,7 +372,7 @@ pub(crate) fn read_workspace_file(
         (out, is_trunc)
     };
     let slice: &[u8] = raw_bytes.as_slice();
-    let norm_rel: String = rel_path.trim().replace('\\', "/");
+    let norm_rel: String = display_path.trim().replace('\\', "/");
     if is_likely_binary_bytes(slice, truncated) {
         let placeholder: String = format!(
             "[Binary file — {} bytes, text preview unavailable]",
@@ -327,6 +402,27 @@ pub(crate) fn read_workspace_file(
         meta.len(),
         truncated,
     ))
+}
+
+/// Reads a workspace source file with byte-cap safety and automatic syntax language detection.
+///
+/// # Arguments
+///
+/// - `&Path` - Workspace root directory.
+/// - `&str` - Workspace-relative file path.
+/// - `usize` - Maximum byte length returned (`0` falls back to `DEFAULT_MAX_PREVIEW_BYTES`).
+///
+/// # Returns
+///
+/// - `Result<FilePreviewPayload, String>` - Preview payload or filesystem error.
+#[cfg(test)]
+pub(crate) fn read_workspace_file(
+    workspace_root: &Path,
+    rel_path: &str,
+    max_bytes: usize,
+) -> Result<FilePreviewPayload, String> {
+    let resolved: PathBuf = resolve_workspace_path(workspace_root, rel_path)?;
+    read_resolved_file(&resolved, rel_path, max_bytes)
 }
 
 /// Computes a deterministic line-level diff summary between `old_text` and `new_text`.
@@ -369,29 +465,28 @@ pub(crate) fn compute_line_diff(rel_path: &str, old_text: &str, new_text: &str) 
     )
 }
 
-/// Atomically writes `new_content` to `rel_path` inside `workspace_root` and returns the resulting diff.
+/// Atomically writes `new_content` to an already-validated canonical file path and returns the resulting diff.
 ///
 /// # Arguments
 ///
-/// - `&Path` - Workspace root directory.
-/// - `&str` - Workspace-relative destination path.
+/// - `&Path` - Canonicalized destination path authorized by sandbox or approval.
+/// - `&str` - Display path label recorded on the diff payload.
 /// - `&str` - Complete UTF-8 replacement content.
 ///
 /// # Returns
 ///
 /// - `Result<(usize, FileDiffPayload), String>` - Written byte count and computed diff payload.
-pub(crate) fn write_workspace_file_atomic(
-    workspace_root: &Path,
-    rel_path: &str,
+pub(crate) fn write_resolved_file_atomic(
+    resolved: &Path,
+    display_path: &str,
     new_content: &str,
 ) -> Result<(usize, FileDiffPayload), String> {
-    let resolved: PathBuf = resolve_workspace_path(workspace_root, rel_path)?;
-    reject_hardlink_on_write(&resolved)?;
+    reject_hardlink_on_write(resolved)?;
     if let Some(parent) = resolved.parent() {
         fs::create_dir_all(parent).map_err(|err: io::Error| format!("mkdir error: {err}"))?;
     }
     let old_text: String = if resolved.is_file() {
-        fs::read_to_string(&resolved).unwrap_or_default()
+        fs::read_to_string(resolved).unwrap_or_default()
     } else {
         String::new()
     };
@@ -428,12 +523,33 @@ pub(crate) fn write_workspace_file_atomic(
     #[cfg(target_arch = "wasm32")]
     fs::write(&tmp_path, new_content.as_bytes())
         .map_err(|err: io::Error| format!("write error: {err}"))?;
-    if let Err(err) = fs::rename(&tmp_path, &resolved) {
+    if let Err(err) = fs::rename(&tmp_path, resolved) {
         let _: Result<(), io::Error> = fs::remove_file(&tmp_path);
         return Err(format!("rename error: {err}"));
     }
-    let diff: FileDiffPayload = compute_line_diff(rel_path, &old_text, new_content);
+    let diff: FileDiffPayload = compute_line_diff(display_path, &old_text, new_content);
     Ok((new_content.len(), diff))
+}
+
+/// Atomically writes `new_content` to `rel_path` inside `workspace_root` and returns the resulting diff.
+///
+/// # Arguments
+///
+/// - `&Path` - Workspace root directory.
+/// - `&str` - Workspace-relative destination path.
+/// - `&str` - Complete UTF-8 replacement content.
+///
+/// # Returns
+///
+/// - `Result<(usize, FileDiffPayload), String>` - Written byte count and computed diff payload.
+#[cfg(test)]
+pub(crate) fn write_workspace_file_atomic(
+    workspace_root: &Path,
+    rel_path: &str,
+    new_content: &str,
+) -> Result<(usize, FileDiffPayload), String> {
+    let resolved: PathBuf = resolve_workspace_path(workspace_root, rel_path)?;
+    write_resolved_file_atomic(&resolved, rel_path, new_content)
 }
 
 /// Returns `true` when `canon_root` equals the OS user home directory or a filesystem root.
@@ -880,22 +996,24 @@ pub(crate) fn search_workspace_text_counted(
     Ok((hits, total_matches, truncated))
 }
 
-/// Inspects metadata for a workspace-relative path without exposing files outside `workspace_root`.
+/// Inspects metadata for an already-validated canonical path.
 ///
 /// # Arguments
 ///
-/// - `&Path` - Workspace root directory.
-/// - `&str` - Workspace-relative path to inspect.
+/// - `&Path` - Canonicalized path authorized by sandbox or approval.
+/// - `&str` - Display path label recorded on the metadata snapshot.
 ///
 /// # Returns
 ///
-/// - `Result<WorkspaceFileStat, String>` - Structured metadata snapshot or boundary error.
-pub(crate) fn stat_workspace_path(
-    workspace_root: &Path,
-    rel_path: &str,
+/// - `Result<WorkspaceFileStat, String>` - Structured metadata snapshot or filesystem error.
+pub(crate) fn stat_resolved_path(
+    resolved: &Path,
+    display_path: &str,
 ) -> Result<WorkspaceFileStat, String> {
-    let resolved: PathBuf = resolve_workspace_path(workspace_root, rel_path)?;
-    let norm_rel: String = rel_path.trim().trim_start_matches("./").replace('\\', "/");
+    let norm_rel: String = display_path
+        .trim()
+        .trim_start_matches("./")
+        .replace('\\', "/");
     let display_rel: String = if norm_rel.is_empty() {
         WORKSPACE_ROOT_SCOPE_LABEL.to_string()
     } else {
@@ -916,7 +1034,7 @@ pub(crate) fn stat_workspace_path(
         });
     }
     let meta: Metadata =
-        fs::metadata(&resolved).map_err(|err: io::Error| format!("metadata error: {err}"))?;
+        fs::metadata(resolved).map_err(|err: io::Error| format!("metadata error: {err}"))?;
     let is_file: bool = meta.is_file();
     let is_dir: bool = meta.is_dir();
     let byte_len: u64 = if is_file { meta.len() } else { 0 };
@@ -938,14 +1056,14 @@ pub(crate) fn stat_workspace_path(
     let mut is_binary: bool = false;
     let mut line_count: usize = 0;
     if is_file && byte_len <= MAX_SEARCH_FILE_BYTES {
-        if let Ok(bytes) = fs::read(&resolved) {
+        if let Ok(bytes) = fs::read(resolved) {
             is_binary = is_likely_binary_bytes(&bytes, false);
             if !is_binary && let Ok(text) = String::from_utf8(bytes) {
                 line_count = text.lines().count();
             }
         }
     } else if is_file {
-        is_binary = is_binary_search_extension(&resolved);
+        is_binary = is_binary_search_extension(resolved);
     }
     Ok(WorkspaceFileStat {
         path: display_rel,
@@ -961,24 +1079,42 @@ pub(crate) fn stat_workspace_path(
     })
 }
 
-/// Extracts top-level structural symbols and section headings from a workspace source file.
+/// Inspects metadata for a workspace-relative path without exposing files outside `workspace_root`.
 ///
 /// # Arguments
 ///
 /// - `&Path` - Workspace root directory.
-/// - `&str` - Workspace-relative file path.
+/// - `&str` - Workspace-relative path to inspect.
+///
+/// # Returns
+///
+/// - `Result<WorkspaceFileStat, String>` - Structured metadata snapshot or boundary error.
+pub(crate) fn stat_workspace_path(
+    workspace_root: &Path,
+    rel_path: &str,
+) -> Result<WorkspaceFileStat, String> {
+    let resolved: PathBuf = resolve_workspace_path(workspace_root, rel_path)?;
+    stat_resolved_path(&resolved, rel_path)
+}
+
+/// Extracts top-level structural symbols and section headings from an already-validated canonical file path.
+///
+/// # Arguments
+///
+/// - `&Path` - Canonicalized source file path authorized by sandbox or approval.
+/// - `&str` - Display path label used to detect syntax language.
 /// - `usize` - Maximum outline items retained (`0` defaults to [`WORKSPACE_OUTLINE_MAX_ITEMS`]).
 ///
 /// # Returns
 ///
 /// - `Result<Vec<WorkspaceOutlineEntry>, String>` - Ordered symbol/heading outline entries or error.
-pub(crate) fn outline_workspace_file(
-    workspace_root: &Path,
-    rel_path: &str,
+pub(crate) fn outline_resolved_file(
+    resolved: &Path,
+    display_path: &str,
     max_items: usize,
 ) -> Result<Vec<WorkspaceOutlineEntry>, String> {
     let preview: FilePreviewPayload =
-        read_workspace_file(workspace_root, rel_path, MAX_SEARCH_FILE_BYTES as usize)?;
+        read_resolved_file(resolved, display_path, MAX_SEARCH_FILE_BYTES as usize)?;
     let cap: usize = if max_items == 0 {
         WORKSPACE_OUTLINE_MAX_ITEMS
     } else {
@@ -1029,6 +1165,26 @@ pub(crate) fn outline_workspace_file(
         }
     }
     Ok(out)
+}
+
+/// Extracts top-level structural symbols and section headings from a workspace source file.
+///
+/// # Arguments
+///
+/// - `&Path` - Workspace root directory.
+/// - `&str` - Workspace-relative file path.
+/// - `usize` - Maximum outline items retained (`0` defaults to [`WORKSPACE_OUTLINE_MAX_ITEMS`]).
+///
+/// # Returns
+///
+/// - `Result<Vec<WorkspaceOutlineEntry>, String>` - Ordered symbol/heading outline entries or error.
+pub(crate) fn outline_workspace_file(
+    workspace_root: &Path,
+    rel_path: &str,
+    max_items: usize,
+) -> Result<Vec<WorkspaceOutlineEntry>, String> {
+    let resolved: PathBuf = resolve_workspace_path(workspace_root, rel_path)?;
+    outline_resolved_file(&resolved, rel_path, max_items)
 }
 
 /// Extracts a `(kind, name)` pair from a trimmed source line when it declares a symbol.
@@ -1104,6 +1260,34 @@ fn take_outline_ident(input: &str) -> String {
         .collect()
 }
 
+/// Builds a read-only [`SandboxEngine`] for Git inspection that includes any enclosing Git repository root and worktree `.git` common directories.
+///
+/// # Arguments
+///
+/// - `&Path` - Workspace root directory.
+///
+/// # Returns
+///
+/// - `SandboxEngine` - Configured read-only sandbox engine for Git queries.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+fn build_readonly_git_sandbox(workspace_root: &Path) -> SandboxEngine {
+    let mut policy: SandboxPolicy = SandboxPolicy::read_only(workspace_root.to_path_buf());
+    let mut read_roots: Vec<PathBuf> = Vec::new();
+    if let Some(repo_root) = find_enclosing_git_repo_root(workspace_root) {
+        read_roots.push(repo_root);
+    }
+    for git_dir in resolve_enclosing_git_dirs(workspace_root) {
+        if !read_roots.iter().any(|p: &PathBuf| p == &git_dir) {
+            read_roots.push(git_dir);
+        }
+    }
+    if !read_roots.is_empty() {
+        let _: &mut SandboxPolicy = policy.set_allowed_read_paths(read_roots);
+    }
+    SandboxEngine::new(policy)
+}
+
 /// Reads the committed `HEAD` revision of `rel_path` inside `workspace_root` for read-only Git diff inspection.
 ///
 /// # Arguments
@@ -1117,8 +1301,7 @@ fn take_outline_ident(input: &str) -> String {
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
 pub(crate) fn read_git_head_file(workspace_root: &Path, rel_path: &str) -> Option<String> {
-    let sandbox: SandboxEngine =
-        SandboxEngine::new(SandboxPolicy::read_only(workspace_root.to_path_buf()));
+    let sandbox: SandboxEngine = build_readonly_git_sandbox(workspace_root);
     let trimmed: &str = rel_path.trim().trim_start_matches('/');
     if trimmed.is_empty() || trimmed.contains("..") {
         return None;
@@ -1206,11 +1389,7 @@ fn find_enclosing_git_repo_root(workspace_root: &Path) -> Option<PathBuf> {
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
 pub(crate) fn read_workspace_git_porcelain(workspace_root: &Path) -> String {
-    let mut policy: SandboxPolicy = SandboxPolicy::read_only(workspace_root.to_path_buf());
-    if let Some(repo_root) = find_enclosing_git_repo_root(workspace_root) {
-        let _: &mut SandboxPolicy = policy.set_allowed_read_paths(vec![repo_root]);
-    }
-    let sandbox: SandboxEngine = SandboxEngine::new(policy);
+    let sandbox: SandboxEngine = build_readonly_git_sandbox(workspace_root);
     let mut req: SandboxCommandRequest = SandboxCommandRequest::program(
         WORKSPACE_GIT_BIN.to_string(),
         vec![

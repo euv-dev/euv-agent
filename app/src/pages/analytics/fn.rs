@@ -1828,16 +1828,24 @@ pub(crate) fn render_chart_fullscreen_modal(
     state: &AgentClientState,
     tokens: ThemeTokens,
 ) -> NodeId {
+    let is_open_sig: Signal<bool> = state.get_chart_fullscreen_open();
     let chart_kind_sig: Signal<Option<AnalyticsFullscreenChartKind>> =
         state.get_analytics_fullscreen_chart();
     let snap_sig: Signal<AnalyticsDashboardSnapshot> = state.get_analytics_snapshot();
-    let gran_memo: Memo<AnalyticsGranularity> =
-        Memo::new(move || snap_sig.with_ref(AnalyticsDashboardSnapshot::get_granularity));
+    let gran_memo: Memo<AnalyticsGranularity> = Memo::new(move || {
+        if !is_open_sig.get() {
+            return AnalyticsGranularity::Day;
+        }
+        snap_sig.with_ref(AnalyticsDashboardSnapshot::get_granularity)
+    });
     let locale_sig: Signal<AppLocale> = state.get_active_locale();
-    let init_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
+    let init_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let init_pal: ThemePalette = init_tok.get_palette();
     let st_fs: AgentClientState = state.clone();
     let build_fs_header = move || -> Vec<NodeId> {
+        if !is_open_sig.get() {
+            return Vec::new();
+        }
         let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let lp: ThemePalette = live_tok.get_palette();
         let loc: AppLocale = locale_sig.get();
@@ -1928,6 +1936,9 @@ pub(crate) fn render_chart_fullscreen_modal(
     };
     let st_fs_content: AgentClientState = state.clone();
     let build_fs_content = move || -> Vec<NodeId> {
+        if !is_open_sig.get() {
+            return Vec::new();
+        }
         let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let lp: ThemePalette = live_tok.get_palette();
         let lg: ThemeGeometry = live_tok.get_geometry();
@@ -1938,8 +1949,13 @@ pub(crate) fn render_chart_fullscreen_modal(
         let content_node: NodeId = match kind {
             AnalyticsFullscreenChartKind::TokenTrend => {
                 let init_snap: AnalyticsDashboardSnapshot = snap_sig.get_untracked();
-                let opt_sig: Signal<EuvChartOption> =
-                    Signal::new(build_token_line_chart_option(&init_snap, live_tok));
+                let mut no_nested_fs_toolbox: EuvChartToolbox = EuvChartToolbox::default();
+                let _: &mut EuvChartToolbox =
+                    no_nested_fs_toolbox.set_show(false).set_fullscreen(false);
+                let opt_sig: Signal<EuvChartOption> = Signal::new(
+                    build_token_line_chart_option(&init_snap, live_tok)
+                        .toolbox(no_nested_fs_toolbox.clone()),
+                );
                 let chart_style: Style = style! {
                     Width::Size(Length::Percent(100.0))
                     Width::Min(Length::Number(0.0))
@@ -1957,10 +1973,15 @@ pub(crate) fn render_chart_fullscreen_modal(
                 };
                 let (chart_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
                     Effect::new(move || {
+                        if !is_open_sig.get() {
+                            return;
+                        }
                         let cur_snap: AnalyticsDashboardSnapshot = snap_sig.get();
                         let cur_tok: ThemeTokens = UiThemeState::live_tokens_untracked(live_tok);
-                        let _: bool =
-                            opt_sig.set(build_token_line_chart_option(&cur_snap, cur_tok));
+                        let _: bool = opt_sig.set(
+                            build_token_line_chart_option(&cur_snap, cur_tok)
+                                .toolbox(no_nested_fs_toolbox.clone()),
+                        );
                     })
                 });
                 let ctx_chart: Context = Context::current();
@@ -2080,6 +2101,9 @@ pub(crate) fn render_chart_fullscreen_modal(
                 let hm_scene: WeakSceneHandle = ctx_hm.get_scene().downgrade();
                 let (hm_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
                     Effect::new(move || {
+                        if !is_open_sig.get() {
+                            return;
+                        }
                         let _: usize = snap_sig
                             .with_ref(|s: &AnalyticsDashboardSnapshot| s.get_heatmap_7x24().len());
                         if let Some(scene) = hm_scene.upgrade() {
@@ -2147,29 +2171,43 @@ pub(crate) fn render_chart_fullscreen_modal(
         Space::Gap(Length::Number(SPACE_MD))
         Flex::Shrink(FlexFactor::None)
     };
-    let scroll_style: Style = style! {
-        Width::Size(Length::Percent(100.0))
-        Flex::Grow(FlexFactor::One)
-        Height::Min(Length::Number(0.0))
-        Flex::Direction(FlexDirection::Column)
-        Layout::Overflow(Overflow::Scroll)
-        Paint::Background(init_pal.get_background())
+    let scroll_style_fn = move || -> Style {
+        let cur_pal: ThemePalette = if is_open_sig.get() {
+            UiThemeState::use_live_tokens(tokens).get_palette()
+        } else {
+            init_pal
+        };
+        style! {
+            Width::Size(Length::Percent(100.0))
+            Flex::Grow(FlexFactor::One)
+            Height::Min(Length::Number(0.0))
+            Flex::Direction(FlexDirection::Column)
+            Layout::Overflow(Overflow::Scroll)
+            Paint::Background(cur_pal.get_background())
+        }
     };
-    let body_style: Style = style! {
-        Width::Size(Length::Percent(100.0))
-        Height::Size(Length::Percent(100.0))
-        Flex::Direction(FlexDirection::Column)
-        Paint::Background(init_pal.get_background())
+    let body_style_fn = move || -> Style {
+        let cur_pal: ThemePalette = if is_open_sig.get() {
+            UiThemeState::use_live_tokens(tokens).get_palette()
+        } else {
+            init_pal
+        };
+        style! {
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Column)
+            Paint::Background(cur_pal.get_background())
+        }
     };
     let body: NodeId = view! {
         column {
-            style: body_style
+            bind_style: body_style_fn
             column {
                 style: hdr_host_style
                 bind_children: build_fs_header
             }
             scroll {
-                style: scroll_style
+                bind_style: scroll_style_fn
                 column {
                     style: scroll_inner_style
                     bind_children: build_fs_content

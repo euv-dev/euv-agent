@@ -13,6 +13,9 @@ pub const BRIDGE_STREAM_WRITE_TIMEOUT_SECS: u64 = 60;
 /// HTTP client timeout in seconds for pairing claim and remote cancel control calls.
 pub const BRIDGE_CONTROL_HTTP_TIMEOUT_SECS: u64 = 10;
 
+/// HTTP client timeout in seconds for remote approval resolution calls (long-running approved commands, no retries).
+pub const BRIDGE_APPROVAL_HTTP_TIMEOUT_SECS: u64 = 120;
+
 /// HTTP client timeout in seconds for HTTPS remote chat SSE fallback requests.
 pub const BRIDGE_HTTPS_STREAM_TIMEOUT_SECS: u64 = 300;
 
@@ -49,6 +52,18 @@ pub const HEADER_BRIDGE_CONTENT_TYPE: &str = "Content-Type";
 /// Outgoing Accept HTTP header name.
 pub const HEADER_BRIDGE_ACCEPT: &str = "Accept";
 
+/// HTTP ETag response header name carrying the remote model catalog version.
+pub const HEADER_BRIDGE_ETAG: &str = "ETag";
+
+/// Outgoing HTTP If-None-Match conditional request header name.
+pub const HEADER_BRIDGE_IF_NONE_MATCH: &str = "If-None-Match";
+
+/// Lowercase HTTP If-None-Match request header lookup key.
+pub const HEADER_IF_NONE_MATCH_LOWER: &str = "if-none-match";
+
+/// Default client-side cache TTL in seconds for [`RemoteModelCatalogCache`].
+pub const DEFAULT_REMOTE_MODEL_CATALOG_TTL_SECS: u64 = 30;
+
 /// Lowercase Transfer-Encoding HTTP header name.
 pub const HEADER_TRANSFER_ENCODING_LOWER: &str = "transfer-encoding";
 
@@ -79,11 +94,17 @@ pub const HTTP_STATUS_OK: &str = "200 OK";
 /// HTTP status line for 204 No Content CORS preflight responses.
 pub const HTTP_STATUS_NO_CONTENT: &str = "204 No Content";
 
+/// HTTP status line for 304 Not Modified conditional catalog responses.
+pub const HTTP_STATUS_NOT_MODIFIED: &str = "304 Not Modified";
+
 /// HTTP status line for 400 Bad Request responses.
 pub const HTTP_STATUS_BAD_REQUEST: &str = "400 Bad Request";
 
 /// HTTP status line for 401 Unauthorized responses.
 pub const HTTP_STATUS_UNAUTHORIZED: &str = "401 Unauthorized";
+
+/// HTTP status line for 403 Forbidden responses.
+pub const HTTP_STATUS_FORBIDDEN: &str = "403 Forbidden";
 
 /// HTTP status line for 404 Not Found responses.
 pub const HTTP_STATUS_NOT_FOUND: &str = "404 Not Found";
@@ -133,6 +154,37 @@ pub const ERR_REMOTE_EXECUTOR_PANICKED: &str =
 /// Error returned when `GET /api/v1/config/export` is requested without a registered config exporter.
 pub const ERR_CONFIG_EXPORTER_UNAVAILABLE: &str =
     "full configuration export is not configured on this bridge";
+
+/// Error returned when a client requests ephemeral model forwarding against an unauthenticated bridge server.
+pub const ERR_EPHEMERAL_FORWARDING_AUTH_REQUIRED: &str =
+    "Ephemeral model forwarding requires bridge token authentication";
+
+/// Error returned when a requested `RemoteProfile` identifier is absent from the host's configured model catalog.
+pub const ERR_REMOTE_PROFILE_NOT_FOUND: &str = "requested remote model profile not found on host";
+
+/// HTTP status code constant for 304 Not Modified.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const BRIDGE_HTTP_304_STATUS: usize = 304;
+
+/// HTTP status code constant for 401 Unauthorized.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const BRIDGE_HTTP_401_STATUS: usize = 401;
+
+/// Weak ETag prefix stripped when comparing `If-None-Match` headers.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const BRIDGE_ETAG_WEAK_PREFIX: &str = "W/";
+
+/// Fallback display label used for an ephemeral forwarded model whose `model_id` is empty.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const BRIDGE_EPHEMERAL_FALLBACK_LABEL: &str = "Ephemeral Model";
+
+/// RPC error code returned when a request is rejected with HTTP 403 Forbidden.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const BRIDGE_ERR_CODE_FORBIDDEN: &str = "forbidden";
+
+/// RPC error code returned when a requested remote resource is missing (HTTP 404).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const BRIDGE_ERR_CODE_NOT_FOUND: &str = "not_found";
 
 /// Debug struct label for [`PeerBridgeServer`].
 #[cfg(not(target_arch = "wasm32"))]

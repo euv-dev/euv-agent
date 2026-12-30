@@ -85,6 +85,10 @@ impl RemoteStreamEvent {
             LlmStreamEvent::TurnCheckpoint(convo) => Self::TurnCheckpoint(convo),
             LlmStreamEvent::SubagentStarted(ev) => Self::SubagentStarted(ev),
             LlmStreamEvent::SubagentFinished(ev) => Self::SubagentFinished(ev),
+            LlmStreamEvent::SubagentEvent { agent_id, event } => Self::SubagentEvent {
+                agent_id,
+                event: Box::new(Self::from_llm_event(*event)),
+            },
             LlmStreamEvent::Completed(result) => Self::Completed(result),
         }
     }
@@ -109,6 +113,10 @@ impl RemoteStreamEvent {
             Self::TurnCheckpoint(convo) => LlmStreamEvent::TurnCheckpoint(convo),
             Self::SubagentStarted(ev) => LlmStreamEvent::SubagentStarted(ev),
             Self::SubagentFinished(ev) => LlmStreamEvent::SubagentFinished(ev),
+            Self::SubagentEvent { agent_id, event } => LlmStreamEvent::SubagentEvent {
+                agent_id,
+                event: Box::new(event.into_llm_event()),
+            },
             Self::Completed(result) => LlmStreamEvent::Completed(result),
         }
     }
@@ -450,6 +458,9 @@ impl Default for RemotePairClaimResponse {
             workspace_root: String::new(),
             active_model_label: String::new(),
             protocol_version: PAIR_PROTOCOL_VERSION_LABEL.to_string(),
+            remote_models: Vec::new(),
+            remote_model_catalog_version: 0,
+            active_profile_id: String::new(),
         }
     }
 }
@@ -603,6 +614,441 @@ impl Default for RemoteHostStateSnapshot {
             permission_mode: PermissionMode::default(),
             pending_approval_count: 0,
             protocol_version: PAIR_PROTOCOL_VERSION_LABEL.to_string(),
+            remote_models: Vec::new(),
+            remote_model_catalog_version: 0,
+            active_profile_id: String::new(),
+        }
+    }
+}
+
+/// Redacting [`Debug`] formatting for [`PairedPcProfile`] ensuring bearer pairing tokens never print.
+impl Debug for PairedPcProfile {
+    /// Formats paired PC metadata while masking the shared pairing token with `"[REDACTED]"`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut Formatter<'_>` - Target formatter instance.
+    ///
+    /// # Returns
+    ///
+    /// - `fmt::Result` - Formatting outcome.
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        let Self {
+            id,
+            name,
+            endpoint_url,
+            token,
+            workspace_name,
+            model_label,
+            paired_at_epoch_secs,
+            last_seen_epoch_secs,
+            online,
+        } = self;
+        let masked_token: &str = redact_secret_display(token.as_str());
+        formatter
+            .debug_struct(DBG_STRUCT_PAIRED_PC_PROFILE)
+            .field(PROFILE_FIELD_ID, id)
+            .field(PROFILE_FIELD_NAME, name)
+            .field(DBG_FIELD_ENDPOINT_URL, endpoint_url)
+            .field(DBG_FIELD_TOKEN, &masked_token)
+            .field(DBG_FIELD_WORKSPACE_NAME, workspace_name)
+            .field(DBG_FIELD_MODEL_LABEL, model_label)
+            .field(DBG_FIELD_PAIRED_AT, paired_at_epoch_secs)
+            .field(DBG_FIELD_LAST_SEEN, last_seen_epoch_secs)
+            .field(DBG_FIELD_ONLINE, online)
+            .finish()
+    }
+}
+
+/// Redacting [`Debug`] formatting for [`RemoteChatStreamRequest`] masking encrypted model envelopes and persona details.
+impl Debug for RemoteChatStreamRequest {
+    /// Formats remote chat stream request metadata using the redacting [`RemoteChatModelSelection`] formatter.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut Formatter<'_>` - Target formatter instance.
+    ///
+    /// # Returns
+    ///
+    /// - `fmt::Result` - Formatting outcome.
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        let Self {
+            thread_id,
+            messages,
+            permission_mode,
+            custom_system_persona,
+            occupancy_pct,
+            compact_threshold_pct,
+            model_selection,
+            ..
+        } = self;
+        let msg_count: usize = messages.len();
+        let has_persona: bool = custom_system_persona.is_some();
+        formatter
+            .debug_struct(DBG_STRUCT_REMOTE_CHAT_REQ)
+            .field(DBG_FIELD_THREAD_ID, thread_id)
+            .field(DBG_FIELD_MESSAGES_COUNT, &msg_count)
+            .field(DBG_FIELD_PERMISSION_MODE, permission_mode)
+            .field(DBG_FIELD_HAS_PERSONA, &has_persona)
+            .field(DBG_FIELD_OCCUPANCY_PCT, occupancy_pct)
+            .field(DBG_FIELD_COMPACT_THRESHOLD_PCT, compact_threshold_pct)
+            .field(DBG_FIELD_MODEL_SELECTION, model_selection)
+            .finish()
+    }
+}
+
+/// Sanitized factory and optional pricing accessor for [`RemoteModelCatalogEntry`].
+impl RemoteModelCatalogEntry {
+    /// Returns the optional per-million-token pricing table attached to this remote model catalog entry.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&ModelPricingPerMillion>` - Pricing table reference when present.
+    #[must_use]
+    pub fn try_get_pricing(&self) -> Option<&ModelPricingPerMillion> {
+        let Self { pricing, .. } = self;
+        pricing.as_ref()
+    }
+
+    /// Constructs a strictly sanitized [`RemoteModelCatalogEntry`] from a host [`ModelProviderProfile`] without copying any secrets.
+    ///
+    /// # Arguments
+    ///
+    /// - `&ModelProviderProfile` - Host provider profile to sanitize for remote discovery.
+    /// - `bool` - Whether this profile is currently active on the host PC.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Secret-free remote model catalog entry.
+    #[must_use]
+    pub fn from_profile(profile: &ModelProviderProfile, is_active: bool) -> Self {
+        let display_name: String = if profile.get_name().trim().is_empty() {
+            profile.get_model_id().clone()
+        } else {
+            profile.get_name().clone()
+        };
+        let has_api_key: bool = !profile.get_api_key().trim().is_empty();
+        let mut entry: Self = Self::new(
+            profile.get_id().clone(),
+            display_name,
+            profile.get_model_id().clone(),
+            profile.get_wire_api(),
+            profile.get_context_window(),
+            is_active,
+            has_api_key,
+        );
+        let _: &mut Self = entry.set_pricing(profile.try_get_pricing().cloned());
+        entry
+    }
+}
+
+/// Redacting [`Debug`] formatting for [`EphemeralModelForwardPayload`] ensuring API keys and sensitive headers never print.
+impl Debug for EphemeralModelForwardPayload {
+    /// Formats ephemeral model payload metadata while replacing `api_key` and sensitive custom headers with `"[REDACTED]"`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut Formatter<'_>` - Target formatter instance.
+    ///
+    /// # Returns
+    ///
+    /// - `fmt::Result` - Formatting outcome.
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        let Self {
+            wire_api,
+            base_url,
+            api_key,
+            model_id,
+            context_window,
+            request_params,
+            custom_headers,
+            pricing,
+        } = self;
+        let masked_key: &str = redact_secret_display(api_key.as_str());
+        let masked_headers: BTreeMap<String, String> = redact_custom_headers(custom_headers);
+        formatter
+            .debug_struct(DBG_STRUCT_EPHEMERAL_PAYLOAD)
+            .field(PROFILE_FIELD_WIRE_API, wire_api)
+            .field(PROFILE_FIELD_BASE_URL, base_url)
+            .field(PROFILE_FIELD_API_KEY, &masked_key)
+            .field(PROFILE_FIELD_MODEL_ID, model_id)
+            .field(PROFILE_FIELD_CONTEXT_WINDOW, context_window)
+            .field(PROFILE_FIELD_REQUEST_PARAMS, request_params)
+            .field(PROFILE_FIELD_CUSTOM_HEADERS, &masked_headers)
+            .field(PROFILE_FIELD_PRICING, pricing)
+            .finish()
+    }
+}
+
+/// Automatic volatile memory zeroization when an [`EphemeralModelForwardPayload`] is dropped.
+impl Drop for EphemeralModelForwardPayload {
+    /// Scrubs `api_key`, `base_url`, and every custom header entry via volatile writes on drop.
+    fn drop(&mut self) {
+        self.zeroize_in_place();
+    }
+}
+
+/// Conversion, redaction, and volatile scrubbing helpers for [`EphemeralModelForwardPayload`].
+impl EphemeralModelForwardPayload {
+    /// Returns the optional per-million-token pricing table attached to this ephemeral payload.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&ModelPricingPerMillion>` - Pricing table reference when configured.
+    #[must_use]
+    pub fn try_get_pricing(&self) -> Option<&ModelPricingPerMillion> {
+        let Self { pricing, .. } = self;
+        pricing.as_ref()
+    }
+
+    /// Builds an [`EphemeralModelForwardPayload`] from a resolved local [`ModelProviderProfile`].
+    ///
+    /// # Arguments
+    ///
+    /// - `&ModelProviderProfile` - Resolved local provider profile to forward ephemerally.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Ephemeral model payload ready for AEAD encryption.
+    #[must_use]
+    pub fn from_profile(profile: &ModelProviderProfile) -> Self {
+        let mut payload: Self = Self::new(
+            profile.get_wire_api(),
+            profile.get_base_url().clone(),
+            profile.get_api_key().clone(),
+            profile.get_model_id().clone(),
+            profile.get_context_window(),
+        );
+        let _: &mut Self = payload
+            .set_request_params(profile.get_request_params().clone())
+            .set_custom_headers(profile.get_custom_headers().clone())
+            .set_pricing(profile.try_get_pricing().cloned());
+        payload
+    }
+
+    /// Converts this decrypted ephemeral payload into a synthetic RAM-only [`ModelProviderProfile`] with ID `__ephemeral_<lease_id>`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Unique ephemeral lease identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `ModelProviderProfile` - Synthetic in-memory provider profile for one-turn execution.
+    #[must_use]
+    pub fn to_ephemeral_provider_profile(&self, lease_id: &str) -> ModelProviderProfile {
+        let synthetic_id: String = format!("{EPHEMERAL_PROFILE_ID_PREFIX}{}", lease_id.trim());
+        let display_name: String = if self.get_model_id().trim().is_empty() {
+            EPHEMERAL_FALLBACK_DISPLAY_NAME.to_string()
+        } else {
+            self.get_model_id().clone()
+        };
+        let mut profile: ModelProviderProfile = ModelProviderProfile::new(
+            synthetic_id,
+            display_name,
+            self.get_wire_api(),
+            self.get_base_url().clone(),
+            self.get_api_key().clone(),
+            self.get_model_id().clone(),
+        );
+        let _: &mut ModelProviderProfile = profile
+            .set_context_window(self.get_context_window())
+            .set_request_params(self.get_request_params().clone())
+            .set_custom_headers(self.get_custom_headers().clone())
+            .set_pricing(self.try_get_pricing().cloned());
+        profile
+    }
+
+    /// Collects every non-empty secret string (`api_key` and sensitive `custom_headers` values) for SSE error scrubbing.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<String>` - List of secret substrings that must be scrubbed from outbound diagnostics.
+    #[must_use]
+    pub fn collect_sensitive_values(&self) -> Vec<String> {
+        let mut secrets: Vec<String> = Vec::new();
+        let raw_key: &str = self.get_api_key().trim();
+        if !raw_key.is_empty() {
+            secrets.push(raw_key.to_string());
+        }
+        for (hk, hv) in self.get_custom_headers().iter() {
+            let trimmed_val: &str = hv.trim();
+            if is_sensitive_header_key(hk.as_str()) && !trimmed_val.is_empty() {
+                secrets.push(trimmed_val.to_string());
+            }
+        }
+        secrets
+    }
+
+    /// Overwrites `api_key`, `base_url`, and every `custom_headers` entry in place using volatile writes.
+    pub fn zeroize_in_place(&mut self) {
+        let Self {
+            api_key,
+            base_url,
+            custom_headers,
+            ..
+        } = self;
+        zeroize_string(api_key);
+        zeroize_string(base_url);
+        zeroize_map(custom_headers);
+    }
+}
+
+/// Redacting [`Debug`] formatting for [`EncryptedEphemeralModelEnvelope`] masking nonce, ciphertext, and authentication tag bytes.
+impl Debug for EncryptedEphemeralModelEnvelope {
+    /// Formats envelope metadata while masking cryptographic material with `"[REDACTED]"`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut Formatter<'_>` - Target formatter instance.
+    ///
+    /// # Returns
+    ///
+    /// - `fmt::Result` - Formatting outcome.
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        let Self {
+            version,
+            lease_id,
+            ttl_secs,
+            ..
+        } = self;
+        formatter
+            .debug_struct(DBG_STRUCT_ENCRYPTED_ENVELOPE)
+            .field(DBG_FIELD_VERSION, version)
+            .field(DBG_FIELD_LEASE_ID, lease_id)
+            .field(DBG_FIELD_TTL_SECS, ttl_secs)
+            .field(DBG_FIELD_PAYLOAD, &SECRET_REDACTED_PLACEHOLDER)
+            .finish()
+    }
+}
+
+/// Authenticated Encrypt-then-MAC (`ChaCha20` + `HMAC-SHA256`) construction and decryption for [`EncryptedEphemeralModelEnvelope`].
+impl EncryptedEphemeralModelEnvelope {
+    /// Encrypts `payload` for a paired remote host using `auth_token`, binding `version`, `lease_id`, `thread_id`, and `nonce` into the MAC.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Non-empty shared bridge authentication token.
+    /// - `&str` - Bound conversation thread identifier.
+    /// - `String` - Unique ephemeral lease identifier.
+    /// - `u64` - Requested lease lifetime in seconds (`0` defaults to `120`; clamped to `10..=600`).
+    /// - `[u8; 12]` - Fresh 96-bit ChaCha20 nonce.
+    /// - `&EphemeralModelForwardPayload` - Ephemeral model credentials to encrypt.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Self, String>` - Sealed AEAD envelope or error when authentication or serialization fails.
+    pub fn encrypt_for_remote(
+        auth_token: &str,
+        thread_id: &str,
+        lease_id: String,
+        ttl_secs: u64,
+        nonce: [u8; 12],
+        payload: &EphemeralModelForwardPayload,
+    ) -> Result<Self, String> {
+        if auth_token.trim().is_empty() {
+            return Err(ERR_EPHEMERAL_AUTH_REQUIRED.to_string());
+        }
+        let clean_lease: String = lease_id.trim().to_string();
+        if clean_lease.is_empty() {
+            return Err(ERR_EPHEMERAL_EMPTY_LEASE_ID.to_string());
+        }
+        let effective_ttl: u64 = clamp_ephemeral_ttl(ttl_secs);
+        let mut plaintext: Vec<u8> = to_vec(payload)
+            .map_err(|err: Error| format!("encode ephemeral payload failed: {err}"))?;
+        let sealed_res: Result<(Vec<u8>, [u8; 32]), String> = encrypt_ephemeral_bytes(
+            auth_token,
+            EPHEMERAL_ENVELOPE_VERSION,
+            thread_id,
+            clean_lease.as_str(),
+            nonce,
+            &plaintext,
+        );
+        zeroize_bytes(&mut plaintext);
+        let (ciphertext, tag): (Vec<u8>, [u8; 32]) = sealed_res?;
+        Ok(Self::new(
+            EPHEMERAL_ENVELOPE_VERSION,
+            clean_lease,
+            effective_ttl,
+            encode_base64url(&nonce),
+            encode_base64url(&ciphertext),
+            encode_base64url(&tag),
+        ))
+    }
+
+    /// Verifies the HMAC-SHA256 tag in constant time with `(version, lease_id, thread_id, nonce)` AAD and decrypts the ephemeral payload, zeroizing the intermediate plaintext buffer before returning.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Non-empty shared bridge authentication token.
+    /// - `&str` - Bound conversation thread identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<EphemeralModelForwardPayload, String>` - Verified decrypted payload or authentication/decode error.
+    pub fn decrypt_from_remote(
+        &self,
+        auth_token: &str,
+        thread_id: &str,
+    ) -> Result<EphemeralModelForwardPayload, String> {
+        if auth_token.trim().is_empty() {
+            return Err(ERR_EPHEMERAL_AUTH_REQUIRED.to_string());
+        }
+        if self.get_version() != EPHEMERAL_ENVELOPE_VERSION {
+            return Err(ERR_EPHEMERAL_UNSUPPORTED_VERSION.to_string());
+        }
+        let nonce_vec: Vec<u8> = decode_base64url(self.get_nonce_b64().as_str())?;
+        if nonce_vec.len() != CHACHA20_NONCE_LEN {
+            return Err(ERR_EPHEMERAL_INVALID_NONCE.to_string());
+        }
+        let mut nonce: [u8; 12] = [0_u8; 12];
+        nonce.copy_from_slice(&nonce_vec);
+        let tag_vec: Vec<u8> = decode_base64url(self.get_tag_b64().as_str())?;
+        if tag_vec.len() != SHA256_DIGEST_LEN {
+            return Err(ERR_EPHEMERAL_INVALID_TAG.to_string());
+        }
+        let mut tag: [u8; 32] = [0_u8; 32];
+        tag.copy_from_slice(&tag_vec);
+        let ciphertext: Vec<u8> = decode_base64url(self.get_ciphertext_b64().as_str())?;
+        let mut plaintext: Vec<u8> = decrypt_ephemeral_bytes(
+            auth_token,
+            self.get_version(),
+            thread_id,
+            self.get_lease_id().as_str(),
+            nonce,
+            &ciphertext,
+            &tag,
+        )?;
+        let parsed: Result<EphemeralModelForwardPayload, String> =
+            from_slice::<EphemeralModelForwardPayload>(&plaintext)
+                .map_err(|err: Error| format!("decode ephemeral payload failed: {err}"));
+        zeroize_bytes(&mut plaintext);
+        parsed
+    }
+}
+
+/// Redacting [`Debug`] formatting for [`RemoteChatModelSelection`].
+impl Debug for RemoteChatModelSelection {
+    /// Formats the remote model selection variant without exposing encrypted envelope material.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut Formatter<'_>` - Target formatter instance.
+    ///
+    /// # Returns
+    ///
+    /// - `fmt::Result` - Formatting outcome.
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::RemoteDefault => formatter.write_str(DBG_VARIANT_REMOTE_DEFAULT),
+            Self::RemoteProfile { profile_id } => formatter
+                .debug_struct(DBG_VARIANT_REMOTE_PROFILE)
+                .field(DBG_FIELD_PROFILE_ID, profile_id)
+                .finish(),
+            Self::EphemeralForwarded { envelope } => formatter
+                .debug_struct(DBG_VARIANT_EPHEMERAL_FORWARDED)
+                .field(DBG_FIELD_ENVELOPE, envelope)
+                .finish(),
         }
     }
 }

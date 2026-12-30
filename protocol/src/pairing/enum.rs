@@ -44,6 +44,13 @@ pub enum RemoteStreamEvent {
     SubagentStarted(SubagentLifecycleEvent),
     /// Live notification emitted when a remote harness subagent finishes executing.
     SubagentFinished(SubagentLifecycleEvent),
+    /// Live nested streaming event emitted by a remote subagent identified by `agent_id`.
+    SubagentEvent {
+        /// Deterministic subagent identifier routing this live stream event to the child session.
+        agent_id: String,
+        /// Inner wire-serializable streaming event emitted by the remote child subagent turn.
+        event: Box<RemoteStreamEvent>,
+    },
     /// Terminal completion payload carrying either the finalized [`LlmAgentTurnResult`] or an error string.
     Completed(Box<Result<LlmAgentTurnResult, String>>),
 }
@@ -59,4 +66,39 @@ pub enum EuvAgentQrProtocol {
     FullConfigSyncInline(Box<FullConfigTransferEnvelope>),
     /// Distributed multi-agent signaling network invitation (`euv-agent://signal?...` or `XXXX-XXXX` join code).
     DistributedSignalInvite(SignalInviteQrPayload),
+}
+
+/// Model selection directive carried on [`RemoteChatStreamRequest`] controlling which provider runs a remote turn.
+#[derive(Clone, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum RemoteChatModelSelection {
+    /// Execute the turn using the host PC's currently active model profile.
+    #[default]
+    RemoteDefault,
+    /// Execute the turn using a specific configured model profile residing on the host PC.
+    RemoteProfile {
+        /// Identifier of the configured profile on the remote host PC.
+        profile_id: String,
+    },
+    /// Execute the turn using an authenticated encrypted RAM-only ephemeral model forwarded by the client.
+    EphemeralForwarded {
+        /// AEAD-protected ephemeral model credentials bound to the bridge token, lease ID, and thread ID.
+        envelope: EncryptedEphemeralModelEnvelope,
+    },
+}
+
+/// Origin binding a conversation thread's selected model either to a local profile or to a paired remote PC's profile.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ThreadModelSource {
+    /// Resolve the thread's model strictly from this device's local model configuration.
+    #[default]
+    Local,
+    /// Resolve the thread's model from a paired remote PC's advertised sanitized catalog.
+    Remote {
+        /// Stable paired PC device identifier.
+        pc_id: String,
+        /// Remote host profile identifier within that PC's model catalog.
+        profile_id: String,
+    },
 }

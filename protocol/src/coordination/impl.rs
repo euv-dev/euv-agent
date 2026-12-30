@@ -1151,6 +1151,9 @@ impl HandoverReport {
             if parsed.get_agent_name().trim().is_empty() {
                 let _: &mut Self = parsed.set_agent_name(agent_name.to_string());
             }
+            if parsed.get_full_output_markdown().trim().is_empty() {
+                let _: &mut Self = parsed.set_full_output_markdown(trimmed.to_string());
+            }
             return parsed.sanitized();
         }
         let lower: String = trimmed.to_ascii_lowercase();
@@ -1162,13 +1165,30 @@ impl HandoverReport {
             HandoverStatus::Completed
         };
         let distilled: String = normalize_single_line(trimmed, HANDOVER_SUMMARY_MAX_CHARS);
-        Self::new(
+        let mut report: Self = Self::new(
             task_id.to_string(),
             agent_name.to_string(),
             status,
             distilled,
-        )
-        .sanitized()
+        );
+        let _: &mut Self = report.set_full_output_markdown(trimmed.to_string());
+        report.sanitized()
+    }
+
+    /// Returns the untruncated full child Markdown when available, falling back to `body` then `summary`.
+    ///
+    /// # Returns
+    ///
+    /// - `&str` - Best available untruncated child Markdown payload.
+    #[must_use]
+    pub fn effective_full_output(&self) -> &str {
+        if !self.get_full_output_markdown().is_empty() {
+            self.get_full_output_markdown().as_str()
+        } else if !self.get_body().is_empty() {
+            self.get_body().as_str()
+        } else {
+            self.get_summary().as_str()
+        }
     }
 
     /// Returns the optional persisted transcript reference string when attached.
@@ -1255,6 +1275,7 @@ impl HandoverReport {
         );
         let _: &mut Self = report
             .set_body(body)
+            .set_full_output_markdown(raw_output.trim().to_string())
             .set_truncated(truncated)
             .set_transcript_ref(transcript_ref);
         report.sanitized()

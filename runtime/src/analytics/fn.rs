@@ -80,6 +80,12 @@ pub(crate) fn save_analytics_events(
     path: &Path,
     events: &[SessionUsageEvent],
 ) -> Result<(), String> {
+    if path
+        .to_string_lossy()
+        .contains(ANALYTICS_VIRTUAL_MEMORY_PREFIX)
+    {
+        return Ok(());
+    }
     let json_text: String = to_string_pretty(events)
         .map_err(|err: Error| format!("serialize analytics events failed: {err}"))?;
     write_file_atomically(path, json_text.as_bytes(), None, true)

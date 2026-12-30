@@ -67,3 +67,19 @@ pub enum TopologyNodeStatus {
     /// One or more calls for this node failed, were cancelled, or the worker was killed.
     Failed,
 }
+
+/// Filter category selected in the detached Calls Inspector drawer segmented control.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub enum ChatCallsInspectorFilter {
+    /// Display every merged live and persisted execution record.
+    #[default]
+    All,
+    /// Display workspace, plugin, and client-control tool calls.
+    Tools,
+    /// Display MCP server tool calls.
+    Mcp,
+    /// Display progressive skill loads.
+    Skills,
+    /// Display only failed or cancelled execution records.
+    Errors,
+}

@@ -82,7 +82,11 @@ pub(crate) fn load_a2a_peer_store(path: &Path) -> A2aPeerStore {
 pub(crate) fn save_a2a_peer_store(path: &Path, store: &A2aPeerStore) -> Result<(), String> {
     let json_text: String = to_string_pretty(store)
         .map_err(|err: Error| format!("serialize A2A peer store failed: {err}"))?;
-    atomic_write_text_file(path, &json_text)
+    #[cfg(unix)]
+    let mode_opt: Option<u32> = Some(SECRETS_UNIX_FILE_MODE);
+    #[cfg(not(unix))]
+    let mode_opt: Option<u32> = None;
+    write_file_atomically(path, json_text.as_bytes(), mode_opt, true)
 }
 
 /// WebAssembly no-op stub for `save_a2a_peer_store`.

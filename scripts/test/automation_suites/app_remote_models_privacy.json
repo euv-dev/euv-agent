@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "suite": "app_remote_models_privacy",
+  "description": "App remote/local model picker categorization, cache/refresh semantics, and host UI/disk privacy isolation.",
+  "lanes": [
+    {
+      "id": "app-model-picker-remote-local",
+      "kind": "cargo_lib_test",
+      "package": "euv-agent-app",
+      "filters": ["tests::model_picker_remote_local::"],
+      "phase": "parallel",
+      "modes": ["gate", "ci", "full"],
+      "timeout_sec": 240,
+      "min_tests": 1,
+      "requires_guest_wasm": false
+    },
+    {
+      "id": "app-ephemeral-remote-ui-privacy",
+      "kind": "cargo_lib_test",
+      "package": "euv-agent-app",
+      "filters": ["tests::ephemeral_remote_ui_privacy::"],
+      "phase": "parallel",
+      "modes": ["gate", "ci", "full"],
+      "timeout_sec": 240,
+      "min_tests": 1,
+      "requires_guest_wasm": false
+    },
+    {
+      "id": "app-privacy-live-sync",
+      "kind": "cargo_lib_test",
+      "package": "euv-agent-app",
+      "filters": ["tests::privacy_export::", "tests::live_sync_qr_isolation::"],
+      "phase": "parallel",
+      "modes": ["ci", "full"],
+      "timeout_sec": 240,
+      "min_tests": 1,
+      "requires_guest_wasm": false
+    }
+  ]
+}

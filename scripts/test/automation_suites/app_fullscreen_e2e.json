@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "suite": "app_fullscreen_e2e",
+  "description": "Fullscreen real pointer close, Escape exit, parking host, modal lifecycle, and serial perf budgets.",
+  "lanes": [
+    {
+      "id": "app-fullscreen-e2e",
+      "kind": "cargo_lib_test",
+      "package": "euv-agent-app",
+      "filters": ["tests::fullscreen_e2e::"],
+      "phase": "parallel",
+      "modes": ["gate", "ci", "full"],
+      "timeout_sec": 240,
+      "min_tests": 1,
+      "requires_guest_wasm": false
+    },
+    {
+      "id": "app-overlay-layering",
+      "kind": "cargo_lib_test",
+      "package": "euv-agent-app",
+      "filters": ["tests::overlay_layering::"],
+      "phase": "parallel",
+      "modes": ["ci", "full"],
+      "timeout_sec": 240,
+      "min_tests": 1,
+      "requires_guest_wasm": false
+    },
+    {
+      "id": "app-perf-serial-budgets",
+      "kind": "cargo_lib_test",
+      "package": "euv-agent-app",
+      "filters": ["tests::perf::"],
+      "phase": "serial",
+      "modes": ["full"],
+      "timeout_sec": 300,
+      "min_tests": 1,
+      "requires_guest_wasm": false
+    }
+  ]
+}

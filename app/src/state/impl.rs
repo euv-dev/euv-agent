@@ -469,7 +469,9 @@ impl AgentClientState {
         };
         let has_user_home: bool = user_home.is_some();
         let initial_bundle_mode: PermissionMode = initial_bundle.get_permission_mode();
-        let effective_boot_mode: PermissionMode = if has_user_home && config_loaded_from_disk {
+        let effective_boot_mode: PermissionMode = if mode.is_yolo() {
+            mode
+        } else if has_user_home && config_loaded_from_disk {
             initial_bundle_mode
         } else {
             mode
@@ -902,7 +904,7 @@ impl AgentClientState {
         let initial_updater_dir: PathBuf =
             resolve_agent_updates_dir(Path::new(&initial_data_dir_display));
         let mut guest_cfg: GuestRuntimeConfig = GuestRuntimeConfig::default();
-        let _: &mut GuestRuntimeConfig = guest_cfg.set_auto_rollback(false);
+        let _: &mut GuestRuntimeConfig = guest_cfg.set_auto_rollback(true);
         let guest_hot_swap: GuestHotSwapManagerSlot = Rc::new(RefCell::new(
             GuestHotSwapManager::new(guest_cfg)
                 .with_persistence(GuestPersistenceStore::new(initial_updater_dir.clone())),
@@ -1286,6 +1288,8 @@ impl AgentClientState {
             deferred_startup_rx: Rc::new(RefCell::new(None)),
             session_isolations: Rc::new(RefCell::new(BTreeMap::new())),
             subagent_task_threads: Rc::new(RefCell::new(BTreeMap::new())),
+            #[cfg(not(target_arch = "wasm32"))]
+            subagent_live_txs: Rc::new(RefCell::new(BTreeMap::new())),
             default_boot_workspace: initial_boot_workspace,
             #[cfg(not(target_arch = "wasm32"))]
             workspace_tree_refresh_rx: Rc::new(RefCell::new(None)),
@@ -1314,6 +1318,15 @@ impl AgentClientState {
             #[cfg(not(target_arch = "wasm32"))]
             in_flight_async_compactions: Rc::new(RefCell::new(BTreeMap::new())),
             active_thread_model_profile_id: Signal::new(init_active_model_profile_id),
+            active_thread_model_source: Signal::new(ThreadModelSource::Local),
+            remote_model_cache: Rc::new(RefCell::new(RemoteModelCatalogCache::default())),
+            remote_model_catalog_entries: Signal::new(Vec::new()),
+            remote_model_catalog_loading: Signal::new(false),
+            remote_model_catalog_error: Signal::new(String::new()),
+            model_picker_search_query: Signal::new(String::new()),
+            active_ephemeral_lease: Signal::new(None),
+            #[cfg(not(target_arch = "wasm32"))]
+            remote_mirror_model_labels: Arc::new(RwLock::new(HashMap::new())),
             route_stack: Signal::new(Vec::new()),
             header_overflow_menu_open: Signal::new(false),
             history_context_menu: Signal::new(None),
@@ -1842,12 +1855,17 @@ impl AgentClientState {
             .set_session_total_tokens(self.get_session_total_tokens().get())
             .set_last_turn_elapsed_ms(self.get_last_turn_elapsed_ms().get())
             .set_last_context_tokens(self.get_last_context_tokens().get())
-            .set_workspace_path(Some(self.get_workspace_path().get_untracked()));
+            .set_workspace_path(Some(self.get_workspace_path().get_untracked()))
+            .set_model_source(self.get_active_thread_model_source().get_untracked());
         let Self {
             session_isolations, ..
         } = self;
-        let existing_prev: Option<ThreadSessionIsolation> =
-            session_isolations.borrow().get(&active_id).cloned();
+        let existing_prev: Option<ThreadSessionIsolation> = session_isolations
+            .try_borrow()
+            .ok()
+            .and_then(|map: Ref<'_, BTreeMap<String, ThreadSessionIsolation>>| {
+                map.get(&active_id).cloned()
+            });
         if let Some(prev) = existing_prev {
             let _: &mut ThreadSessionIsolation = iso
                 .set_model_profile_id(prev.try_get_model_profile_id().clone())
@@ -1855,11 +1873,87 @@ impl AgentClientState {
                 .set_prompt_snapshot(prev.try_get_prompt_snapshot().cloned())
                 .set_pending_prompt_refresh(prev.get_pending_prompt_refresh().clone());
         }
-        let _: Option<ThreadSessionIsolation> =
-            session_isolations.borrow_mut().insert(active_id, iso);
+        if let Ok(mut map) = session_isolations.try_borrow_mut() {
+            let _: Option<ThreadSessionIsolation> = map.insert(active_id, iso);
+        }
     }
 
-    /// Resolves the deterministic 3-tier effective configuration (`Tier 3 Per-Session > Tier 2 New-Session Defaults > Tier 1 Global Fallback`) for `thread_id`.
+    /// Builds a merged canonical [`ConversationThread`] overlaying in-memory [`ThreadSessionIsolation`] overrides onto the persisted thread for 3-tier [`SessionConfigResolver`] evaluation.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Conversation thread identifier.
+    /// - `&NewSessionDefaults` - Tier-2 new-session defaults used only when synthesizing an isolation-only view.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<ConversationThread>` - Canonical thread passed to [`SessionConfigResolver`].
+    #[must_use]
+    fn build_merged_conversation_thread_for_config(
+        &self,
+        thread_id: &str,
+        nsd: &NewSessionDefaults,
+    ) -> Option<ConversationThread> {
+        let threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
+        let thread_opt: Option<&AgentConversationThread> = threads
+            .iter()
+            .find(|t: &&AgentConversationThread| t.get_id().as_str() == thread_id);
+        let iso_opt: Option<ThreadSessionIsolation> = {
+            let Self {
+                session_isolations, ..
+            } = self;
+            session_isolations.try_borrow().ok().and_then(
+                |map: Ref<'_, BTreeMap<String, ThreadSessionIsolation>>| {
+                    map.get(thread_id).cloned()
+                },
+            )
+        };
+        let iso_ws: Option<String> = iso_opt
+            .as_ref()
+            .and_then(|i: &ThreadSessionIsolation| i.try_get_workspace_path().clone())
+            .filter(|s: &String| !s.trim().is_empty());
+        let iso_model: Option<String> = iso_opt
+            .as_ref()
+            .and_then(|i: &ThreadSessionIsolation| i.try_get_model_profile_id().clone())
+            .filter(|s: &String| !s.trim().is_empty());
+        let iso_output: Option<ChatOutputLevel> = iso_opt
+            .as_ref()
+            .and_then(|i: &ThreadSessionIsolation| i.try_get_output_level());
+        if let Some(thread) = thread_opt {
+            let mut conv: ConversationThread = app_thread_to_conversation_thread(thread);
+            if conv
+                .try_get_workspace_path()
+                .as_deref()
+                .is_none_or(|s: &str| s.trim().is_empty())
+            {
+                let _: &mut ConversationThread = conv.set_workspace_path(iso_ws);
+            }
+            if conv
+                .try_get_model_profile_id()
+                .as_deref()
+                .is_none_or(|s: &str| s.trim().is_empty())
+            {
+                let _: &mut ConversationThread = conv.set_model_profile_id(iso_model);
+            }
+            if conv.try_get_output_level().is_none() {
+                let _: &mut ConversationThread = conv.set_output_level(iso_output);
+            }
+            return Some(conv);
+        }
+        if iso_ws.is_some() || iso_model.is_some() || iso_output.is_some() {
+            let mut conv: ConversationThread = ConversationThread::default();
+            let _: &mut ConversationThread = conv
+                .set_id(thread_id.to_string())
+                .set_workspace_path(iso_ws)
+                .set_model_profile_id(iso_model)
+                .set_output_level(iso_output)
+                .set_execution_target(nsd.get_default_execution_target().clone());
+            return Some(conv);
+        }
+        None
+    }
+
+    /// Resolves the deterministic 3-tier effective configuration (`Tier 3 Per-Session > Tier 2 New-Session Defaults > Tier 1 Global Fallback`) for `thread_id` via [`SessionConfigResolver::resolve_effective_config`].
     ///
     /// # Arguments
     ///
@@ -1871,66 +1965,20 @@ impl AgentClientState {
     #[must_use]
     pub fn resolve_thread_effective_config(&self, thread_id: &str) -> ResolvedSessionConfig {
         let prefs: UserPreferences = self.get_user_preferences().get_untracked().sanitized();
+        let store: ModelConfigStore = self.get_model_store().get_untracked();
         let nsd: &NewSessionDefaults = prefs.get_new_session_defaults();
-        let threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
-        let thread_opt: Option<&AgentConversationThread> = threads
-            .iter()
-            .find(|t: &&AgentConversationThread| t.get_id().as_str() == thread_id);
-        let iso_opt: Option<ThreadSessionIsolation> = {
-            let Self {
-                session_isolations, ..
-            } = self;
-            session_isolations.borrow().get(thread_id).cloned()
-        };
-        let tier3_ws: Option<String> = thread_opt
-            .and_then(|t: &AgentConversationThread| t.try_get_workspace_path().clone())
-            .or_else(|| {
-                iso_opt
-                    .as_ref()
-                    .and_then(|i: &ThreadSessionIsolation| i.try_get_workspace_path().clone())
-            })
-            .filter(|s: &String| !s.trim().is_empty());
-        let tier2_ws: Option<String> = {
-            let raw: &str = nsd.get_default_workspace_path().trim();
-            if raw.is_empty() {
-                None
-            } else {
-                Some(raw.to_string())
-            }
-        };
-        let tier1_ws: String = self
-            .get_default_boot_workspace()
-            .to_string_lossy()
-            .into_owned();
-        let workspace_path: String = tier3_ws.or(tier2_ws).unwrap_or(tier1_ws);
-        let permission_mode: PermissionMode = thread_opt
-            .and_then(|t: &AgentConversationThread| t.try_get_permission_mode())
-            .unwrap_or_else(|| nsd.get_default_permission_mode());
-        let model_profile_id: String = self
-            .resolve_thread_model_profile(thread_id)
-            .map(|p: ModelProviderProfile| p.get_id().clone())
-            .unwrap_or_default();
-        let output_level: ChatOutputLevel = thread_opt
-            .and_then(|t: &AgentConversationThread| t.try_get_output_level())
-            .or_else(|| {
-                iso_opt
-                    .as_ref()
-                    .and_then(|i: &ThreadSessionIsolation| i.try_get_output_level())
-            })
-            .unwrap_or_else(|| prefs.get_output_level());
-        let execution_target: ThreadExecutionTarget = thread_opt
-            .map(|t: &AgentConversationThread| t.get_execution_target().clone())
-            .unwrap_or_else(|| nsd.get_default_execution_target().clone());
-        ResolvedSessionConfig {
-            workspace_path,
-            permission_mode,
-            model_profile_id,
-            output_level,
-            execution_target,
-        }
+        let merged_thread: Option<ConversationThread> =
+            self.build_merged_conversation_thread_for_config(thread_id, nsd);
+        SessionConfigResolver::resolve_effective_config(
+            merged_thread.as_ref(),
+            &prefs,
+            &store,
+            self.get_default_boot_workspace(),
+            nsd.get_default_permission_mode(),
+        )
     }
 
-    /// Resolves the validated effective [`ModelProviderProfile`] for `thread_id` following strict 3-tier fallback (`Tier 3 Per-Thread > Tier 2 NewSessionDefaults > Tier 1 Global Default > First Profile`).
+    /// Resolves the validated effective [`ModelProviderProfile`] for `thread_id` via [`SessionConfigResolver::resolve_model_profile`] following strict 3-tier fallback (`Tier 3 Per-Thread > Tier 2 NewSessionDefaults > Tier 1 Global Default > First Profile`).
     ///
     /// # Arguments
     ///
@@ -1942,51 +1990,54 @@ impl AgentClientState {
     #[must_use]
     pub fn resolve_thread_model_profile(&self, thread_id: &str) -> Option<ModelProviderProfile> {
         let store: ModelConfigStore = self.get_model_store().get_untracked();
-        let profiles: &[ModelProviderProfile] = store.get_profiles().as_slice();
-        if profiles.is_empty() {
-            return None;
-        }
-        let threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
-        let thread_opt: Option<&AgentConversationThread> = threads
-            .iter()
-            .find(|t: &&AgentConversationThread| t.get_id().as_str() == thread_id);
-        let iso_model: Option<String> = {
-            let Self {
-                session_isolations, ..
-            } = self;
-            session_isolations
-                .borrow()
-                .get(thread_id)
-                .and_then(|i: &ThreadSessionIsolation| i.try_get_model_profile_id().clone())
-                .filter(|s: &String| !s.trim().is_empty())
-        };
-        let tier3_model: Option<String> = thread_opt
-            .and_then(|t: &AgentConversationThread| t.try_get_model_profile_id().clone())
-            .filter(|s: &String| !s.trim().is_empty())
-            .or(iso_model);
-        if let Some(pid) = tier3_model
-            && let Some(found) = profiles
-                .iter()
-                .find(|p: &&ModelProviderProfile| p.get_id().eq_ignore_ascii_case(pid.trim()))
-        {
-            return Some(found.clone());
-        }
         let prefs: UserPreferences = self.get_user_preferences().get_untracked().sanitized();
-        let tier2_raw: &str = prefs
-            .get_new_session_defaults()
-            .get_default_model_profile_id()
-            .trim();
-        if !tier2_raw.is_empty()
-            && let Some(found) = profiles
-                .iter()
-                .find(|p: &&ModelProviderProfile| p.get_id().eq_ignore_ascii_case(tier2_raw))
-        {
-            return Some(found.clone());
-        }
-        store
-            .active_profile()
-            .cloned()
-            .or_else(|| profiles.first().cloned())
+        let nsd: &NewSessionDefaults = prefs.get_new_session_defaults();
+        let merged_thread: Option<ConversationThread> =
+            self.build_merged_conversation_thread_for_config(thread_id, nsd);
+        SessionConfigResolver::resolve_model_profile(merged_thread.as_ref(), &prefs, &store)
+    }
+
+    /// Builds a strictly sanitized [`CategorizedModelCatalog`] separating Local and Remote models with zero secrets via [`SessionConfigResolver::build_categorized_catalog`].
+    ///
+    /// # Returns
+    ///
+    /// - `CategorizedModelCatalog` - Secret-free local and remote model catalog for the active thread.
+    #[must_use]
+    pub fn categorized_model_catalog(&self) -> CategorizedModelCatalog {
+        let active_id: String = self.get_active_thread_id().get_untracked();
+        let store: ModelConfigStore = self.get_model_store().get_untracked();
+        let active_source: ThreadModelSource = self.resolve_thread_model_source(&active_id);
+        let active_profile_id: String = match &active_source {
+            ThreadModelSource::Local => self
+                .resolve_thread_model_profile(&active_id)
+                .map(|p: ModelProviderProfile| p.get_id().clone())
+                .unwrap_or_else(|| store.get_active_profile_id().clone()),
+            ThreadModelSource::Remote { profile_id, .. } => profile_id.clone(),
+        };
+        let active_target: ThreadExecutionTarget = self.thread_execution_target(&active_id);
+        let target_peer_id: Option<String> = match active_target {
+            ThreadExecutionTarget::RemotePc { pc_id, .. } => Some(pc_id),
+            ThreadExecutionTarget::Local => None,
+        };
+        let paired_pcs: Vec<PairedPcProfile> = self.get_paired_pcs().get_untracked();
+        let active_peer: Option<PairedPcProfile> =
+            target_peer_id.as_deref().and_then(|pid: &str| {
+                paired_pcs
+                    .iter()
+                    .find(|p: &&PairedPcProfile| p.get_id().as_str() == pid)
+                    .cloned()
+            });
+        let remote_entries: Vec<RemoteModelCatalogEntry> = active_peer
+            .as_ref()
+            .map(|p: &PairedPcProfile| self.cached_remote_models_for_peer(p.get_id()))
+            .unwrap_or_default();
+        SessionConfigResolver::build_categorized_catalog(
+            &store,
+            active_peer.as_ref(),
+            &remote_entries,
+            &active_source,
+            &active_profile_id,
+        )
     }
 
     /// Synchronizes foreground model UI signals (`active_model`, `selected_model_idx`, `active_thread_model_profile_id`, PC bridge, telemetry) for `thread_id` without mutating global [`ModelConfigStore::active_profile_id`].
@@ -2057,32 +2108,44 @@ impl AgentClientState {
             let Self {
                 session_isolations, ..
             } = self;
-            let mut map: RefMut<'_, BTreeMap<String, ThreadSessionIsolation>> =
-                session_isolations.borrow_mut();
+            let mut iso_guard_opt: Option<RefMut<'_, BTreeMap<String, ThreadSessionIsolation>>> =
+                session_isolations.try_borrow_mut().ok();
             for thread in threads.iter_mut() {
                 let tid: String = thread.get_id().clone();
                 if tid == active_id {
-                    let _: &mut AgentConversationThread =
-                        thread.set_model_profile_id(Some(chosen_id.clone()));
-                    let entry: &mut ThreadSessionIsolation = map.entry(tid).or_default();
-                    let _: &mut ThreadSessionIsolation =
-                        entry.set_model_profile_id(Some(chosen_id.clone()));
+                    let _: &mut AgentConversationThread = thread
+                        .set_model_profile_id(Some(chosen_id.clone()))
+                        .set_model_source(ThreadModelSource::Local);
+                    if let Some(map) = iso_guard_opt.as_mut() {
+                        let entry: &mut ThreadSessionIsolation = map.entry(tid).or_default();
+                        let _: &mut ThreadSessionIsolation = entry
+                            .set_model_profile_id(Some(chosen_id.clone()))
+                            .set_model_source(ThreadModelSource::Local);
+                    }
                 } else if thread.try_get_model_profile_id().is_none() && !prev_default_id.is_empty()
                 {
                     let _: &mut AgentConversationThread =
                         thread.set_model_profile_id(Some(prev_default_id.clone()));
-                    let entry: &mut ThreadSessionIsolation = map.entry(tid).or_default();
-                    if entry.try_get_model_profile_id().is_none() {
-                        let _: &mut ThreadSessionIsolation =
-                            entry.set_model_profile_id(Some(prev_default_id.clone()));
+                    if let Some(map) = iso_guard_opt.as_mut() {
+                        let entry: &mut ThreadSessionIsolation = map.entry(tid).or_default();
+                        if entry.try_get_model_profile_id().is_none() {
+                            let _: &mut ThreadSessionIsolation =
+                                entry.set_model_profile_id(Some(prev_default_id.clone()));
+                        }
                     }
                 }
             }
-            let active_entry: &mut ThreadSessionIsolation =
-                map.entry(active_id.clone()).or_default();
-            let _: &mut ThreadSessionIsolation =
-                active_entry.set_model_profile_id(Some(chosen_id.clone()));
+            if let Some(map) = iso_guard_opt.as_mut() {
+                let active_entry: &mut ThreadSessionIsolation =
+                    map.entry(active_id.clone()).or_default();
+                let _: &mut ThreadSessionIsolation = active_entry
+                    .set_model_profile_id(Some(chosen_id.clone()))
+                    .set_model_source(ThreadModelSource::Local);
+            }
         }
+        let _: bool = self
+            .get_active_thread_model_source()
+            .set_if_changed(ThreadModelSource::Local);
         let _: &mut ModelConfigStore = store.set_active_profile_id(chosen_id);
         let _: bool = self.get_model_store().set(store);
         let _: bool = self.get_threads().set(threads);
@@ -2098,6 +2161,180 @@ impl AgentClientState {
         self.recompute_pending_prompt_refresh_for_all_threads();
         self.persist_threads_store_debounced();
         true
+    }
+
+    /// Binds a remote host's advertised model profile strictly to the active conversation thread and persists `threads.json`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Paired remote PC identifier owning the model catalog.
+    /// - `&str` - Target remote model profile identifier (empty string selects the remote host default).
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the active thread's model source was updated.
+    pub fn select_thread_remote_model(&self, pc_id: &str, profile_id: &str) -> bool {
+        let clean_pc: String = pc_id.trim().to_string();
+        if clean_pc.is_empty() {
+            return false;
+        }
+        let clean_profile: String = profile_id.trim().to_string();
+        let next_source: ThreadModelSource = ThreadModelSource::Remote {
+            pc_id: clean_pc.clone(),
+            profile_id: clean_profile,
+        };
+        let active_id: String = self.get_active_thread_id().get_untracked();
+        let mut threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
+        {
+            let Self {
+                session_isolations, ..
+            } = self;
+            let mut iso_guard_opt: Option<RefMut<'_, BTreeMap<String, ThreadSessionIsolation>>> =
+                session_isolations.try_borrow_mut().ok();
+            for thread in threads.iter_mut() {
+                if thread.get_id().as_str() == active_id.as_str() {
+                    let _: &mut AgentConversationThread =
+                        thread.set_model_source(next_source.clone());
+                }
+            }
+            if let Some(map) = iso_guard_opt.as_mut() {
+                let active_entry: &mut ThreadSessionIsolation =
+                    map.entry(active_id.clone()).or_default();
+                let _: &mut ThreadSessionIsolation =
+                    active_entry.set_model_source(next_source.clone());
+            }
+        }
+        let _: bool = self.get_threads().set(threads);
+        let _: bool = self
+            .get_active_thread_model_source()
+            .set_if_changed(next_source);
+        self.revoke_ephemeral_lease_for_peer(&clean_pc);
+        self.sync_active_thread_model_signals(&active_id);
+        self.persist_threads_store_debounced();
+        true
+    }
+
+    /// Resolves the persisted [`ThreadModelSource`] (`Local` vs `Remote`) bound to `thread_id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Target conversation thread identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `ThreadModelSource` - Authoritative model source for `thread_id`.
+    #[must_use]
+    pub fn resolve_thread_model_source(&self, thread_id: &str) -> ThreadModelSource {
+        if self.get_active_thread_id().get_untracked().as_str() == thread_id {
+            return self.get_active_thread_model_source().get_untracked();
+        }
+        {
+            let Self {
+                session_isolations, ..
+            } = self;
+            if let Ok(map) = session_isolations.try_borrow()
+                && let Some(iso) = map.get(thread_id)
+            {
+                return iso.get_model_source().clone();
+            }
+        }
+        self.get_threads()
+            .get_untracked()
+            .iter()
+            .find(|t: &&AgentConversationThread| t.get_id().as_str() == thread_id)
+            .map(|t: &AgentConversationThread| t.get_model_source().clone())
+            .unwrap_or_default()
+    }
+
+    /// Builds the localized display label for a remote PC thread's active model (`Remote · <model>` vs `Local -> Remote · <model>`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Target paired remote PC identifier.
+    /// - `AppLocale` - Active UI locale for localized prefix templates.
+    /// - `&ThreadModelSource` - Active thread model origin.
+    /// - `&[RemoteModelCatalogEntry]` - Live remote model catalog entries for `pc_id`.
+    /// - `&[PairedPcProfile]` - Live paired PC profile snapshot.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Formatted concise model pill / banner label.
+    #[must_use]
+    pub fn format_remote_thread_model_label(
+        &self,
+        pc_id: &str,
+        loc: AppLocale,
+        model_source: &ThreadModelSource,
+        remote_entries: &[RemoteModelCatalogEntry],
+        paired_pcs: &[PairedPcProfile],
+    ) -> String {
+        match model_source {
+            ThreadModelSource::Remote {
+                pc_id: src_pc,
+                profile_id,
+            } if src_pc.as_str() == pc_id => {
+                let picked: Option<&RemoteModelCatalogEntry> = if !profile_id.trim().is_empty() {
+                    remote_entries
+                        .iter()
+                        .find(|e: &&RemoteModelCatalogEntry| {
+                            e.get_profile_id().as_str() == profile_id.as_str()
+                        })
+                        .or_else(|| {
+                            remote_entries
+                                .iter()
+                                .find(|e: &&RemoteModelCatalogEntry| e.get_is_active())
+                        })
+                        .or_else(|| remote_entries.first())
+                } else {
+                    remote_entries
+                        .iter()
+                        .find(|e: &&RemoteModelCatalogEntry| e.get_is_active())
+                        .or_else(|| remote_entries.first())
+                };
+                let model_name: String = if let Some(entry) = picked {
+                    let mid: &str = entry.get_model_id().trim();
+                    let dname: &str = entry.get_display_name().trim();
+                    if !mid.is_empty() {
+                        mid.to_string()
+                    } else {
+                        dname.to_string()
+                    }
+                } else {
+                    paired_pcs
+                        .iter()
+                        .find(|p: &&PairedPcProfile| p.get_id().as_str() == pc_id)
+                        .map(|p: &PairedPcProfile| p.get_model_label().trim().to_string())
+                        .filter(|s: &String| !s.is_empty())
+                        .unwrap_or_else(|| {
+                            t(loc, I18N_KEY_MODEL_PICKER_BADGE_HOST_ACTIVE).to_string()
+                        })
+                };
+                t_replace(
+                    loc,
+                    I18N_KEY_MODEL_PICKER_PILL_REMOTE,
+                    &[(I18N_PH_MODEL, model_name.as_str())],
+                )
+            }
+            _ => {
+                let active_id: String = self.get_active_thread_id().get_untracked();
+                let local_name: String = self
+                    .resolve_thread_model_profile(&active_id)
+                    .map(|p: ModelProviderProfile| {
+                        let mid: &str = p.get_model_id().trim();
+                        if !mid.is_empty() {
+                            mid.to_string()
+                        } else {
+                            p.get_name().clone()
+                        }
+                    })
+                    .unwrap_or_else(|| t(loc, I18N_KEY_STATE_MODEL_UNCONFIGURED).to_string());
+                t_replace(
+                    loc,
+                    I18N_KEY_MODEL_PICKER_PILL_LOCAL_FORWARD,
+                    &[(I18N_PH_MODEL, local_name.as_str())],
+                )
+            }
+        }
     }
 
     /// Resolves the local filesystem workspace path owned by `thread_opt` following strict 3-tier precedence (`Thread > NewSessionDefaults > BootFallback`).
@@ -2202,7 +2439,13 @@ impl AgentClientState {
             let Self {
                 session_isolations, ..
             } = self;
-            if let Some(existing) = session_isolations.borrow().get(thread_id).cloned() {
+            let existing_opt: Option<ThreadSessionIsolation> = session_isolations
+                .try_borrow()
+                .ok()
+                .and_then(|map: Ref<'_, BTreeMap<String, ThreadSessionIsolation>>| {
+                    map.get(thread_id).cloned()
+                });
+            if let Some(existing) = existing_opt {
                 existing
             } else {
                 let exec_mode: ChatExecutionMode = thread_opt
@@ -2227,13 +2470,29 @@ impl AgentClientState {
                 };
                 let model_opt: Option<String> = thread_opt
                     .and_then(|t: &AgentConversationThread| t.try_get_model_profile_id().clone());
+                let model_source: ThreadModelSource = thread_opt
+                    .map(|t: &AgentConversationThread| t.get_model_source().clone())
+                    .unwrap_or_else(|| {
+                        match thread_opt.map(AgentConversationThread::get_execution_target) {
+                            Some(ThreadExecutionTarget::RemotePc { pc_id, .. }) => {
+                                ThreadModelSource::Remote {
+                                    pc_id: pc_id.clone(),
+                                    profile_id: String::new(),
+                                }
+                            }
+                            _ => ThreadModelSource::Local,
+                        }
+                    });
                 let out_lvl_opt: Option<ChatOutputLevel> =
                     thread_opt.and_then(|t: &AgentConversationThread| t.try_get_output_level());
                 let prompt_snap_opt: Option<FrozenPromptSnapshot> = thread_opt
                     .and_then(|t: &AgentConversationThread| t.try_get_prompt_snapshot().cloned());
+                let perm_mode: PermissionMode = thread_opt
+                    .and_then(|t: &AgentConversationThread| t.try_get_permission_mode())
+                    .unwrap_or_else(|| self.get_permission_policy().get_untracked().get_mode());
                 let mut fresh: ThreadSessionIsolation = ThreadSessionIsolation::default();
                 let _: &mut ThreadSessionIsolation = fresh
-                    .set_permission_mode(self.get_permission_policy().get_untracked().get_mode())
+                    .set_permission_mode(perm_mode)
                     .set_chat_execution_mode(exec_mode)
                     .set_swarm_board_active(false)
                     .set_swarm_board_snapshot(SwarmBoardSnapshot::default())
@@ -2246,12 +2505,14 @@ impl AgentClientState {
                     .set_last_context_tokens(0)
                     .set_workspace_path(ws_opt)
                     .set_model_profile_id(model_opt)
+                    .set_model_source(model_source)
                     .set_output_level(out_lvl_opt)
                     .set_prompt_snapshot(prompt_snap_opt)
                     .set_pending_prompt_refresh(PendingPromptRefresh::default());
-                let _: Option<ThreadSessionIsolation> = session_isolations
-                    .borrow_mut()
-                    .insert(thread_id.to_string(), fresh.clone());
+                if let Ok(mut map) = session_isolations.try_borrow_mut() {
+                    let _: Option<ThreadSessionIsolation> =
+                        map.insert(thread_id.to_string(), fresh.clone());
+                }
                 fresh
             }
         };
@@ -2296,6 +2557,23 @@ impl AgentClientState {
         let _: bool = self
             .get_active_pending_prompt_refresh()
             .set_if_changed(restored.get_pending_prompt_refresh().clone());
+        let _: bool = self
+            .get_active_thread_model_source()
+            .set_if_changed(restored.get_model_source().clone());
+        let active_target: ThreadExecutionTarget = self.get_active_thread_target().get_untracked();
+        if let ThreadExecutionTarget::RemotePc { ref pc_id, .. } = active_target {
+            self.refresh_remote_models_for_peer(pc_id.as_str(), false);
+        } else {
+            let _: bool = self
+                .get_remote_model_catalog_entries()
+                .set_if_changed(Vec::new());
+            let _: bool = self
+                .get_remote_model_catalog_loading()
+                .set_if_changed(false);
+            let _: bool = self
+                .get_remote_model_catalog_error()
+                .set_if_changed(String::new());
+        }
         self.sync_active_thread_model_signals(thread_id);
     }
 
@@ -2310,10 +2588,12 @@ impl AgentClientState {
             subagent_task_threads,
             ..
         } = self;
-        let _: Option<ThreadSessionIsolation> = session_isolations.borrow_mut().remove(thread_id);
-        subagent_task_threads
-            .borrow_mut()
-            .retain(|_: &String, owner: &mut String| owner.as_str() != thread_id);
+        if let Ok(mut map) = session_isolations.try_borrow_mut() {
+            let _: Option<ThreadSessionIsolation> = map.remove(thread_id);
+        }
+        if let Ok(mut tasks) = subagent_task_threads.try_borrow_mut() {
+            tasks.retain(|_: &String, owner: &mut String| owner.as_str() != thread_id);
+        }
     }
 
     /// Resolves the authoritative global local workspace [`PermissionMode`] applicable to `thread_id`.
@@ -2348,7 +2628,9 @@ impl AgentClientState {
             let Self {
                 session_isolations, ..
             } = self;
-            if let Some(iso) = session_isolations.borrow().get(thread_id) {
+            if let Ok(map) = session_isolations.try_borrow()
+                && let Some(iso) = map.get(thread_id)
+            {
                 return iso.get_chat_execution_mode().clone();
             }
         }
@@ -2379,15 +2661,16 @@ impl AgentClientState {
             let Self {
                 session_isolations, ..
             } = self;
-            let mut map: RefMut<'_, BTreeMap<String, ThreadSessionIsolation>> =
-                session_isolations.borrow_mut();
-            let entry: &mut ThreadSessionIsolation =
-                map.entry(thread_id.to_string()).or_insert_with(|| {
-                    let mut fresh: ThreadSessionIsolation = ThreadSessionIsolation::default();
-                    let _: &mut ThreadSessionIsolation = fresh.set_permission_mode(tier2_perm);
-                    fresh
-                });
-            let _: &mut ThreadSessionIsolation = entry.set_chat_execution_mode(next_mode.clone());
+            if let Ok(mut map) = session_isolations.try_borrow_mut() {
+                let entry: &mut ThreadSessionIsolation =
+                    map.entry(thread_id.to_string()).or_insert_with(|| {
+                        let mut fresh: ThreadSessionIsolation = ThreadSessionIsolation::default();
+                        let _: &mut ThreadSessionIsolation = fresh.set_permission_mode(tier2_perm);
+                        fresh
+                    });
+                let _: &mut ThreadSessionIsolation =
+                    entry.set_chat_execution_mode(next_mode.clone());
+            }
         }
         let mut threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
         if let Some(entry) = threads
@@ -2524,6 +2807,10 @@ impl AgentClientState {
                     if entry.try_get_model_profile_id() != &iso_model {
                         let _: &mut AgentConversationThread = entry.set_model_profile_id(iso_model);
                     }
+                    if entry.get_model_source() != iso.get_model_source() {
+                        let _: &mut AgentConversationThread =
+                            entry.set_model_source(iso.get_model_source().clone());
+                    }
                 }
             }
             if !entry.get_execution_target().is_remote() && entry.try_get_workspace_path().is_none()
@@ -2598,6 +2885,31 @@ impl AgentClientState {
             Vec::new(),
             Vec::new(),
         );
+        let init_model_source: ThreadModelSource = match &target {
+            ThreadExecutionTarget::Local => ThreadModelSource::Local,
+            ThreadExecutionTarget::RemotePc { pc_id, .. } => {
+                let cached_active: String = {
+                    let Self {
+                        remote_model_cache, ..
+                    } = self;
+                    remote_model_cache
+                        .try_borrow()
+                        .ok()
+                        .and_then(|cache: Ref<'_, RemoteModelCatalogCache>| {
+                            cache
+                                .get(pc_id.as_str())
+                                .map(|resp: &RemoteModelCatalogResponse| {
+                                    resp.get_active_profile_id().clone()
+                                })
+                        })
+                        .unwrap_or_default()
+                };
+                ThreadModelSource::Remote {
+                    pc_id: pc_id.clone(),
+                    profile_id: cached_active,
+                }
+            }
+        };
         let _: &mut AgentConversationThread = new_thread
             .set_created_at(now_ts)
             .set_execution_target(target.clone())
@@ -2606,6 +2918,7 @@ impl AgentClientState {
             .set_composer_draft(String::new())
             .set_workspace_path(Some(default_ws_str.clone()))
             .set_model_profile_id(default_model_override)
+            .set_model_source(init_model_source)
             .set_output_level(Some(nsd.get_default_output_level()));
         let mut threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
         threads.insert(0, new_thread.clone());
@@ -3083,8 +3396,8 @@ impl AgentClientState {
     ///
     /// - `bool` - `true` when Back was consumed by dismissing an overlay or popping a route; `false` at Chat root (eligible for double-back exit).
     pub fn handle_system_back_step(&self) -> bool {
-        if EuvOverlayStack::has_fullscreen() {
-            let _: usize = EuvOverlayStack::dismiss_fullscreen();
+        if EuvOverlayStack::has_fullscreen() || EuvFullscreenContext::is_active() {
+            let _: usize = EuvFullscreenContext::sync_external_exit();
             return true;
         }
         if self.get_history_context_menu().get_untracked().is_some() {
@@ -3417,6 +3730,30 @@ impl AgentClientState {
         let _: bool = self.get_expanded_thread_subtrees().set(expanded);
     }
 
+    /// Expands every conversation thread in the sidebar that currently owns at least one child sub-session.
+    pub fn expand_all_thread_subtrees(&self) {
+        let threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
+        let known_ids: BTreeSet<String> = threads
+            .iter()
+            .map(|t: &AgentConversationThread| t.get_id().clone())
+            .collect();
+        let mut all_parents: BTreeSet<String> = BTreeSet::new();
+        for thread in threads.iter() {
+            if let Some(pid) = thread.try_get_parent_thread_id()
+                && known_ids.contains(pid.as_str())
+                && pid.as_str() != thread.get_id().as_str()
+            {
+                let _: bool = all_parents.insert(pid.clone());
+            }
+        }
+        let _: bool = self.get_expanded_thread_subtrees().set(all_parents);
+    }
+
+    /// Collapses every expanded conversation sub-session subtree in the sidebar back to root rows.
+    pub fn collapse_all_thread_subtrees(&self) {
+        let _: bool = self.get_expanded_thread_subtrees().set(BTreeSet::new());
+    }
+
     /// Expands every ancestor thread along the recursive parent chain of `thread_id` so nested subagents remain visible in the sidebar tree.
     ///
     /// # Arguments
@@ -3452,6 +3789,597 @@ impl AgentClientState {
         if changed {
             let _: bool = self.get_expanded_thread_subtrees().set(expanded);
         }
+    }
+
+    /// Ensures a live [`ActiveThreadRun`] entry exists for a running child sub-agent thread so switching into it displays live streaming text, reasoning, tool calls, Stop controls, and elapsed timer ticks.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Child conversation thread identifier.
+    /// - `&str` - Display author label for the child sub-agent (e.g. `"@planner"`).
+    /// - `&str` - Model identifier executing the child sub-agent turn.
+    fn ensure_child_subagent_live_run(&self, child_tid: &str, author: &str, model_id: &str) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let already_running: bool = {
+                let Self {
+                    active_thread_runs, ..
+                } = self;
+                active_thread_runs.borrow().contains_key(child_tid)
+            };
+            if already_running {
+                return;
+            }
+            let (tx, rx): (Sender<LlmStreamEvent>, Receiver<LlmStreamEvent>) = channel();
+            let cancel_flag: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+            let active_gen: u64 = self.get_active_llm_generation().get();
+            let effective_author: String = if author.trim().is_empty() {
+                CHAT_AUTHOR_CLIENT.to_string()
+            } else {
+                author.trim().to_string()
+            };
+            let effective_model: String = if model_id.trim().is_empty() {
+                self.resolve_thread_model_profile(child_tid)
+                    .map(|p: ModelProviderProfile| p.get_model_id().clone())
+                    .unwrap_or_else(|| self.get_active_model().get_untracked())
+            } else {
+                model_id.trim().to_string()
+            };
+            let new_run: ActiveThreadRun = ActiveThreadRun {
+                generation: active_gen,
+                rx,
+                cancel_flag,
+                started_at: Instant::now(),
+                streaming_author: effective_author.clone(),
+                streaming_text: String::new(),
+                streaming_reasoning: String::new(),
+                live_call_records: Vec::new(),
+                streaming_dynamic_blocks: Vec::new(),
+                live_timeline: Vec::new(),
+                client_control_rx: None,
+                queued_prompts: Vec::new(),
+                active_tool_hint: effective_author.clone(),
+                provider_name: LOG_SRC_SWARM.to_string(),
+                model_id: effective_model,
+                voice_call_bound: false,
+                last_checkpoint_convo: Vec::new(),
+            };
+            {
+                let Self {
+                    active_thread_runs,
+                    subagent_live_txs,
+                    ..
+                } = self;
+                let _: Option<ActiveThreadRun> = active_thread_runs
+                    .borrow_mut()
+                    .insert(child_tid.to_string(), new_run);
+                let _: Option<Sender<LlmStreamEvent>> = subagent_live_txs
+                    .borrow_mut()
+                    .insert(child_tid.to_string(), tx);
+            }
+            if self.get_active_thread_id().get_untracked().as_str() == child_tid {
+                self.hydrate_active_thread_live_signals(child_tid);
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _: (&str, &str, &str) = (child_tid, author, model_id);
+        }
+    }
+
+    /// Resolves the child conversation thread identifier matching a sub-agent task or roster identifier.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Sub-agent `agent_id`, `task_id`, or roster name.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<String>` - Matching child thread identifier when found.
+    #[must_use]
+    fn resolve_subagent_child_thread_id(&self, agent_id: &str) -> Option<String> {
+        let clean: &str = agent_id.trim();
+        if clean.is_empty() {
+            return None;
+        }
+        let clean_name: &str = clean.trim_start_matches('@');
+        let threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
+        threads
+            .iter()
+            .rev()
+            .find(|t: &&AgentConversationThread| {
+                t.try_get_subagent_task_id().as_deref() == Some(clean)
+            })
+            .or_else(|| {
+                threads.iter().rev().find(|t: &&AgentConversationThread| {
+                    t.try_get_parent_thread_id().is_some()
+                        && t.try_get_subagent_name().as_deref() == Some(clean_name)
+                })
+            })
+            .map(|t: &AgentConversationThread| t.get_id().clone())
+    }
+
+    /// Applies one live nested [`LlmStreamEvent`] emitted by a running child sub-agent directly onto its child thread's [`ActiveThreadRun`], live sidebar status, and foreground streaming signals when viewed.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Owning root thread identifier (used if nested subagents spawn further children).
+    /// - `&str` - Sub-agent task or roster identifier routing the event.
+    /// - `LlmStreamEvent` - Incremental live event emitted by the child sub-agent.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the child run or foreground signals updated.
+    pub(crate) fn forward_subagent_stream_event(
+        &self,
+        root_thread_id: &str,
+        agent_id: &str,
+        event: LlmStreamEvent,
+    ) -> bool {
+        match event {
+            LlmStreamEvent::SubagentEvent {
+                agent_id: nested_id,
+                event: nested_ev,
+            } => self.forward_subagent_stream_event(root_thread_id, &nested_id, *nested_ev),
+            LlmStreamEvent::SubagentStarted(sub_ev) => {
+                let effective_root: String = if root_thread_id.is_empty() {
+                    self.get_active_thread_id().get_untracked()
+                } else {
+                    root_thread_id.to_string()
+                };
+                self.handle_subagent_lifecycle_event(&effective_root, false, &sub_ev);
+                true
+            }
+            LlmStreamEvent::SubagentFinished(sub_ev) => {
+                let effective_root: String = if root_thread_id.is_empty() {
+                    self.get_active_thread_id().get_untracked()
+                } else {
+                    root_thread_id.to_string()
+                };
+                self.handle_subagent_lifecycle_event(&effective_root, true, &sub_ev);
+                true
+            }
+            LlmStreamEvent::Completed(_) => false,
+            other => {
+                let Some(child_tid) = self.resolve_subagent_child_thread_id(agent_id) else {
+                    return false;
+                };
+                let child_author: String = self
+                    .get_threads()
+                    .get_untracked()
+                    .iter()
+                    .find(|t: &&AgentConversationThread| t.get_id().as_str() == child_tid.as_str())
+                    .and_then(|t: &AgentConversationThread| t.try_get_subagent_name().clone())
+                    .map(|name: String| format!("@{}", name.trim_start_matches('@')))
+                    .unwrap_or_else(|| format!("@{}", agent_id.trim_start_matches('@')));
+                self.ensure_child_subagent_live_run(&child_tid, &child_author, "");
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    let mut call_to_upsert: Option<AgentCallRecord> = None;
+                    let mut updated_hint: Option<(String, u64)> = None;
+                    let mut fg_snap: Option<ActiveThreadLiveSnapshot> = None;
+                    let is_foreground: bool =
+                        self.get_active_thread_id().get_untracked().as_str() == child_tid.as_str();
+                    {
+                        let Self {
+                            active_thread_runs, ..
+                        } = self;
+                        let mut runs_map: RefMut<'_, BTreeMap<String, ActiveThreadRun>> =
+                            active_thread_runs.borrow_mut();
+                        if let Some(run) = runs_map.get_mut(&child_tid) {
+                            match other {
+                                LlmStreamEvent::Delta(chunk) => {
+                                    run.get_mut_streaming_text().push_str(&chunk);
+                                    push_timeline_text_delta(run.get_mut_live_timeline(), &chunk);
+                                    let hint: String =
+                                        self.t_state(I18N_KEY_STATE_RUN_HINT_STREAMING);
+                                    let _: &mut ActiveThreadRun = run.set_active_tool_hint(hint);
+                                }
+                                LlmStreamEvent::ReasoningDelta(chunk) => {
+                                    run.get_mut_streaming_reasoning().push_str(&chunk);
+                                    push_timeline_reasoning_delta(
+                                        run.get_mut_live_timeline(),
+                                        &chunk,
+                                    );
+                                    if run.get_streaming_text().is_empty() {
+                                        let hint: String =
+                                            self.t_state(I18N_KEY_STATE_RUN_HINT_THINKING);
+                                        let _: &mut ActiveThreadRun =
+                                            run.set_active_tool_hint(hint);
+                                    }
+                                }
+                                LlmStreamEvent::ToolStarted(tool_name) => {
+                                    let _: &mut ActiveThreadRun =
+                                        run.set_active_tool_hint(tool_name);
+                                }
+                                LlmStreamEvent::CallStarted(record) => {
+                                    let _: &mut ActiveThreadRun =
+                                        run.set_active_tool_hint(record.display_target());
+                                    push_timeline_call(
+                                        run.get_mut_live_timeline(),
+                                        record.get_id(),
+                                    );
+                                    upsert_call_record_in_vec(
+                                        run.get_mut_live_call_records(),
+                                        record.clone(),
+                                    );
+                                    call_to_upsert = Some(record);
+                                }
+                                LlmStreamEvent::CallFinished(record) => {
+                                    push_timeline_call(
+                                        run.get_mut_live_timeline(),
+                                        record.get_id(),
+                                    );
+                                    upsert_call_record_in_vec(
+                                        run.get_mut_live_call_records(),
+                                        record.clone(),
+                                    );
+                                    call_to_upsert = Some(record);
+                                }
+                                LlmStreamEvent::DynamicUiMounted(block) => {
+                                    if !run.get_streaming_dynamic_blocks().contains(&block) {
+                                        let blk_idx: usize =
+                                            run.get_streaming_dynamic_blocks().len();
+                                        run.get_mut_streaming_dynamic_blocks().push(block);
+                                        push_timeline_dynamic_block(
+                                            run.get_mut_live_timeline(),
+                                            blk_idx,
+                                        );
+                                    }
+                                }
+                                LlmStreamEvent::TurnCheckpoint(cp_convo) => {
+                                    let _: &mut ActiveThreadRun =
+                                        run.set_last_checkpoint_convo(cp_convo);
+                                }
+                                LlmStreamEvent::CharterUpdated(_)
+                                | LlmStreamEvent::MetricsUpdated(_)
+                                | LlmStreamEvent::PromptEpochRefreshed(_)
+                                | LlmStreamEvent::SubagentStarted(_)
+                                | LlmStreamEvent::SubagentFinished(_)
+                                | LlmStreamEvent::SubagentEvent { .. }
+                                | LlmStreamEvent::Completed(_) => {}
+                            }
+                            updated_hint = Some((
+                                run.get_active_tool_hint().clone(),
+                                run.get_started_at().elapsed().as_secs(),
+                            ));
+                            if is_foreground {
+                                fg_snap = Some((
+                                    run.get_streaming_author().clone(),
+                                    run.get_streaming_text().clone(),
+                                    run.get_streaming_reasoning().clone(),
+                                    run.get_live_call_records().clone(),
+                                    run.get_queued_prompts().clone(),
+                                    run.get_streaming_dynamic_blocks().clone(),
+                                    run.get_live_timeline().clone(),
+                                ));
+                            }
+                        }
+                    }
+                    if let Some(rec) = call_to_upsert {
+                        self.upsert_call_record_for_thread(&child_tid, rec);
+                    }
+                    if let Some((hint, elapsed_secs)) = updated_hint {
+                        self.set_thread_run_state(
+                            &child_tid,
+                            ThreadSidebarRuntime::new(
+                                ThreadRunStatus::Running,
+                                elapsed_secs,
+                                0,
+                                hint,
+                            ),
+                        );
+                    }
+                    if let Some((
+                        author,
+                        text,
+                        reasoning,
+                        live_calls,
+                        queued,
+                        live_blocks,
+                        live_timeline,
+                    )) = fg_snap
+                    {
+                        let _: bool = self.get_composer_streaming().set_if_changed(true);
+                        let _: bool = self.get_streaming_msg_author().set_if_changed(author);
+                        let _: bool = self.get_streaming_msg_content().set_if_changed(text);
+                        let _: bool = self
+                            .get_streaming_reasoning_content()
+                            .set_if_changed(reasoning);
+                        let _: bool = self.get_streaming_call_records().set(live_calls);
+                        let _: bool = self.get_streaming_dynamic_blocks().set(live_blocks);
+                        let _: bool = self.get_streaming_timeline().set(live_timeline);
+                        let _: bool = self.get_queued_user_prompts().set(queued);
+                    }
+                    true
+                }
+                #[cfg(target_arch = "wasm32")]
+                {
+                    let _: (&str, LlmStreamEvent) = (child_tid.as_str(), other);
+                    false
+                }
+            }
+        }
+    }
+
+    /// Finalizes a completed or failed child sub-agent thread using the full main-session pipeline: detaching its live [`ActiveThreadRun`], persisting clean raw Markdown, reasoning traces, dynamic UI blocks, bound call records, reconciled timeline, isolation metrics, and optional analytics usage.
+    ///
+    /// # Arguments
+    ///
+    /// - `(&str, &str)` - Tuple `(child_tid, parent_tid)` identifying the child and owning parent threads.
+    /// - `(&str, &str, bool)` - Tuple `(author_label, model_id, succeeded)`.
+    /// - `(&str, &str)` - Tuple `(raw_output_markdown, reasoning_content)`.
+    /// - `(&[AgentCallRecord], &[DynamicUiBlock])` - Completed call records and dynamic UI blocks emitted by the child.
+    /// - `(u64, u32, u32, u32, bool)` - Tuple `(elapsed_ms, prompt_tokens, completion_tokens, cache_read_tokens, record_analytics)`.
+    fn finalize_subagent_child_thread(
+        &self,
+        thread_ids: (&str, &str),
+        identity: (&str, &str, bool),
+        content_pair: (&str, &str),
+        artifacts: (&[AgentCallRecord], &[DynamicUiBlock]),
+        telemetry: (u64, u32, u32, u32, bool),
+    ) {
+        let (child_tid, parent_tid): (&str, &str) = thread_ids;
+        let (author_label, model_id, succeeded): (&str, &str, bool) = identity;
+        let (raw_output_md, incoming_reasoning): (&str, &str) = content_pair;
+        let (incoming_calls, incoming_blocks): (&[AgentCallRecord], &[DynamicUiBlock]) = artifacts;
+        let (elapsed_ms, prompt_tokens, completion_tokens, cache_read_tokens, record_analytics): (
+            u64,
+            u32,
+            u32,
+            u32,
+            bool,
+        ) = telemetry;
+        #[cfg(not(target_arch = "wasm32"))]
+        let (
+            live_text,
+            live_reasoning,
+            live_calls,
+            mounted_blocks,
+            live_timeline,
+            live_elapsed_secs,
+        ): (
+            String,
+            String,
+            Vec<AgentCallRecord>,
+            Vec<DynamicUiBlock>,
+            Vec<ChatTimelineSegment>,
+            u64,
+        ) = {
+            let Self {
+                active_thread_runs,
+                subagent_live_txs,
+                ..
+            } = self;
+            let _: Option<Sender<LlmStreamEvent>> =
+                subagent_live_txs.borrow_mut().remove(child_tid);
+            if let Some(run) = active_thread_runs.borrow_mut().remove(child_tid) {
+                let elapsed_s: u64 = run.get_started_at().elapsed().as_secs();
+                let ActiveThreadRun {
+                    streaming_text,
+                    streaming_reasoning,
+                    live_call_records,
+                    streaming_dynamic_blocks,
+                    live_timeline,
+                    ..
+                } = run;
+                (
+                    streaming_text,
+                    streaming_reasoning,
+                    live_call_records,
+                    streaming_dynamic_blocks,
+                    live_timeline,
+                    elapsed_s,
+                )
+            } else {
+                (
+                    String::new(),
+                    String::new(),
+                    Vec::new(),
+                    Vec::new(),
+                    Vec::new(),
+                    0,
+                )
+            }
+        };
+        #[cfg(target_arch = "wasm32")]
+        let (
+            live_text,
+            live_reasoning,
+            live_calls,
+            mounted_blocks,
+            live_timeline,
+            live_elapsed_secs,
+        ): (
+            String,
+            String,
+            Vec<AgentCallRecord>,
+            Vec<DynamicUiBlock>,
+            Vec<ChatTimelineSegment>,
+            u64,
+        ) = (
+            String::new(),
+            String::new(),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            0,
+        );
+        let is_foreground: bool = self.get_active_thread_id().get_untracked().as_str() == child_tid;
+        if is_foreground {
+            let _: bool = self
+                .get_streaming_msg_content()
+                .set_if_changed(String::new());
+            let _: bool = self
+                .get_streaming_reasoning_content()
+                .set_if_changed(String::new());
+            let _: bool = self.get_streaming_call_records().set(Vec::new());
+            let _: bool = self.get_streaming_dynamic_blocks().set(Vec::new());
+            let _: bool = self.get_streaming_timeline().set(Vec::new());
+            let _: bool = self.get_composer_streaming().set_if_changed(false);
+        }
+        let chosen_raw: &str = if !raw_output_md.trim().is_empty() {
+            raw_output_md
+        } else {
+            live_text.as_str()
+        };
+        let clean_body: String = strip_internal_wire_notices_from_text(chosen_raw);
+        let final_reasoning: String = if !incoming_reasoning.trim().is_empty() {
+            incoming_reasoning.trim().to_string()
+        } else {
+            live_reasoning.trim().to_string()
+        };
+        let mut merged_calls: Vec<AgentCallRecord> = live_calls;
+        for rec in incoming_calls.iter() {
+            upsert_call_record_in_vec(&mut merged_calls, rec.clone());
+        }
+        let mut merged_blocks: Vec<DynamicUiBlock> = Vec::new();
+        for blk in mounted_blocks.iter().chain(incoming_blocks.iter()) {
+            if !merged_blocks.contains(blk) {
+                merged_blocks.push(blk.clone());
+            }
+        }
+        let p_tok: u64 = u64::from(prompt_tokens);
+        let c_tok: u64 = u64::from(completion_tokens);
+        let total_tok: u64 = if p_tok + c_tok > 0 {
+            p_tok.saturating_add(c_tok)
+        } else {
+            Self::estimate_text_tokens(clean_body.as_str())
+        };
+        let usage_label: String = if p_tok + c_tok > 0 {
+            format!(
+                "↑{} ↓{} tok",
+                Self::format_compact_tokens(p_tok),
+                Self::format_compact_tokens(c_tok)
+            )
+        } else if total_tok > 0 {
+            format!("~{} tok", Self::format_compact_tokens(total_tok))
+        } else {
+            String::new()
+        };
+        if !clean_body.is_empty()
+            || !final_reasoning.is_empty()
+            || !merged_calls.is_empty()
+            || !merged_blocks.is_empty()
+        {
+            let msg_id: String = self.append_message_to_thread_returning_id(
+                child_tid,
+                ChatRole::Assistant,
+                author_label,
+                (clean_body.clone(), final_reasoning.clone()),
+                merged_blocks,
+                if usage_label.is_empty() {
+                    None
+                } else {
+                    Some(usage_label)
+                },
+            );
+            if !merged_calls.is_empty() {
+                self.bind_turn_call_records_to_thread_message(child_tid, &msg_id, &merged_calls);
+            }
+            let persisted_blocks: Vec<DynamicUiBlock> =
+                self.message_blocks_for_thread(child_tid, &msg_id);
+            let clean_live_timeline: Vec<ChatTimelineSegment> = live_timeline
+                .into_iter()
+                .map(|seg: ChatTimelineSegment| match seg {
+                    ChatTimelineSegment::Text { markdown } => ChatTimelineSegment::Text {
+                        markdown: strip_internal_wire_notices_from_text(markdown.as_str()),
+                    },
+                    other => other,
+                })
+                .collect();
+            let final_timeline: Vec<ChatTimelineSegment> = reconcile_final_timeline(
+                clean_live_timeline,
+                (&clean_body, &final_reasoning),
+                &merged_calls,
+                &mounted_blocks,
+                &persisted_blocks,
+            );
+            if !final_timeline.is_empty() {
+                self.set_message_timeline_for_thread(child_tid, &msg_id, final_timeline);
+            }
+        }
+        let final_status: ThreadRunStatus = if succeeded {
+            ThreadRunStatus::Completed
+        } else {
+            ThreadRunStatus::Failed
+        };
+        let elapsed_secs: u64 = (elapsed_ms / 1000).max(live_elapsed_secs);
+        self.set_thread_run_state(
+            child_tid,
+            ThreadSidebarRuntime::new(final_status, elapsed_secs, 0, String::new()),
+        );
+        let mut threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
+        if let Some(child_entry) = threads
+            .iter_mut()
+            .find(|t: &&mut AgentConversationThread| t.get_id().as_str() == child_tid)
+        {
+            let _: &mut AgentConversationThread = child_entry
+                .set_last_run_status(final_status)
+                .set_last_run_duration_secs(elapsed_secs);
+        }
+        let _: bool = self.get_threads().set(threads);
+        {
+            let Self {
+                session_isolations, ..
+            } = self;
+            if let Ok(mut map) = session_isolations.try_borrow_mut()
+                && let Some(iso) = map.get_mut(child_tid)
+            {
+                let next_total: u64 = iso.get_session_total_tokens().saturating_add(total_tok);
+                let _: &mut ThreadSessionIsolation = iso
+                    .set_session_total_tokens(next_total)
+                    .set_last_turn_elapsed_ms(elapsed_ms)
+                    .set_last_context_tokens(total_tok);
+            }
+        }
+        if is_foreground {
+            self.get_session_total_tokens().set(
+                self.get_session_total_tokens()
+                    .get()
+                    .saturating_add(total_tok),
+            );
+            self.get_last_turn_elapsed_ms().set(elapsed_ms);
+            self.get_last_context_tokens().set(total_tok);
+            self.refresh_composer_telemetry();
+        }
+        if record_analytics {
+            let eff_model: String = if !model_id.trim().is_empty() {
+                model_id.trim().to_string()
+            } else {
+                self.resolve_thread_model_profile(child_tid)
+                    .map(|p: ModelProviderProfile| p.get_model_id().clone())
+                    .unwrap_or_else(|| self.get_active_model().get_untracked())
+            };
+            let cache_tok: u64 = u64::from(cache_read_tokens);
+            let uncached_tok: u64 = p_tok.saturating_sub(cache_tok);
+            let visible_est: u64 = Self::estimate_text_tokens(clean_body.as_str());
+            let mut usage_ev: SessionUsageEvent = SessionUsageEvent::default();
+            let _: &mut SessionUsageEvent = usage_ev
+                .set_timestamp_epoch_secs(current_epoch_secs())
+                .set_thread_id(child_tid.to_string())
+                .set_thread_title(author_label.to_string())
+                .set_parent_thread_id(if parent_tid.is_empty() {
+                    None
+                } else {
+                    Some(parent_tid.to_string())
+                })
+                .set_provider_name(LOG_SRC_SWARM.to_string())
+                .set_model_id(eff_model)
+                .set_prompt_tokens(p_tok)
+                .set_cache_read_tokens(cache_tok)
+                .set_uncached_prompt_tokens(uncached_tok)
+                .set_completion_tokens(c_tok)
+                .set_total_tokens(total_tok)
+                .set_visible_output_tokens(visible_est)
+                .set_tool_calls(merged_calls.len())
+                .set_elapsed_ms(elapsed_ms)
+                .set_success(succeeded)
+                .set_source(UsageEventSource::SubAgent);
+            self.record_usage_event(usage_ev);
+        }
+        self.bump_subagent_tasks_rev();
+        self.persist_threads_store_debounced();
     }
 
     /// Applies a live inline harness subagent lifecycle event (`SubagentStarted` or `SubagentFinished`), creating or updating the nested child thread recursively under its parent thread.
@@ -3499,43 +4427,29 @@ impl AgentClientState {
                 ev.get_brief(),
             )
         });
+        let author_lbl: String = format!("@{}", ev.get_agent_name().trim_start_matches('@'));
         if !finished {
+            self.ensure_child_subagent_live_run(&child_tid, &author_lbl, ev.get_model_id());
             return;
         }
-        let out_md: &str = ev.get_output_markdown().trim();
-        if !out_md.is_empty() {
-            let author_lbl: String = format!("@{}", ev.get_agent_name().trim_start_matches('@'));
-            let _: String = self.append_message_to_thread_returning_id(
-                &child_tid,
-                ChatRole::Assistant,
-                &author_lbl,
-                (out_md.to_string(), String::new()),
-                Vec::new(),
-                None,
-            );
-        }
-        let final_status: ThreadRunStatus = if ev.get_succeeded() {
-            ThreadRunStatus::Completed
+        let full_md: &str = if !ev.get_full_output_markdown().trim().is_empty() {
+            ev.get_full_output_markdown().as_str()
         } else {
-            ThreadRunStatus::Failed
+            ev.get_output_markdown().as_str()
         };
-        let elapsed_secs: u64 = ev.get_elapsed_ms() / 1000;
-        self.set_thread_run_state(
-            &child_tid,
-            ThreadSidebarRuntime::new(final_status, elapsed_secs, 0, String::new()),
+        self.finalize_subagent_child_thread(
+            (&child_tid, &resolved_parent_id),
+            (&author_lbl, ev.get_model_id(), ev.get_succeeded()),
+            (full_md, ev.get_reasoning_content()),
+            (ev.get_call_records(), ev.get_dynamic_blocks()),
+            (
+                ev.get_elapsed_ms(),
+                ev.get_prompt_tokens(),
+                ev.get_completion_tokens(),
+                ev.get_cache_read_tokens(),
+                true,
+            ),
         );
-        let mut threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
-        if let Some(child_entry) = threads
-            .iter_mut()
-            .find(|t: &&mut AgentConversationThread| t.get_id().as_str() == child_tid.as_str())
-        {
-            let _: &mut AgentConversationThread = child_entry
-                .set_last_run_status(final_status)
-                .set_last_run_duration_secs(elapsed_secs);
-        }
-        let _: bool = self.get_threads().set(threads);
-        self.bump_subagent_tasks_rev();
-        self.persist_threads_store_debounced();
     }
 
     /// Bumps the reactive async sub-agent task revision counter so Swarm and Call Topology views refresh immediately.
@@ -3547,7 +4461,7 @@ impl AgentClientState {
         let _: bool = self.get_subagent_tasks_rev().set(next);
     }
 
-    /// Creates a child sub-agent conversation thread beneath `parent_thread_id` WITHOUT stealing foreground focus or switching views.
+    /// Creates a child sub-agent conversation thread beneath `parent_thread_id` WITHOUT stealing foreground focus or switching views, storing the initial task brief as a clean `ChatRole::User` message and inheriting worker model, output level, permission posture, and workspace isolation.
     ///
     /// # Arguments
     ///
@@ -3555,7 +4469,7 @@ impl AgentClientState {
     /// - `&str` - Sub-agent roster name (without leading `@`).
     /// - `&str` - Sub-agent role label.
     /// - `&str` - Associated asynchronous sub-agent task identifier.
-    /// - `&str` - Initial task brief recorded as a system context entry (never a fake user bubble).
+    /// - `&str` - Initial task brief recorded as the opening `ChatRole::User` turn so follow-up messages keep valid user/assistant alternation.
     ///
     /// # Returns
     ///
@@ -3590,22 +4504,66 @@ impl AgentClientState {
         let inherited_target: ThreadExecutionTarget = parent_ref
             .map(|p: &AgentConversationThread| p.get_execution_target().clone())
             .unwrap_or(ThreadExecutionTarget::Local);
-        let inherited_ws: Option<String> =
-            parent_ref.and_then(|p: &AgentConversationThread| p.try_get_workspace_path().clone());
-        let inherited_perm: Option<PermissionMode> =
-            parent_ref.and_then(|p: &AgentConversationThread| p.try_get_permission_mode());
-        let inherited_model: Option<String> =
-            parent_ref.and_then(|p: &AgentConversationThread| p.try_get_model_profile_id().clone());
+        let inherited_ws: Option<String> = parent_ref
+            .and_then(|p: &AgentConversationThread| p.try_get_workspace_path().clone())
+            .or_else(|| {
+                let ws_str: String = self.get_workspace_path().get_untracked();
+                if ws_str.trim().is_empty() {
+                    None
+                } else {
+                    Some(ws_str)
+                }
+            });
+        let inherited_perm: Option<PermissionMode> = parent_ref
+            .and_then(|p: &AgentConversationThread| p.try_get_permission_mode())
+            .or_else(|| Some(self.effective_permission_mode_for_thread(&clean_parent)));
+        let scheduler: AsyncSubAgentScheduler = self.subagent_scheduler();
+        let worker_profile_opt: Option<SubAgentProfile> = if clean_agent.is_empty() {
+            None
+        } else {
+            scheduler.find_profile(&clean_agent)
+        };
+        let default_worker_model_id: String = scheduler
+            .config_store_snapshot()
+            .get_default_worker_model_profile_id()
+            .trim()
+            .to_string();
+        let inherited_model: Option<String> = worker_profile_opt
+            .as_ref()
+            .map(|p: &SubAgentProfile| p.get_model_profile_id().trim().to_string())
+            .filter(|s: &String| !s.is_empty())
+            .or(if default_worker_model_id.is_empty() {
+                None
+            } else {
+                Some(default_worker_model_id)
+            })
+            .or_else(|| {
+                parent_ref
+                    .and_then(|p: &AgentConversationThread| p.try_get_model_profile_id().clone())
+            });
+        let inherited_model_source: ThreadModelSource = parent_ref
+            .map(|p: &AgentConversationThread| p.get_model_source().clone())
+            .unwrap_or(ThreadModelSource::Local);
+        let inherited_output_level: Option<ChatOutputLevel> = parent_ref
+            .and_then(|p: &AgentConversationThread| p.try_get_output_level())
+            .or_else(|| {
+                Some(
+                    self.get_user_preferences()
+                        .get_untracked()
+                        .get_output_level(),
+                )
+            });
         let mut init_messages: Vec<ChatMessageData> = Vec::new();
-        if !brief.trim().is_empty() {
+        let clean_brief: String = strip_internal_wire_notices_from_text(brief);
+        if !clean_brief.is_empty() {
             let msg_seq: u64 = self.get_next_msg_seq().get();
             self.get_next_msg_seq().set(msg_seq.saturating_add(1));
             init_messages.push(ChatMessageData::new(
                 format!("{TURN_MSG_ID_PREFIX}{msg_seq}"),
-                ChatRole::System,
-                brief.trim().to_string(),
-                CHAT_AUTHOR_CLIENT.to_string(),
+                ChatRole::User,
+                CHAT_AUTHOR_USER.to_string(),
                 now_ts.clone(),
+                clean_brief,
             ));
         }
         let mut child: AgentConversationThread = AgentConversationThread::new(
@@ -3637,6 +4595,8 @@ impl AgentClientState {
             .set_workspace_path(inherited_ws)
             .set_permission_mode(inherited_perm)
             .set_model_profile_id(inherited_model)
+            .set_model_source(inherited_model_source)
+            .set_output_level(inherited_output_level)
             .set_parent_thread_id(parent_opt.clone())
             .set_subagent_task_id(task_opt)
             .set_subagent_name(agent_opt);
@@ -3652,9 +4612,10 @@ impl AgentClientState {
         };
         let _: Option<ThreadSidebarRuntime> = run_states.insert(
             next_id.clone(),
-            ThreadSidebarRuntime::new(ThreadRunStatus::Running, 0, 0, status_hint),
+            ThreadSidebarRuntime::new(ThreadRunStatus::Running, 0, 0, status_hint.clone()),
         );
         let _: bool = self.get_thread_run_states().set_if_changed(run_states);
+        self.ensure_child_subagent_live_run(&next_id, &status_hint, "");
         if parent_opt.is_some() {
             self.expand_thread_ancestors(&next_id);
         }
@@ -3684,22 +4645,17 @@ impl AgentClientState {
             .iter()
             .find(|t: &&AgentConversationThread| t.get_id().as_str() == active_id.as_str())
             .and_then(|t: &AgentConversationThread| t.try_get_parent_thread_id().clone());
-        let mut targets: BTreeSet<String> = initial_targets;
-        let mut frontier: Vec<String> = targets.iter().cloned().collect();
-        for _ in 0..SUBAGENT_TREE_MAX_DEPTH {
-            if frontier.is_empty() {
-                break;
+        let conv_threads: Vec<ConversationThread> = threads
+            .iter()
+            .map(app_thread_to_conversation_thread)
+            .collect();
+        let mut targets: BTreeSet<String> = BTreeSet::new();
+        for root_id in initial_targets.iter() {
+            for descendant_id in
+                SubagentTreeCoordinator::collect_subtree_ids(&conv_threads, root_id)
+            {
+                let _: bool = targets.insert(descendant_id);
             }
-            let mut next_frontier: Vec<String> = Vec::new();
-            for item in threads.iter() {
-                if let Some(pid) = item.try_get_parent_thread_id().as_deref()
-                    && frontier.iter().any(|f: &String| f.as_str() == pid)
-                    && targets.insert(item.get_id().clone())
-                {
-                    next_frontier.push(item.get_id().clone());
-                }
-            }
-            frontier = next_frontier;
         }
         let mut removed_ids: Vec<String> = Vec::new();
         let mut removed_task_ids: Vec<String> = Vec::new();
@@ -4473,6 +5429,22 @@ impl AgentClientState {
     /// - `Vec<String>` - Display labels of configured custom models (or a setup prompt if empty).
     #[must_use]
     pub fn composer_model_labels(&self) -> Vec<String> {
+        let active_target: ThreadExecutionTarget = self.get_active_thread_target().get_untracked();
+        if let ThreadExecutionTarget::RemotePc { ref pc_id, .. } = active_target {
+            let loc: AppLocale = self.active_locale_untracked();
+            let model_source: ThreadModelSource =
+                self.get_active_thread_model_source().get_untracked();
+            let remote_entries: Vec<RemoteModelCatalogEntry> =
+                self.get_remote_model_catalog_entries().get_untracked();
+            let paired_pcs: Vec<PairedPcProfile> = self.get_paired_pcs().get_untracked();
+            return vec![self.format_remote_thread_model_label(
+                pc_id.as_str(),
+                loc,
+                &model_source,
+                &remote_entries,
+                &paired_pcs,
+            )];
+        }
         let store: ModelConfigStore = self.get_model_store().get_untracked();
         if store.get_profiles().is_empty() {
             return vec![
@@ -4534,7 +5506,9 @@ impl AgentClientState {
                 guest_active_llm_streams,
                 ..
             } = self;
-            !guest_active_llm_streams.borrow().is_empty()
+            guest_active_llm_streams
+                .try_borrow()
+                .is_ok_and(|map: Ref<'_, BTreeMap<u64, GuestActiveLlmStream>>| !map.is_empty())
         }
     }
 
@@ -4823,10 +5797,12 @@ impl AgentClientState {
                 guest_active_llm_streams,
                 ..
             } = self;
-            guest_active_llm_streams
-                .borrow()
-                .values()
-                .any(|s: &GuestActiveLlmStream| s.thread_id.as_str() == thread_id)
+            guest_active_llm_streams.try_borrow().is_ok_and(
+                |map: Ref<'_, BTreeMap<u64, GuestActiveLlmStream>>| {
+                    map.values()
+                        .any(|s: &GuestActiveLlmStream| s.thread_id.as_str() == thread_id)
+                },
+            )
         }
     }
 
@@ -5191,6 +6167,11 @@ impl AgentClientState {
             if let Some(run) = removed {
                 run.get_cancel_flag().store(true, Ordering::Release);
                 self.dispatch_remote_chat_cancel_async(thread_id);
+                if let ThreadExecutionTarget::RemotePc { pc_id, .. } =
+                    self.thread_execution_target(thread_id)
+                {
+                    self.revoke_ephemeral_lease_for_peer(&pc_id);
+                }
             }
         }
         #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
@@ -5206,7 +6187,8 @@ impl AgentClientState {
                 run.get_cancel_flag().set(true);
                 run.get_abort_controller().abort();
                 if let Some(peer) = run.try_get_remote_peer().clone() {
-                    web_dispatch_remote_chat_cancel(peer, thread_id.to_string());
+                    web_dispatch_remote_chat_cancel(peer.clone(), thread_id.to_string());
+                    self.revoke_ephemeral_lease_for_peer(peer.get_id().as_str());
                 }
             }
         }
@@ -5217,19 +6199,21 @@ impl AgentClientState {
                     guest_active_llm_streams,
                     ..
                 } = self;
-                let mut map: RefMut<'_, BTreeMap<u64, GuestActiveLlmStream>> =
-                    guest_active_llm_streams.borrow_mut();
-                let ids: Vec<u64> = map
-                    .iter()
-                    .filter(|(_, s): &(&u64, &GuestActiveLlmStream)| {
-                        s.thread_id.as_str() == thread_id
-                    })
-                    .map(|(id, _): (&u64, &GuestActiveLlmStream)| *id)
-                    .collect();
-                for req_id in ids.iter() {
-                    let _: Option<GuestActiveLlmStream> = map.remove(req_id);
+                if let Ok(mut map) = guest_active_llm_streams.try_borrow_mut() {
+                    let ids: Vec<u64> = map
+                        .iter()
+                        .filter(|(_, s): &(&u64, &GuestActiveLlmStream)| {
+                            s.thread_id.as_str() == thread_id
+                        })
+                        .map(|(id, _): (&u64, &GuestActiveLlmStream)| *id)
+                        .collect();
+                    for req_id in ids.iter() {
+                        let _: Option<GuestActiveLlmStream> = map.remove(req_id);
+                    }
+                    ids
+                } else {
+                    Vec::new()
                 }
-                ids
             };
             for req_id in removed_ids {
                 GuestSdkHost::host_http_cancel(req_id);
@@ -5313,6 +6297,46 @@ impl AgentClientState {
         let _: bool = self.get_queued_user_prompts().set(Vec::new());
     }
 
+    /// Returns `true` when the currently selected thread is a child sub-agent sub-session.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the active thread has a parent thread or associated sub-agent task ID.
+    #[must_use]
+    pub fn is_active_thread_subsession(&self) -> bool {
+        let active_id: String = self.get_active_thread_id().get_untracked();
+        self.get_threads()
+            .with_ref(|threads: &Vec<AgentConversationThread>| {
+                threads
+                    .iter()
+                    .find(|t: &&AgentConversationThread| t.get_id().as_str() == active_id.as_str())
+                    .is_some_and(|t: &AgentConversationThread| {
+                        t.try_get_parent_thread_id().is_some()
+                            || t.try_get_subagent_task_id().is_some()
+                    })
+            })
+    }
+
+    /// Evaluates whether a chat message in the active thread supports assistant reply regeneration, enabling regeneration for a sub-session's own replies while suppressing it on parent-thread handover summaries.
+    ///
+    /// # Arguments
+    ///
+    /// - `&ChatMessageData` - Candidate chat message displayed in the active thread.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the Regenerate action should be enabled for `msg`.
+    #[must_use]
+    pub fn is_message_regenerable_in_active_thread(&self, msg: &ChatMessageData) -> bool {
+        if msg.get_role() != ChatRole::Assistant {
+            return false;
+        }
+        if self.is_active_thread_subsession() {
+            return true;
+        }
+        !is_subagent_dispatched_message(msg)
+    }
+
     /// Regenerates an assistant response (or retries from a specific user message) on the active thread without disturbing background threads, pruning truncated turns/blocks/reasonings and re-dispatching from the preceding user prompt.
     ///
     /// # Arguments
@@ -5335,7 +6359,9 @@ impl AgentClientState {
         else {
             return false;
         };
-        if is_subagent_dispatched_message(&messages[target_idx]) {
+        if messages[target_idx].get_role() == ChatRole::Assistant
+            && !self.is_message_regenerable_in_active_thread(&messages[target_idx])
+        {
             return false;
         }
         let keep_len: usize = match messages[target_idx].get_role() {
@@ -5561,9 +6587,7 @@ impl AgentClientState {
             } else {
                 messages.len() - 1
             };
-        if is_subagent_dispatched_message(&messages[target_idx])
-            || messages[target_idx].get_role() != ChatRole::Assistant
-        {
+        if !self.is_message_regenerable_in_active_thread(&messages[target_idx]) {
             return false;
         }
         let mut user_idx: usize = target_idx;
@@ -5579,7 +6603,7 @@ impl AgentClientState {
             .filter(|cp: &FailedTurnResumeCheckpoint| {
                 cp.get_error_message_id().as_str() == target_id.as_str()
                     || cp
-                        .partial_message_id
+                        .try_get_partial_message_id()
                         .as_deref()
                         .is_some_and(|pid: &str| pid == target_id.as_str())
             });
@@ -5894,15 +6918,17 @@ impl AgentClientState {
                     guest_active_llm_streams,
                     ..
                 } = self;
-                let mut map: RefMut<'_, BTreeMap<u64, GuestActiveLlmStream>> =
-                    guest_active_llm_streams.borrow_mut();
-                let target_id: Option<u64> = map
-                    .iter()
-                    .find(|(_, s): &(&u64, &GuestActiveLlmStream)| {
-                        s.thread_id.as_str() == thread_id
-                    })
-                    .map(|(id, _): (&u64, &GuestActiveLlmStream)| *id);
-                target_id.and_then(|req_id: u64| map.remove(&req_id))
+                guest_active_llm_streams.try_borrow_mut().ok().and_then(
+                    |mut map: RefMut<'_, BTreeMap<u64, GuestActiveLlmStream>>| {
+                        let target_id: Option<u64> = map
+                            .iter()
+                            .find(|(_, s): &(&u64, &GuestActiveLlmStream)| {
+                                s.thread_id.as_str() == thread_id
+                            })
+                            .map(|(id, _): (&u64, &GuestActiveLlmStream)| *id);
+                        target_id.and_then(|req_id: u64| map.remove(&req_id))
+                    },
+                )
             };
             removed_stream.map(|stream: GuestActiveLlmStream| {
                 GuestSdkHost::host_http_cancel(stream.request_id);
@@ -5953,6 +6979,15 @@ impl AgentClientState {
         self.get_active_llm_generation().set(next_gen);
         let active_id: String = self.get_active_thread_id().get_untracked();
         self.complete_in_flight_task_checkpoint(&active_id);
+        let active_subagent_task_id: Option<String> = self
+            .get_threads()
+            .get_untracked()
+            .iter()
+            .find(|t: &&AgentConversationThread| t.get_id().as_str() == active_id.as_str())
+            .and_then(|t: &AgentConversationThread| t.try_get_subagent_task_id().clone());
+        if let Some(ref task_id) = active_subagent_task_id {
+            let _: bool = self.subagent_scheduler().cancel_task(task_id);
+        }
         #[cfg(not(target_arch = "wasm32"))]
         let (
             streaming_author,
@@ -5974,8 +7009,12 @@ impl AgentClientState {
             self.adopt_legacy_test_llm_slot();
             let removed_run: Option<ActiveThreadRun> = {
                 let Self {
-                    active_thread_runs, ..
+                    active_thread_runs,
+                    subagent_live_txs,
+                    ..
                 } = self;
+                let _: Option<Sender<LlmStreamEvent>> =
+                    subagent_live_txs.borrow_mut().remove(&active_id);
                 active_thread_runs.borrow_mut().remove(&active_id)
             };
             if let Some(mut run) = removed_run {
@@ -6010,7 +7049,8 @@ impl AgentClientState {
                         | Ok(LlmStreamEvent::MetricsUpdated(_))
                         | Ok(LlmStreamEvent::PromptEpochRefreshed(_))
                         | Ok(LlmStreamEvent::SubagentStarted(_))
-                        | Ok(LlmStreamEvent::SubagentFinished(_)) => {}
+                        | Ok(LlmStreamEvent::SubagentFinished(_))
+                        | Ok(LlmStreamEvent::SubagentEvent { .. }) => {}
                         Ok(LlmStreamEvent::Completed(_))
                         | Err(TryRecvError::Empty)
                         | Err(TryRecvError::Disconnected) => break,
@@ -6132,15 +7172,17 @@ impl AgentClientState {
                     guest_active_llm_streams,
                     ..
                 } = self;
-                let mut map: RefMut<'_, BTreeMap<u64, GuestActiveLlmStream>> =
-                    guest_active_llm_streams.borrow_mut();
-                let target_id: Option<u64> = map
-                    .iter()
-                    .find(|(_, s): &(&u64, &GuestActiveLlmStream)| {
-                        s.thread_id.as_str() == active_id.as_str()
-                    })
-                    .map(|(id, _): (&u64, &GuestActiveLlmStream)| *id);
-                target_id.and_then(|req_id: u64| map.remove(&req_id))
+                guest_active_llm_streams.try_borrow_mut().ok().and_then(
+                    |mut map: RefMut<'_, BTreeMap<u64, GuestActiveLlmStream>>| {
+                        let target_id: Option<u64> = map
+                            .iter()
+                            .find(|(_, s): &(&u64, &GuestActiveLlmStream)| {
+                                s.thread_id.as_str() == active_id.as_str()
+                            })
+                            .map(|(id, _): (&u64, &GuestActiveLlmStream)| *id);
+                        target_id.and_then(|req_id: u64| map.remove(&req_id))
+                    },
+                )
             };
             if let Some(stream) = removed_stream {
                 GuestSdkHost::host_http_cancel(stream.request_id);
@@ -6299,10 +7341,17 @@ impl AgentClientState {
                 ..
             } = self;
             guest_active_llm_streams
-                .borrow()
-                .values()
-                .find(|s: &&GuestActiveLlmStream| s.thread_id.as_str() == active_id.as_str())
-                .map(|s: &GuestActiveLlmStream| current_epoch_ms().saturating_sub(s.started_at_ms))
+                .try_borrow()
+                .ok()
+                .and_then(|map: Ref<'_, BTreeMap<u64, GuestActiveLlmStream>>| {
+                    map.values()
+                        .find(|s: &&GuestActiveLlmStream| {
+                            s.thread_id.as_str() == active_id.as_str()
+                        })
+                        .map(|s: &GuestActiveLlmStream| {
+                            current_epoch_ms().saturating_sub(s.started_at_ms)
+                        })
+                })
                 .unwrap_or(0)
         }
     }
@@ -6398,6 +7447,7 @@ impl AgentClientState {
                     let mut live_prompt_snapshot: Option<Box<FrozenPromptSnapshot>> = None;
                     let mut newly_mounted_blocks: Vec<DynamicUiBlock> = Vec::new();
                     let mut subagent_events: Vec<(bool, SubagentLifecycleEvent)> = Vec::new();
+                    let mut subagent_stream_events: Vec<(String, LlmStreamEvent)> = Vec::new();
                     let mut completed_outcome: Option<LlmTurnOutcome> = None;
                     loop {
                         match run.get_rx().try_recv() {
@@ -6483,6 +7533,9 @@ impl AgentClientState {
                             Ok(LlmStreamEvent::SubagentFinished(sub_ev)) => {
                                 subagent_events.push((true, sub_ev));
                             }
+                            Ok(LlmStreamEvent::SubagentEvent { agent_id, event }) => {
+                                subagent_stream_events.push((agent_id, *event));
+                            }
                             Ok(LlmStreamEvent::Completed(outcome)) => {
                                 completed_outcome = Some(*outcome);
                                 break;
@@ -6518,6 +7571,7 @@ impl AgentClientState {
                             live_prompt_snapshot,
                             last_checkpoint_convo: run.get_last_checkpoint_convo().clone(),
                             subagent_events,
+                            subagent_stream_events,
                         });
                         finished_ids.push(tid.clone());
                         continue;
@@ -6526,7 +7580,8 @@ impl AgentClientState {
                     let has_reasoning: bool = !reasoning_chunk.is_empty();
                     let has_calls: bool = !call_events.is_empty();
                     let has_blocks: bool = !newly_mounted_blocks.is_empty();
-                    let has_subagents: bool = !subagent_events.is_empty();
+                    let has_subagents: bool =
+                        !subagent_events.is_empty() || !subagent_stream_events.is_empty();
                     let timeline_changed: bool =
                         (has_delta || has_reasoning) || (has_calls || has_blocks);
                     let had_events: bool = timeline_changed
@@ -6604,6 +7659,7 @@ impl AgentClientState {
                         voice_call_bound: run.get_voice_call_bound(),
                         live_prompt_snapshot,
                         subagent_events,
+                        subagent_stream_events,
                     });
                 }
                 for tid in finished_ids.into_iter() {
@@ -6630,14 +7686,27 @@ impl AgentClientState {
                     voice_call_bound,
                     live_prompt_snapshot,
                     subagent_events,
+                    subagent_stream_events,
                 } = tick;
                 let is_foreground: bool = self
                     .get_active_thread_id()
                     .with_ref(|aid: &String| aid.as_str() == thread_id.as_str());
                 let has_new_dynamic_blocks: bool = !newly_mounted_blocks.is_empty();
-                let has_subagent_events: bool = !subagent_events.is_empty();
+                let has_subagent_events: bool =
+                    !subagent_events.is_empty() || !subagent_stream_events.is_empty();
                 for (sub_finished, sub_ev) in subagent_events.iter() {
-                    self.handle_subagent_lifecycle_event(&thread_id, *sub_finished, sub_ev);
+                    if !*sub_finished {
+                        self.handle_subagent_lifecycle_event(&thread_id, false, sub_ev);
+                    }
+                }
+                for (agent_id, inner_ev) in subagent_stream_events.into_iter() {
+                    let _: bool =
+                        self.forward_subagent_stream_event(&thread_id, &agent_id, inner_ev);
+                }
+                for (sub_finished, sub_ev) in subagent_events.iter() {
+                    if *sub_finished {
+                        self.handle_subagent_lifecycle_event(&thread_id, true, sub_ev);
+                    }
                 }
                 let had_events: bool = !delta_chunk.is_empty()
                     || !reasoning_chunk.is_empty()
@@ -6855,14 +7924,26 @@ impl AgentClientState {
             live_prompt_snapshot,
             last_checkpoint_convo,
             subagent_events,
+            subagent_stream_events,
         } = finished;
         for (sub_finished, sub_ev) in subagent_events.iter() {
-            self.handle_subagent_lifecycle_event(&thread_id, *sub_finished, sub_ev);
+            if !*sub_finished {
+                self.handle_subagent_lifecycle_event(&thread_id, false, sub_ev);
+            }
+        }
+        for (agent_id, inner_ev) in subagent_stream_events.into_iter() {
+            let _: bool = self.forward_subagent_stream_event(&thread_id, &agent_id, inner_ev);
+        }
+        for (sub_finished, sub_ev) in subagent_events.iter() {
+            if *sub_finished {
+                self.handle_subagent_lifecycle_event(&thread_id, true, sub_ev);
+            }
         }
         if let ThreadExecutionTarget::RemotePc { pc_id, .. } =
             self.thread_execution_target(&thread_id)
         {
             self.set_remote_peer_online(&pc_id, outcome.is_ok());
+            self.revoke_ephemeral_lease_for_peer_inner(&pc_id, false);
         }
         let active_id: String = self.get_active_thread_id().get_untracked();
         let is_foreground: bool = thread_id.as_str() == active_id.as_str();
@@ -6919,9 +8000,11 @@ impl AgentClientState {
                     self.take_failed_turn_resume_checkpoint(&thread_id);
                 let pending_count: usize = turn.get_pending_approvals().len();
                 let final_secs: u64 = elapsed_secs.max(turn.get_elapsed_ms() / 1000);
-                let thread_yolo_active: bool = self
-                    .effective_permission_mode_for_thread(&thread_id)
-                    .is_yolo();
+                let is_remote_target: bool = self.thread_execution_target(&thread_id).is_remote();
+                let thread_yolo_active: bool = !is_remote_target
+                    && self
+                        .effective_permission_mode_for_thread(&thread_id)
+                        .is_yolo();
                 let auto_approve_ids: Vec<String> = if pending_count > 0 && thread_yolo_active {
                     turn.get_pending_approvals()
                         .iter()
@@ -7218,7 +8301,7 @@ impl AgentClientState {
                     let _: bool = self.poll_live_config_hot_reload();
                 }
                 let directive_source: String = body.clone();
-                let clean_body: String = SwarmBoardEngine::strip_sentinel_markers(&body);
+                let clean_body: String = strip_internal_wire_notices_from_text(&body);
                 if voice_call_bound
                     && let Some(ctrl) = self.voice_call_controller_for_thread(&thread_id)
                 {
@@ -7283,7 +8366,7 @@ impl AgentClientState {
                     .into_iter()
                     .map(|seg: ChatTimelineSegment| match seg {
                         ChatTimelineSegment::Text { markdown } => ChatTimelineSegment::Text {
-                            markdown: SwarmBoardEngine::strip_sentinel_markers(markdown.as_str()),
+                            markdown: strip_internal_wire_notices_from_text(markdown.as_str()),
                         },
                         other => other,
                     })
@@ -8651,26 +9734,11 @@ impl AgentClientState {
         if thread_id == active_id.as_str() {
             if !turn_blocks.is_empty() {
                 let mut blocks: Vec<DynamicUiBlock> = self.get_dynamic_blocks().get_untracked();
-                for blk in turn_blocks.iter() {
-                    if let DynamicUiBlock::ApprovalGate { approval_id, .. } = blk
-                        && blocks.iter().any(|existing: &DynamicUiBlock| {
-                            matches!(
-                                existing,
-                                DynamicUiBlock::ApprovalGate {
-                                    approval_id: existing_id,
-                                    ..
-                                } if existing_id.as_str() == approval_id.as_str()
-                            )
-                        })
-                    {
-                        continue;
-                    }
-                    blocks.push(blk.clone());
-                }
-                if blocks.len() > 24 {
-                    let overflow: usize = blocks.len() - 24;
-                    let _: Vec<DynamicUiBlock> = blocks.drain(0..overflow).collect();
-                }
+                push_dynamic_blocks_protecting_approvals(
+                    &mut blocks,
+                    &turn_blocks,
+                    MAX_THREAD_DYNAMIC_BLOCKS,
+                );
                 let _: bool = self.get_dynamic_blocks().set(blocks);
                 let mut per_msg: BTreeMap<String, Vec<DynamicUiBlock>> =
                     self.get_message_blocks().get_untracked();
@@ -8711,11 +9779,11 @@ impl AgentClientState {
             entry.get_mut_messages().push(msg);
             if !turn_blocks.is_empty() {
                 let dyn_list: &mut Vec<DynamicUiBlock> = entry.get_mut_dynamic_blocks();
-                dyn_list.extend(turn_blocks.iter().cloned());
-                if dyn_list.len() > 24 {
-                    let overflow: usize = dyn_list.len() - 24;
-                    let _: Vec<DynamicUiBlock> = dyn_list.drain(0..overflow).collect();
-                }
+                push_dynamic_blocks_protecting_approvals(
+                    dyn_list,
+                    &turn_blocks,
+                    MAX_THREAD_DYNAMIC_BLOCKS,
+                );
                 let _: Option<Vec<DynamicUiBlock>> = entry
                     .get_mut_message_blocks()
                     .insert(msg_id.clone(), turn_blocks);
@@ -9196,6 +10264,24 @@ impl AgentClientState {
         let mut set: BTreeSet<String> = self.get_expanded_call_ids().get_untracked();
         if !set.remove(call_id) {
             let _: bool = set.insert(call_id.to_string());
+        }
+        let _: bool = self.get_expanded_call_ids().set(set);
+    }
+
+    /// Expands or collapses a batch of [`AgentCallRecord`] detail drawers in one reactive update.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[String]` - Call record identifiers to expand or collapse.
+    /// - `bool` - `true` to expand every identifier in `call_ids`, `false` to collapse them.
+    pub fn set_call_records_expanded_batch(&self, call_ids: &[String], expanded: bool) {
+        let mut set: BTreeSet<String> = self.get_expanded_call_ids().get_untracked();
+        for cid in call_ids.iter() {
+            if expanded {
+                let _: bool = set.insert(cid.clone());
+            } else {
+                let _: bool = set.remove(cid.as_str());
+            }
         }
         let _: bool = self.get_expanded_call_ids().set(set);
     }
@@ -10114,8 +11200,35 @@ impl AgentClientState {
                         pending_llm_match,
                         response,
                     });
+                Context::notify_frame_needed();
             });
         }
+    }
+
+    /// Commits a remote PC approval resolution returned asynchronously from browser `fetch()` in WebAssembly.
+    ///
+    /// # Arguments
+    ///
+    /// - `(&str, &str)` - Tuple `(owner_thread_id, approval_id)`.
+    /// - `(bool, bool, bool)` - Tuple `(approve, switch_to_yolo, is_remote_owner)`.
+    /// - `Option<LlmPendingApproval>` - Matching suspended LLM approval metadata when present.
+    /// - `AgentRpcResponse` - Decoded remote host response.
+    #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+    pub(crate) fn finalize_resolved_approval_from_web(
+        &self,
+        ids: (&str, &str),
+        flags: (bool, bool, bool),
+        pending_llm_match: Option<LlmPendingApproval>,
+        resp: AgentRpcResponse,
+    ) {
+        let (approve, switch_to_yolo, is_remote_owner): (bool, bool, bool) = flags;
+        self.finalize_resolved_approval(
+            ids,
+            (approve, switch_to_yolo, is_remote_owner, false),
+            pending_llm_match,
+            resp,
+        );
+        Context::notify_frame_needed();
     }
 
     /// Resolves a pending gated approval request on its exact owning conversation thread and resumes ONLY that thread without interrupting any other running thread.
@@ -10135,21 +11248,35 @@ impl AgentClientState {
         let resp: AgentRpcResponse =
             if let ThreadExecutionTarget::RemotePc { ref pc_id, .. } = owner_target {
                 if let Some(peer) = self.find_paired_pc(pc_id) {
-                    let client: PeerBridgeClient = PeerBridgeClient::new(
-                        peer.get_endpoint_url().clone(),
-                        peer.get_token().clone(),
-                    );
                     let req: RemoteApprovalResolveRequest = RemoteApprovalResolveRequest::new(
                         approval_id.to_string(),
                         approve,
                         switch_to_yolo,
                     );
-                    match client.resolve_remote_approval(&req) {
-                        Ok(ok_resp) => ok_resp,
-                        Err(message) => AgentRpcResponse::Error {
-                            code: RPC_ERR_EXECUTION_FAILED.to_string(),
-                            message,
-                        },
+                    #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+                    {
+                        web_resolve_remote_approval_async(
+                            self.clone(),
+                            owner_thread_id,
+                            peer,
+                            req,
+                            pending_llm_match,
+                        );
+                        return;
+                    }
+                    #[cfg(not(all(target_arch = "wasm32", not(feature = "guest-wasm"))))]
+                    {
+                        let client: PeerBridgeClient = PeerBridgeClient::new(
+                            peer.get_endpoint_url().clone(),
+                            peer.get_token().clone(),
+                        );
+                        match client.resolve_remote_approval(&req) {
+                            Ok(ok_resp) => ok_resp,
+                            Err(message) => AgentRpcResponse::Error {
+                                code: RPC_ERR_EXECUTION_FAILED.to_string(),
+                                message,
+                            },
+                        }
                     }
                 } else {
                     AgentRpcResponse::Error {
@@ -10365,7 +11492,7 @@ impl AgentClientState {
             }
         };
         if !is_remote_owner {
-            if approve && switch_to_yolo {
+            if approve && switch_to_yolo && !async_yolo_cascade {
                 self.activate_yolo_for_thread(
                     owner_thread_id,
                     Some(approval_id),
@@ -10700,7 +11827,9 @@ impl AgentClientState {
                 let Self {
                     session_isolations, ..
                 } = self;
-                if let Some(iso) = session_isolations.borrow_mut().get_mut(&active_id) {
+                if let Ok(mut map) = session_isolations.try_borrow_mut()
+                    && let Some(iso) = map.get_mut(&active_id)
+                {
                     let _: &mut ThreadSessionIsolation =
                         iso.set_workspace_path(Some(canonical_str.clone()));
                 }
@@ -11631,6 +12760,7 @@ impl AgentClientState {
             let Self { bridge_host, .. } = self;
             *bridge_host.borrow_mut() = Some(server);
         }
+        self.sync_pc_bridge_active_model();
         let _: bool = self
             .get_host_bind_input()
             .set_if_changed(bind_addr.trim().to_string());
@@ -11649,9 +12779,16 @@ impl AgentClientState {
 
     /// Stops the local PC/Mobile peer bridge host cleanly, releasing its socket and thread.
     pub fn stop_local_peer_host(&self) {
-        let Self { bridge_host, .. } = self;
+        let Self {
+            bridge_host,
+            pc_bridge_model_profile,
+            ..
+        } = self;
         if let Some(mut server) = bridge_host.borrow_mut().take() {
             server.stop();
+        }
+        if let Ok(mut guard) = pc_bridge_model_profile.try_write() {
+            *guard = None;
         }
         let _: bool = self
             .get_host_bridge_url()
@@ -11739,16 +12876,53 @@ impl AgentClientState {
         self.refresh_live_config_fingerprints();
     }
 
-    /// Synchronizes the resolved active [`ModelProviderProfile`] into the shared PC bridge slot and updates any live bridge's advertised model label.
+    /// Resolves `{secret:...}` and `{env:...}` placeholders on `api_key` and sensitive `custom_headers` strictly in memory for runtime upstream calls.
+    ///
+    /// # Arguments
+    ///
+    /// - `ModelProviderProfile` - Profile containing raw or secret-referenced credentials.
+    ///
+    /// # Returns
+    ///
+    /// - `ModelProviderProfile` - Runtime profile with resolved secret values in memory.
+    #[must_use]
+    fn resolve_profile_secrets_for_runtime(
+        &self,
+        prof: ModelProviderProfile,
+    ) -> ModelProviderProfile {
+        let vault: SecretVaultStore = {
+            #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+            {
+                web_load_secret_vault()
+            }
+            #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+            {
+                let kv: KeyValueStore = guest_kv_store();
+                load_secret_vault_from_kv(&kv)
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let vault_path: PathBuf = self.active_secrets_vault_path();
+                AgentConfigStore::load_secret_vault(&vault_path)
+            }
+        };
+        SessionConfigResolver::resolve_profile_secrets_for_runtime(&prof, &vault)
+    }
+
+    /// Synchronizes the resolved active [`ModelProviderProfile`] and full host model catalog into the shared PC bridge slot and any running [`PeerBridgeServer`].
     fn sync_pc_bridge_active_model(&self) {
         let active_id: String = self.get_active_thread_id().get_untracked();
         let resolved_profile: Option<ModelProviderProfile> = self
             .resolve_thread_model_profile(&active_id)
-            .map(|mut prof: ModelProviderProfile| {
-                let resolved_key: String = self.resolve_runtime_secret(prof.get_api_key());
-                let _: &mut ModelProviderProfile = prof.set_api_key(resolved_key);
-                prof
-            });
+            .map(|prof: ModelProviderProfile| self.resolve_profile_secrets_for_runtime(prof));
+        let store: ModelConfigStore = self.get_model_store().get_untracked();
+        let host_active_profile_id: String = store.get_active_profile_id().clone();
+        let resolved_catalog_profiles: Vec<ModelProviderProfile> = store
+            .get_profiles()
+            .iter()
+            .cloned()
+            .map(|prof: ModelProviderProfile| self.resolve_profile_secrets_for_runtime(prof))
+            .collect();
         let active_label: String = self.get_active_model().get_untracked();
         let Self {
             pc_bridge_model_profile,
@@ -11758,12 +12932,15 @@ impl AgentClientState {
         if let Ok(mut guard) = pc_bridge_model_profile.try_write() {
             *guard = resolved_profile;
         }
-        if let Some(server) = bridge_host.borrow().as_ref() {
+        if let Ok(guard) = bridge_host.try_borrow()
+            && let Some(server) = guard.as_ref()
+        {
             server.set_active_model_label(active_label);
+            server.set_remote_model_catalog(host_active_profile_id, resolved_catalog_profiles);
         }
     }
 
-    /// Constructs the PC-side [`RemoteChatExecutor`] wired to this PC's active model, runtime engine, plugins, and coordinated streaming turn runner.
+    /// Constructs the PC-side [`RemoteChatExecutor`] wired to this PC's active model, per-turn resolved remote/ephemeral profile, runtime engine, plugins, and coordinated streaming turn runner.
     ///
     /// # Returns
     ///
@@ -11776,21 +12953,55 @@ impl AgentClientState {
             plugin_registry,
             pc_bridge_model_profile,
             remote_mirror_tx,
+            remote_mirror_model_labels,
             ..
         } = self;
         let bg_registry: SharedPluginRegistry = Arc::clone(plugin_registry);
         let bg_model_slot: SharedPcModelProfile = Arc::clone(pc_bridge_model_profile);
         let bg_mirror_tx: Sender<(String, String, String, String)> = remote_mirror_tx.clone();
+        let bg_mirror_labels: Arc<RwLock<HashMap<String, String>>> =
+            Arc::clone(remote_mirror_model_labels);
         let bg_blackboard: CoordinationBlackboard = self.coordination_blackboard();
         Arc::new(
-            move |req: &RemoteChatStreamRequest,
-                  cancel_flag: &AtomicBool,
-                  on_event: &mut dyn FnMut(LlmStreamEvent)|
-                  -> Result<LlmAgentTurnResult, String> {
-                let Some(profile) = bg_model_slot.blocking_read().clone() else {
-                    return Err(
-                        t(current_ui_locale(), I18N_KEY_STATE_ERR_PC_NO_ACTIVE_MODEL).to_string(),
-                    );
+            move |req: RemoteChatStreamRequest,
+                  resolved_model: Option<ResolvedRemoteChatModel>,
+                  cancel_flag: Arc<AtomicBool>,
+                  mut emit_cb: Box<dyn FnMut(RemoteStreamEvent) -> bool + Send>| {
+                let (is_ephemeral, mirror_model_label, fallback_profile): (
+                    bool,
+                    String,
+                    Option<ModelProviderProfile>,
+                ) = match resolved_model.as_ref() {
+                    Some(resolved) => {
+                        let ephemeral: bool = resolved.get_is_ephemeral();
+                        let sanitized_label: String = if ephemeral {
+                            EPHEMERAL_FORWARDED_MODEL_LABEL.to_string()
+                        } else {
+                            resolved.get_display_label().clone()
+                        };
+                        (ephemeral, sanitized_label, None)
+                    }
+                    None => match bg_model_slot.blocking_read().clone() {
+                        Some(prof) => {
+                            let label: String = prof.get_model_id().clone();
+                            (false, label, Some(prof))
+                        }
+                        None => {
+                            let err_msg: String =
+                                t(current_ui_locale(), I18N_KEY_STATE_ERR_PC_NO_ACTIVE_MODEL)
+                                    .to_string();
+                            let _: bool =
+                                emit_cb(RemoteStreamEvent::Completed(Box::new(Err(err_msg))));
+                            return;
+                        }
+                    },
+                };
+                let Some(profile) = resolved_model
+                    .as_ref()
+                    .map(ResolvedRemoteChatModel::get_profile)
+                    .or(fallback_profile.as_ref())
+                else {
+                    return;
                 };
                 let active_plugin_tools: Vec<PluginToolSpec> = bg_registry
                     .blocking_read()
@@ -11798,7 +13009,14 @@ impl AgentClientState {
                     .into_iter()
                     .map(|(_, spec): (String, PluginToolSpec)| spec)
                     .collect();
-                let effective_perm: PermissionMode = bg_engine.device_info().get_permission_mode();
+                let prev_perm: PermissionMode = bg_engine.device_info().get_permission_mode();
+                let effective_perm: PermissionMode = req.get_permission_mode();
+                if prev_perm != effective_perm {
+                    let _: AgentRpcResponse =
+                        bg_engine.dispatch_rpc(AgentRpcRequest::SetPermissionMode {
+                            mode: effective_perm,
+                        });
+                }
                 let role: AgentCoordinationRole = AgentCoordinationRole::from_role_and_permission(
                     DEFAULT_MAIN_AGENT_ROLE,
                     effective_perm,
@@ -11811,23 +13029,25 @@ impl AgentClientState {
                     .iter()
                     .rev()
                     .find(|m: &&LlmChatMessage| m.get_role() == LlmMessageRole::User)
-                    .map(|m: &LlmChatMessage| m.get_content().clone())
+                    .map(|m: &LlmChatMessage| {
+                        strip_internal_wire_notices_from_text(m.get_content().as_str())
+                    })
                     .unwrap_or_default();
                 let raw_tid: &str = req.get_thread_id().trim();
                 let mirror_thread_id: String = if raw_tid.is_empty() {
-                    "remote-mirror-mobile".to_string()
+                    REMOTE_MIRROR_DEFAULT_THREAD_ID.to_string()
                 } else {
-                    format!("remote-mirror-{raw_tid}")
+                    format!("{REMOTE_MIRROR_THREAD_ID_PREFIX}{raw_tid}")
                 };
                 let mirror_title: String = if raw_tid.is_empty() {
-                    "Remote: Mobile Peer".to_string()
+                    REMOTE_MIRROR_DEFAULT_TITLE.to_string()
                 } else {
-                    format!("Remote: {raw_tid}")
+                    format!("{REMOTE_MIRROR_TITLE_PREFIX}{raw_tid}")
                 };
                 let outcome: Result<LlmAgentTurnResult, String> =
                     ProviderStepResponse::run_agent_turn_streaming_coordinated(
                         &bg_engine,
-                        &profile,
+                        profile,
                         req.get_messages(),
                         (&active_plugin_tools, persona_opt, None),
                         (
@@ -11838,27 +13058,39 @@ impl AgentClientState {
                             req.get_compact_threshold_pct(),
                         ),
                         (
-                            cancel_flag,
-                            move |ev: LlmStreamEvent| {
-                                on_event(ev);
+                            cancel_flag.as_ref(),
+                            |ev: LlmStreamEvent| {
+                                let _: bool = emit_cb(RemoteStreamEvent::from_llm_event(ev));
                             },
                             move |tool_req: &PluginToolCallRequest| -> Option<PluginToolCallResult> {
                                 dispatch_registry_tool_call(&tool_registry, tool_req)
                             },
                         ),
                     );
+                if prev_perm != effective_perm
+                    && bg_engine.device_info().get_permission_mode() == effective_perm
+                {
+                    let _: AgentRpcResponse = bg_engine
+                        .dispatch_rpc(AgentRpcRequest::SetPermissionMode { mode: prev_perm });
+                }
                 if let Ok(ref turn_res) = outcome
                     && !last_user_text.trim().is_empty()
                 {
+                    let safe_label: String = if is_ephemeral {
+                        EPHEMERAL_FORWARDED_MODEL_LABEL.to_string()
+                    } else {
+                        mirror_model_label
+                    };
+                    if let Ok(mut labels) = bg_mirror_labels.try_write() {
+                        let _: Option<String> = labels.insert(mirror_thread_id.clone(), safe_label);
+                    }
+                    let clean_reply: String = strip_internal_wire_notices_from_text(
+                        turn_res.get_assistant_markdown().as_str(),
+                    );
                     let _: Result<(), SendError<(String, String, String, String)>> = bg_mirror_tx
-                        .send((
-                            mirror_thread_id,
-                            mirror_title,
-                            last_user_text,
-                            turn_res.get_assistant_markdown().clone(),
-                        ));
+                        .send((mirror_thread_id, mirror_title, last_user_text, clean_reply));
                 }
-                outcome
+                let _: bool = emit_cb(RemoteStreamEvent::Completed(Box::new(outcome)));
             },
         )
     }
@@ -11871,7 +13103,8 @@ impl AgentClientState {
     /// - `bool` - `true` when reachable, `false` when disconnected.
     pub fn set_remote_peer_online(&self, pc_id: &str, online: bool) {
         let mut map: BTreeMap<String, bool> = self.get_remote_peer_health().get_untracked();
-        if map.get(pc_id).copied() != Some(online) {
+        let prev_online: Option<bool> = map.get(pc_id).copied();
+        if prev_online != Some(online) {
             let _: Option<bool> = map.insert(pc_id.to_string(), online);
             let _: bool = self.get_remote_peer_health().set(map);
         }
@@ -11885,6 +13118,499 @@ impl AgentClientState {
         }
         if pc_changed {
             let _: bool = self.get_paired_pcs().set(pcs);
+        }
+        if !online && prev_online != Some(false) {
+            self.revoke_ephemeral_lease_for_peer(pc_id);
+            self.invalidate_remote_models_for_peer(pc_id);
+        } else if online && prev_online == Some(false) {
+            self.refresh_remote_models_for_peer(pc_id, true);
+        }
+    }
+
+    /// Seeds the per-peer remote model catalog cache directly from a [`RemotePairClaimResponse`] with zero extra network round-trips.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Paired remote PC device identifier.
+    /// - `&RemotePairClaimResponse` - Verified pairing claim payload carrying initial remote models.
+    pub(crate) fn seed_remote_models_from_claim(
+        &self,
+        pc_id: &str,
+        claim: &RemotePairClaimResponse,
+    ) {
+        let catalog: RemoteModelCatalogResponse = build_remote_catalog_from_claim(claim);
+        self.seed_remote_models_catalog(pc_id, catalog);
+    }
+
+    /// Inserts a fresh sanitized [`RemoteModelCatalogResponse`] into the TTL cache and updates active remote model signals and peer badge labels.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Paired remote PC device identifier.
+    /// - `RemoteModelCatalogResponse` - Sanitized remote host model catalog snapshot.
+    pub(crate) fn seed_remote_models_catalog(
+        &self,
+        pc_id: &str,
+        catalog: RemoteModelCatalogResponse,
+    ) {
+        if catalog.get_models().is_empty() && catalog.get_catalog_version() == 0 {
+            return;
+        }
+        let active_model_label: Option<String> = catalog
+            .get_models()
+            .iter()
+            .find(|m: &&RemoteModelCatalogEntry| m.get_is_active())
+            .or_else(|| catalog.get_models().first())
+            .map(|m: &RemoteModelCatalogEntry| {
+                if !m.get_model_id().trim().is_empty() {
+                    m.get_model_id().clone()
+                } else {
+                    m.get_display_name().clone()
+                }
+            });
+        let entries_clone: Vec<RemoteModelCatalogEntry> = catalog.get_models().clone();
+        {
+            let Self {
+                remote_model_cache, ..
+            } = self;
+            if let Ok(mut cache) = remote_model_cache.try_borrow_mut() {
+                cache.upsert(pc_id.to_string(), catalog);
+            }
+        }
+        if let Some(next_label) = active_model_label {
+            let mut pcs: Vec<PairedPcProfile> = self.get_paired_pcs().get_untracked();
+            let mut changed: bool = false;
+            for pc in pcs.iter_mut() {
+                if pc.get_id().as_str() == pc_id && pc.get_model_label() != &next_label {
+                    let _: &mut PairedPcProfile = pc.set_model_label(next_label.clone());
+                    changed = true;
+                }
+            }
+            if changed {
+                let _: bool = self.get_paired_pcs().set(pcs);
+            }
+        }
+        if let ThreadExecutionTarget::RemotePc {
+            pc_id: active_pc_id,
+            ..
+        } = self.get_active_thread_target().get_untracked()
+            && active_pc_id.as_str() == pc_id
+        {
+            let _: bool = self
+                .get_remote_model_catalog_entries()
+                .set_if_changed(entries_clone);
+            let _: bool = self
+                .get_remote_model_catalog_loading()
+                .set_if_changed(false);
+            let _: bool = self
+                .get_remote_model_catalog_error()
+                .set_if_changed(String::new());
+        }
+    }
+
+    /// Returns the cached sanitized remote model catalog entries for `pc_id` without issuing any network call.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Paired remote PC device identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<RemoteModelCatalogEntry>` - Cloned cached remote model entries (empty when not cached).
+    #[must_use]
+    pub fn cached_remote_models_for_peer(&self, pc_id: &str) -> Vec<RemoteModelCatalogEntry> {
+        let Self {
+            remote_model_cache, ..
+        } = self;
+        remote_model_cache
+            .try_borrow()
+            .ok()
+            .and_then(|cache: Ref<'_, RemoteModelCatalogCache>| {
+                cache
+                    .get(pc_id)
+                    .map(|resp: &RemoteModelCatalogResponse| resp.get_models().clone())
+            })
+            .unwrap_or_default()
+    }
+
+    /// Refreshes the sanitized remote model catalog for `pc_id`, serving instantly from the TTL cache unless `force` is `true` or the cache entry has expired.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Paired remote PC device identifier.
+    /// - `bool` - When `true`, bypasses TTL freshness and performs a live network fetch.
+    pub fn refresh_remote_models_for_peer(&self, pc_id: &str, force: bool) {
+        let (is_fresh_hit, cached_entries, since_version): (
+            bool,
+            Vec<RemoteModelCatalogEntry>,
+            Option<u64>,
+        ) = {
+            let Self {
+                remote_model_cache, ..
+            } = self;
+            if let Ok(cache) = remote_model_cache.try_borrow() {
+                let fresh: bool = !force && !cache.needs_refresh(pc_id);
+                let entries: Vec<RemoteModelCatalogEntry> = cache
+                    .get(pc_id)
+                    .map(|resp: &RemoteModelCatalogResponse| resp.get_models().clone())
+                    .unwrap_or_default();
+                let since_ver: Option<u64> = if force {
+                    None
+                } else {
+                    cache
+                        .get(pc_id)
+                        .map(RemoteModelCatalogResponse::get_catalog_version)
+                        .filter(|ver: &u64| *ver > 0)
+                };
+                (fresh, entries, since_ver)
+            } else {
+                (false, Vec::new(), None)
+            }
+        };
+        let is_active_peer: bool = matches!(
+            self.get_active_thread_target().get_untracked(),
+            ThreadExecutionTarget::RemotePc { pc_id: ref active_pc, .. } if active_pc.as_str() == pc_id
+        );
+        if is_active_peer {
+            let _: bool = self
+                .get_remote_model_catalog_entries()
+                .set_if_changed(cached_entries);
+        }
+        if is_fresh_hit {
+            if is_active_peer {
+                let _: bool = self
+                    .get_remote_model_catalog_loading()
+                    .set_if_changed(false);
+                let _: bool = self
+                    .get_remote_model_catalog_error()
+                    .set_if_changed(String::new());
+            }
+            return;
+        }
+        let Some(peer) = self.find_paired_pc(pc_id) else {
+            if is_active_peer {
+                let _: bool = self
+                    .get_remote_model_catalog_loading()
+                    .set_if_changed(false);
+                let _: bool = self
+                    .get_remote_model_catalog_error()
+                    .set_if_changed(self.t_state(I18N_KEY_STATE_ERR_PAIRED_PC_NOT_FOUND));
+            }
+            return;
+        };
+        if is_active_peer {
+            let _: bool = self.get_remote_model_catalog_loading().set_if_changed(true);
+            let _: bool = self
+                .get_remote_model_catalog_error()
+                .set_if_changed(String::new());
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let pc_id_owned: String = pc_id.to_string();
+            let endpoint_url: String = peer.get_endpoint_url().clone();
+            let token: String = peer.get_token().clone();
+            let (tx, rx): (
+                Sender<RemoteAsyncRpcOutcome>,
+                Receiver<RemoteAsyncRpcOutcome>,
+            ) = channel();
+            {
+                let Self {
+                    remote_async_rpc_rxs,
+                    ..
+                } = self;
+                remote_async_rpc_rxs.borrow_mut().push(rx);
+            }
+            let _: JoinHandle<()> = spawn(move || {
+                let client: PeerBridgeClient = PeerBridgeClient::new(endpoint_url, token);
+                let outcome: Result<Option<RemoteModelCatalogResponse>, String> =
+                    client.fetch_remote_models(since_version);
+                let _: Result<(), SendError<RemoteAsyncRpcOutcome>> =
+                    tx.send(RemoteAsyncRpcOutcome::FetchRemoteModels {
+                        pc_id: pc_id_owned,
+                        outcome,
+                    });
+            });
+        }
+        #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+        {
+            web_fetch_remote_models(self.clone(), peer, since_version);
+        }
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        {
+            let _: (&PairedPcProfile, Option<u64>) = (&peer, since_version);
+            if is_active_peer {
+                let _: bool = self
+                    .get_remote_model_catalog_loading()
+                    .set_if_changed(false);
+            }
+        }
+    }
+
+    /// Applies a completed `GET /api/v1/models` result onto the TTL cache and reactive remote model picker signals.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Paired remote PC device identifier.
+    /// - `Result<Option<RemoteModelCatalogResponse>, String>` - Fresh catalog (`Some`), HTTP `304` unchanged (`None`), or error diagnostic.
+    #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+    pub(crate) fn apply_remote_models_fetch_outcome(
+        &self,
+        pc_id: &str,
+        outcome: Result<Option<RemoteModelCatalogResponse>, String>,
+    ) {
+        let is_active_peer: bool = matches!(
+            self.get_active_thread_target().get_untracked(),
+            ThreadExecutionTarget::RemotePc { pc_id: ref active_pc, .. } if active_pc.as_str() == pc_id
+        );
+        if is_active_peer {
+            let _: bool = self
+                .get_remote_model_catalog_loading()
+                .set_if_changed(false);
+        }
+        match outcome {
+            Ok(Some(catalog)) => {
+                self.seed_remote_models_catalog(pc_id, catalog);
+                let mut health_map: BTreeMap<String, bool> =
+                    self.get_remote_peer_health().get_untracked();
+                if health_map.get(pc_id).copied() != Some(true) {
+                    let _: Option<bool> = health_map.insert(pc_id.to_string(), true);
+                    let _: bool = self.get_remote_peer_health().set(health_map);
+                }
+            }
+            Ok(None) => {
+                let entries: Vec<RemoteModelCatalogEntry> = {
+                    let Self {
+                        remote_model_cache, ..
+                    } = self;
+                    if let Ok(mut cache) = remote_model_cache.try_borrow_mut() {
+                        cache.mark_unchanged(pc_id);
+                        cache
+                            .get(pc_id)
+                            .map(|resp: &RemoteModelCatalogResponse| resp.get_models().clone())
+                            .unwrap_or_default()
+                    } else {
+                        Vec::new()
+                    }
+                };
+                if is_active_peer {
+                    let _: bool = self
+                        .get_remote_model_catalog_entries()
+                        .set_if_changed(entries);
+                    let _: bool = self
+                        .get_remote_model_catalog_error()
+                        .set_if_changed(String::new());
+                }
+            }
+            Err(err_msg) => {
+                if is_active_peer {
+                    let _: bool = self
+                        .get_remote_model_catalog_error()
+                        .set_if_changed(err_msg.clone());
+                }
+                self.push_log(LogLevel::Warn, LOG_SRC_PEER, err_msg);
+            }
+        }
+    }
+
+    /// Evicts any cached remote model catalog for `pc_id` and clears foreground picker entries if `pc_id` is active.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Paired remote PC device identifier to invalidate.
+    pub fn invalidate_remote_models_for_peer(&self, pc_id: &str) {
+        {
+            let Self {
+                remote_model_cache, ..
+            } = self;
+            if let Ok(mut cache) = remote_model_cache.try_borrow_mut() {
+                cache.invalidate_peer(pc_id);
+            }
+        }
+        let is_active_peer: bool = matches!(
+            self.get_active_thread_target().get_untracked(),
+            ThreadExecutionTarget::RemotePc { pc_id: ref active_pc, .. } if active_pc.as_str() == pc_id
+        );
+        if is_active_peer {
+            let _: bool = self
+                .get_remote_model_catalog_entries()
+                .set_if_changed(Vec::new());
+            let _: bool = self
+                .get_remote_model_catalog_loading()
+                .set_if_changed(false);
+        }
+    }
+
+    /// Revokes the active ephemeral forwarded model lease if it belongs to `pc_id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Paired remote PC device identifier whose ephemeral lease should be wiped.
+    fn revoke_ephemeral_lease_for_peer(&self, pc_id: &str) {
+        self.revoke_ephemeral_lease_for_peer_inner(pc_id, true);
+    }
+
+    /// Revokes the active ephemeral forwarded model lease for `pc_id`, optionally suppressing the UI status banner on automatic post-turn cleanup.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Paired remote PC device identifier whose ephemeral lease should be wiped.
+    /// - `bool` - Whether to publish the user-facing status banner notice.
+    fn revoke_ephemeral_lease_for_peer_inner(&self, pc_id: &str, show_banner: bool) {
+        let active_opt: Option<(String, String)> =
+            self.get_active_ephemeral_lease().get_untracked();
+        if let Some((lease_pc, _)) = active_opt
+            && lease_pc.as_str() == pc_id
+        {
+            self.revoke_active_ephemeral_lease_inner(show_banner);
+        }
+    }
+
+    /// Immediately revokes and wipes any active RAM-only ephemeral forwarded model lease on the paired remote PC.
+    pub fn revoke_active_ephemeral_lease(&self) {
+        self.revoke_active_ephemeral_lease_inner(true);
+    }
+
+    /// Internal worker dispatching `POST /api/v1/ephemeral-models/revoke` and optionally updating the status banner.
+    ///
+    /// # Arguments
+    ///
+    /// - `bool` - Whether to update the user-facing status banner after dispatching the revocation request.
+    fn revoke_active_ephemeral_lease_inner(&self, show_banner: bool) {
+        let Some((pc_id, lease_id)) = self.get_active_ephemeral_lease().get_untracked() else {
+            return;
+        };
+        let _: bool = self.get_active_ephemeral_lease().set_if_changed(None);
+        if let Some(peer) = self.find_paired_pc(&pc_id) {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let endpoint_url: String = peer.get_endpoint_url().clone();
+                let token: String = peer.get_token().clone();
+                let lease_owned: String = lease_id.clone();
+                let pc_owned: String = pc_id.clone();
+                let (tx, rx): (
+                    Sender<RemoteAsyncRpcOutcome>,
+                    Receiver<RemoteAsyncRpcOutcome>,
+                ) = channel();
+                {
+                    let Self {
+                        remote_async_rpc_rxs,
+                        ..
+                    } = self;
+                    remote_async_rpc_rxs.borrow_mut().push(rx);
+                }
+                let _: JoinHandle<()> = spawn(move || {
+                    let client: PeerBridgeClient = PeerBridgeClient::new(endpoint_url, token);
+                    let outcome: Result<bool, String> = client.revoke_ephemeral_model(&lease_owned);
+                    let _: Result<(), SendError<RemoteAsyncRpcOutcome>> =
+                        tx.send(RemoteAsyncRpcOutcome::RevokeEphemeralLease {
+                            pc_id: pc_owned,
+                            lease_id: lease_owned,
+                            outcome,
+                        });
+                    Context::notify_frame_needed();
+                });
+            }
+            #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+            {
+                web_dispatch_ephemeral_revoke(peer, lease_id);
+            }
+            #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+            {
+                let _: (&PairedPcProfile, &str) = (&peer, lease_id.as_str());
+            }
+        }
+        if show_banner {
+            let notice: String = self.t_state(I18N_KEY_MODEL_PICKER_LEASE_REVOKED);
+            let _: bool = self.get_status_banner().set_if_changed(notice.clone());
+            self.push_log(LogLevel::Info, LOG_SRC_PEER, notice);
+        }
+    }
+
+    /// Resolves the [`RemoteChatModelSelection`], display model label, and optional ephemeral lease tracking tuple for a remote PC chat turn.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Target conversation thread identifier.
+    /// - `&PairedPcProfile` - Target paired remote PC profile.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(RemoteChatModelSelection, String, Option<String>), String>` - Model selection directive, display label, and optional ephemeral lease identifier, or a security/configuration error.
+    #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+    fn build_remote_chat_model_selection(
+        &self,
+        thread_id: &str,
+        peer: &PairedPcProfile,
+    ) -> Result<(RemoteChatModelSelection, String, Option<String>), String> {
+        let source: ThreadModelSource = self.resolve_thread_model_source(thread_id);
+        match source {
+            ThreadModelSource::Remote {
+                pc_id: src_pc,
+                profile_id,
+            } if src_pc.as_str() == peer.get_id().as_str() => {
+                let cached_entries: Vec<RemoteModelCatalogEntry> =
+                    self.cached_remote_models_for_peer(peer.get_id().as_str());
+                let matched_label: String = cached_entries
+                    .iter()
+                    .find(|e: &&RemoteModelCatalogEntry| {
+                        if !profile_id.trim().is_empty() {
+                            e.get_profile_id().as_str() == profile_id.as_str()
+                        } else {
+                            e.get_is_active()
+                        }
+                    })
+                    .map(|e: &RemoteModelCatalogEntry| {
+                        if !e.get_model_id().trim().is_empty() {
+                            e.get_model_id().clone()
+                        } else {
+                            e.get_display_name().clone()
+                        }
+                    })
+                    .unwrap_or_else(|| peer.get_model_label().clone());
+                let selection: RemoteChatModelSelection = if profile_id.trim().is_empty() {
+                    RemoteChatModelSelection::RemoteDefault
+                } else {
+                    RemoteChatModelSelection::RemoteProfile { profile_id }
+                };
+                Ok((selection, matched_label, None))
+            }
+            _ => {
+                let Some(raw_profile) = self.resolve_thread_model_profile(thread_id) else {
+                    return Err(self.t_state(I18N_KEY_STATE_ERR_PC_NO_ACTIVE_MODEL));
+                };
+                let auth_token: &str = peer.get_token().trim();
+                if auth_token.is_empty()
+                    && !is_loopback_endpoint_url(peer.get_endpoint_url().as_str())
+                {
+                    return Err(self.t_state(I18N_KEY_MODEL_PICKER_ERR_UNAUTH_FORWARD));
+                }
+                let resolved_profile: ModelProviderProfile =
+                    self.resolve_profile_secrets_for_runtime(raw_profile);
+                let seq: u64 = self.get_next_msg_seq().get();
+                self.get_next_msg_seq().set(seq.saturating_add(1));
+                let lease_id: String =
+                    format!("{EPHEMERAL_LEASE_PREFIX}{}-{seq}", current_epoch_ms());
+                let nonce: [u8; 12] = generate_ephemeral_nonce_12(seq, thread_id, &lease_id);
+                let mut payload: EphemeralModelForwardPayload =
+                    EphemeralModelForwardPayload::from_profile(&resolved_profile);
+                let sealed_res: Result<EncryptedEphemeralModelEnvelope, String> =
+                    EncryptedEphemeralModelEnvelope::encrypt_for_remote(
+                        auth_token,
+                        thread_id,
+                        lease_id.clone(),
+                        EPHEMERAL_DEFAULT_TTL_SECS,
+                        nonce,
+                        &payload,
+                    );
+                payload.zeroize_in_place();
+                let envelope: EncryptedEphemeralModelEnvelope = sealed_res?;
+                let display_lbl: String = resolved_profile.get_model_id().clone();
+                Ok((
+                    RemoteChatModelSelection::EphemeralForwarded { envelope },
+                    display_lbl,
+                    Some(lease_id),
+                ))
+            }
         }
     }
 
@@ -12135,6 +13861,33 @@ impl AgentClientState {
                             }
                         }
                     }
+                    RemoteAsyncRpcOutcome::FetchRemoteModels { pc_id, outcome } => {
+                        self.apply_remote_models_fetch_outcome(&pc_id, outcome);
+                    }
+                    RemoteAsyncRpcOutcome::RevokeEphemeralLease {
+                        pc_id,
+                        lease_id,
+                        outcome,
+                    } => match outcome {
+                        Ok(revoked) => {
+                            self.push_log(
+                                LogLevel::Info,
+                                LOG_SRC_PEER,
+                                format!(
+                                    "Ephemeral lease `{lease_id}` revoke on `{pc_id}`: {revoked}"
+                                ),
+                            );
+                        }
+                        Err(err_msg) => {
+                            self.push_log(
+                                LogLevel::Warn,
+                                LOG_SRC_PEER,
+                                format!(
+                                    "Ephemeral lease `{lease_id}` revoke on `{pc_id}` failed: {err_msg}"
+                                ),
+                            );
+                        }
+                    },
                 }
             }
             Context::notify_frame_needed();
@@ -12209,33 +13962,50 @@ impl AgentClientState {
             for (mirror_id, title, user_prompt, assistant_reply) in drained.into_iter() {
                 let seq_u: u64 = self.get_next_msg_seq().get();
                 self.get_next_msg_seq().set(seq_u.saturating_add(2));
+                let clean_user_prompt: String = strip_internal_wire_notices_from_text(&user_prompt);
+                let clean_assistant_reply: String =
+                    strip_internal_wire_notices_from_text(&assistant_reply);
                 let user_msg: ChatMessageData = ChatMessageData::new(
                     format!("msg-{seq_u}"),
                     ChatRole::User,
-                    user_prompt,
                     title.clone(),
                     now_ts.clone(),
+                    clean_user_prompt,
                 );
                 let asst_msg: ChatMessageData = ChatMessageData::new(
                     format!("msg-{}", seq_u.saturating_add(1)),
                     ChatRole::Assistant,
-                    assistant_reply,
                     CHAT_AUTHOR_CLIENT.to_string(),
                     now_ts.clone(),
+                    clean_assistant_reply,
                 );
                 let user_est: u64 = Self::estimate_text_tokens(user_msg.get_content().as_str());
                 let asst_est: u64 = Self::estimate_text_tokens(asst_msg.get_content().as_str());
+                let sanitized_mirror_model: String = {
+                    let Self {
+                        remote_mirror_model_labels,
+                        ..
+                    } = self;
+                    remote_mirror_model_labels
+                        .try_read()
+                        .ok()
+                        .and_then(|labels: RwLockReadGuard<'_, HashMap<String, String>>| {
+                            labels.get(&mirror_id).cloned()
+                        })
+                        .filter(|s: &String| !s.trim().is_empty())
+                        .unwrap_or_else(|| {
+                            self.resolve_thread_model_profile(&mirror_id)
+                                .map(|p: ModelProviderProfile| p.get_model_id().clone())
+                                .unwrap_or_else(|| self.get_active_model().get_untracked())
+                        })
+                };
                 let mut remote_usage: SessionUsageEvent = SessionUsageEvent::default();
                 let _: &mut SessionUsageEvent = remote_usage
                     .set_timestamp_epoch_secs(current_epoch_secs())
                     .set_thread_id(mirror_id.clone())
                     .set_thread_title(title.clone())
                     .set_provider_name(LOG_SRC_PEER.to_string())
-                    .set_model_id(
-                        self.resolve_thread_model_profile(&mirror_id)
-                            .map(|p: ModelProviderProfile| p.get_model_id().clone())
-                            .unwrap_or_else(|| self.get_active_model().get_untracked()),
-                    )
+                    .set_model_id(sanitized_mirror_model)
                     .set_prompt_tokens(user_est)
                     .set_uncached_prompt_tokens(user_est)
                     .set_completion_tokens(asst_est)
@@ -12364,6 +14134,7 @@ impl AgentClientState {
                 let Self { bridge_host, .. } = self;
                 *bridge_host.borrow_mut() = Some(server);
             }
+            self.sync_pc_bridge_active_model();
             let _: bool = self.get_host_bind_input().set_if_changed(bind_addr);
             let _: bool = self.get_peer_token_input().set_if_changed(token_source);
             let _: bool = self
@@ -12434,7 +14205,9 @@ impl AgentClientState {
         );
         let claim: RemotePairClaimResponse = client.claim_pairing()?;
         let profile: PairedPcProfile = build_paired_pc_profile_from_claim(&payload, &claim);
-        Ok(self.apply_paired_pc_profile(profile))
+        let saved: PairedPcProfile = self.apply_paired_pc_profile(profile);
+        self.seed_remote_models_from_claim(saved.get_id().as_str(), &claim);
+        Ok(saved)
     }
 
     /// Non-blocking background version of [`Self::pair_pc_from_uri`] that verifies and claims the PC off the UI thread and updates `paired_pcs` on completion.
@@ -12470,14 +14243,17 @@ impl AgentClientState {
                     payload.get_endpoint_url().clone(),
                     payload.get_token().clone(),
                 );
-                let outcome: Result<PairedPcProfile, String> =
-                    client
-                        .claim_pairing()
-                        .map(|claim: RemotePairClaimResponse| {
-                            build_paired_pc_profile_from_claim(&payload, &claim)
-                        });
+                let outcome: Result<(PairedPcProfile, RemoteModelCatalogResponse), String> = client
+                    .claim_pairing()
+                    .map(|claim: RemotePairClaimResponse| {
+                        let prof: PairedPcProfile =
+                            build_paired_pc_profile_from_claim(&payload, &claim);
+                        let catalog: RemoteModelCatalogResponse =
+                            build_remote_catalog_from_claim(&claim);
+                        (prof, catalog)
+                    });
                 let _: Result<(), SendError<VoiceAsyncEvent>> =
-                    tx.send(VoiceAsyncEvent::PairPcClaimed(outcome));
+                    tx.send(VoiceAsyncEvent::PairPcClaimedWithCatalog(outcome));
             });
         }
         #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
@@ -12517,6 +14293,8 @@ impl AgentClientState {
             if empty_now {
                 let _: bool = self.get_new_chat_target_picker_open().set_if_changed(false);
             }
+            self.revoke_ephemeral_lease_for_peer(pc_id);
+            self.invalidate_remote_models_for_peer(pc_id);
             self.persist_paired_pcs_store();
             let msg: String =
                 self.t_state_replace(I18N_KEY_STATE_MSG_PAIRED_PC_REMOVED, &[(I18N_PH_ID, pc_id)]);
@@ -12841,6 +14619,21 @@ impl AgentClientState {
 
     /// Disconnects from the paired remote peer and restores local execution target.
     pub fn disconnect_remote_peer(&self) {
+        self.revoke_active_ephemeral_lease();
+        {
+            let Self {
+                remote_model_cache, ..
+            } = self;
+            if let Ok(mut cache) = remote_model_cache.try_borrow_mut() {
+                cache.clear();
+            }
+        }
+        let _: bool = self
+            .get_remote_model_catalog_entries()
+            .set_if_changed(Vec::new());
+        let _: bool = self
+            .get_remote_model_catalog_loading()
+            .set_if_changed(false);
         let mut conn: PeerConnectionConfig = self.get_peer_connection().get_untracked();
         conn.set_connected(false);
         conn.set_remote_device(None);
@@ -14168,7 +15961,7 @@ impl AgentClientState {
                 self.handle_update_command(maybe_arg.as_deref());
             }
             AgentCommand::Help => {
-                let catalog: Vec<CommandCatalogItem> = AgentCommand::default_catalog();
+                let catalog: Vec<CommandCatalogItem> = SlashCommandRouter::catalog();
                 let rows: Vec<Vec<String>> = catalog
                     .into_iter()
                     .map(|item: CommandCatalogItem| {
@@ -14247,6 +16040,62 @@ impl AgentClientState {
         }
     }
 
+    /// Returns the persisted wire-only prompt supplements map for `thread_id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Target conversation thread identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `BTreeMap<String, Vec<String>>` - Wire-only supplements keyed by chat message ID.
+    #[must_use]
+    pub fn thread_wire_supplements(&self, thread_id: &str) -> BTreeMap<String, Vec<String>> {
+        self.get_threads()
+            .get_untracked()
+            .iter()
+            .find(|t: &&AgentConversationThread| t.get_id().as_str() == thread_id)
+            .map(|t: &AgentConversationThread| t.get_message_wire_supplements().clone())
+            .unwrap_or_default()
+    }
+
+    /// Appends a wire-only prompt supplement for `(thread_id, message_id)` without ever mutating visible `ChatMessageData::content`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Target conversation thread identifier.
+    /// - `&str` - Stable chat message identifier receiving the wire-only supplement.
+    /// - `&str` - Wire-only supplement payload (such as `<availability_notice>` or live vision hint).
+    fn append_thread_wire_supplement(&self, thread_id: &str, message_id: &str, supplement: &str) {
+        let clean_supp: &str = supplement.trim();
+        let clean_mid: &str = message_id.trim();
+        if clean_supp.is_empty() || clean_mid.is_empty() {
+            return;
+        }
+        let mut threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
+        let mut changed: bool = false;
+        if let Some(entry) = threads
+            .iter_mut()
+            .find(|item: &&mut AgentConversationThread| item.get_id().as_str() == thread_id)
+        {
+            let list: &mut Vec<String> = entry
+                .get_mut_message_wire_supplements()
+                .entry(clean_mid.to_string())
+                .or_default();
+            if !list
+                .iter()
+                .any(|existing: &String| existing.as_str() == clean_supp)
+            {
+                list.push(clean_supp.to_string());
+                changed = true;
+            }
+        }
+        if changed {
+            let _: bool = self.get_threads().set(threads);
+            self.schedule_persist_threads_store();
+        }
+    }
+
     /// Dispatches an asynchronous LLM agent turn for `thread_id` using its clean alternating chat history.
     ///
     /// # Arguments
@@ -14272,8 +16121,13 @@ impl AgentClientState {
                 .map(|t: &AgentConversationThread| t.get_messages().clone())
                 .unwrap_or_default()
         };
-        let mut llm_history: Vec<LlmChatMessage> =
-            build_llm_history_from_messages(&messages, fallback_prompt);
+        let wire_supplements: BTreeMap<String, Vec<String>> =
+            self.thread_wire_supplements(thread_id);
+        let mut llm_history: Vec<LlmChatMessage> = build_llm_history_from_messages_with_supplements(
+            &messages,
+            &wire_supplements,
+            fallback_prompt,
+        );
         if thread_id == active_id.as_str() {
             let mut staged_attachments: Vec<LlmMediaAttachment> = self.take_pending_attachments();
             let auto_vision: Vec<LlmMediaAttachment> =
@@ -14309,29 +16163,15 @@ impl AgentClientState {
                     }
                 }
             }
-            if !appended_vision_hints.is_empty() {
-                let mut persisted_msgs: Vec<ChatMessageData> =
-                    self.get_chat_messages().get_untracked();
-                if let Some(chat_user) = persisted_msgs
-                    .iter_mut()
+            if !appended_vision_hints.is_empty()
+                && let Some(chat_user_id) = messages
+                    .iter()
                     .rev()
-                    .find(|msg: &&mut ChatMessageData| msg.get_role() == ChatRole::User)
-                {
-                    let mut changed_msg: bool = false;
-                    for hint in appended_vision_hints.into_iter() {
-                        if !chat_user.get_content().contains(hint) {
-                            let updated: String = if chat_user.get_content().trim().is_empty() {
-                                hint.to_string()
-                            } else {
-                                format!("{}\n\n{hint}", chat_user.get_content())
-                            };
-                            let _: &mut ChatMessageData = chat_user.set_content(updated);
-                            changed_msg = true;
-                        }
-                    }
-                    if changed_msg {
-                        let _: bool = self.get_chat_messages().set(persisted_msgs);
-                    }
+                    .find(|msg: &&ChatMessageData| msg.get_role() == ChatRole::User)
+                    .map(|msg: &ChatMessageData| msg.get_id().clone())
+            {
+                for hint in appended_vision_hints.into_iter() {
+                    self.append_thread_wire_supplement(thread_id, &chat_user_id, hint);
                 }
             }
         }
@@ -14538,11 +16378,17 @@ impl AgentClientState {
                     .unwrap_or_default()
             };
             let active_perm_mode: PermissionMode =
-                self.get_permission_policy().get_untracked().get_mode();
-            let bg_role: AgentCoordinationRole = AgentCoordinationRole::from_role_and_permission(
-                DEFAULT_MAIN_AGENT_ROLE,
-                active_perm_mode,
-            );
+                self.effective_permission_mode_for_thread(thread_id);
+            let bg_chat_mode: ChatExecutionMode = self.effective_chat_mode_for_thread(thread_id);
+            let bg_role: AgentCoordinationRole =
+                if matches!(bg_chat_mode, ChatExecutionMode::Swarm { .. }) {
+                    AgentCoordinationRole::Coordinator
+                } else {
+                    AgentCoordinationRole::from_role_and_permission(
+                        DEFAULT_MAIN_AGENT_ROLE,
+                        active_perm_mode,
+                    )
+                };
             let bg_occupancy: u8 = self.context_occupancy_pct();
             let bg_threshold: u8 = prefs_snap.sanitized().get_auto_compact_threshold_pct();
             let bg_max_tool_calls: usize = prefs_snap.sanitized().get_max_tool_calls();
@@ -14781,7 +16627,32 @@ impl AgentClientState {
         };
         #[cfg(not(target_arch = "wasm32"))]
         {
+            let (model_selection, selected_model_name, lease_opt): (
+                RemoteChatModelSelection,
+                String,
+                Option<String>,
+            ) = match self.build_remote_chat_model_selection(thread_id, &peer) {
+                Ok(resolved) => resolved,
+                Err(err_msg) => {
+                    let _: bool = self.get_status_banner().set_if_changed(err_msg.clone());
+                    self.push_log(LogLevel::Error, LOG_SRC_PEER, err_msg.clone());
+                    let _: String = self.append_message_to_thread_returning_id(
+                        thread_id,
+                        ChatRole::Assistant,
+                        CHAT_AUTHOR_CLIENT,
+                        (err_msg, String::new()),
+                        Vec::new(),
+                        None,
+                    );
+                    return;
+                }
+            };
             let next_gen: u64 = self.bump_llm_generation_and_cancel_thread(thread_id);
+            if let Some(lease_id) = lease_opt {
+                let _: bool = self
+                    .get_active_ephemeral_lease()
+                    .set_if_changed(Some((peer.get_id().clone(), lease_id)));
+            }
             let (tx, rx): (Sender<LlmStreamEvent>, Receiver<LlmStreamEvent>) = channel();
             let cancel_flag: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
             let active_id: String = self.get_active_thread_id().get_untracked();
@@ -14792,13 +16663,15 @@ impl AgentClientState {
                 peer.get_name().clone()
             };
             let pc_prefix: &str = t(self.active_locale_untracked(), I18N_KEY_COMMON_PC_PREFIX);
-            let model_label: String = if peer.get_model_label().trim().is_empty() {
+            let effective_model_name: &str = if !selected_model_name.trim().is_empty() {
+                selected_model_name.as_str()
+            } else {
+                peer.get_model_label().trim()
+            };
+            let model_label: String = if effective_model_name.is_empty() {
                 format!("{pc_prefix} · {display_pc_name}")
             } else {
-                format!(
-                    "{pc_prefix} · {display_pc_name} ({})",
-                    peer.get_model_label()
-                )
+                format!("{pc_prefix} · {display_pc_name} ({effective_model_name})")
             };
             let voice_call_live: bool = self.has_voice_call_for_thread(thread_id);
             let new_run: ActiveThreadRun = ActiveThreadRun {
@@ -14900,7 +16773,7 @@ impl AgentClientState {
                     &mut outbound_history,
                     allow_native_vision,
                 );
-                let stream_req: RemoteChatStreamRequest = RemoteChatStreamRequest::new(
+                let mut stream_req: RemoteChatStreamRequest = RemoteChatStreamRequest::new(
                     thread_id_owned,
                     outbound_history,
                     active_perm_mode,
@@ -14909,6 +16782,8 @@ impl AgentClientState {
                     bg_occupancy,
                     bg_threshold,
                 );
+                let _: &mut RemoteChatStreamRequest =
+                    stream_req.set_model_selection(model_selection);
                 let client: PeerBridgeClient = PeerBridgeClient::new(endpoint_url, auth_token);
                 let tx_stream: Sender<LlmStreamEvent> = tx.clone();
                 let res: LlmTurnOutcome = run_guarded_llm_worker(move || {
@@ -14917,16 +16792,43 @@ impl AgentClientState {
                         &cancel_flag,
                         move |ev: LlmStreamEvent| {
                             let _: Result<(), SendError<LlmStreamEvent>> = tx_stream.send(ev);
+                            Context::notify_frame_needed();
                         },
                     )
                 });
                 let _: Result<(), SendError<LlmStreamEvent>> =
                     tx.send(LlmStreamEvent::Completed(Box::new(res)));
+                Context::notify_frame_needed();
             });
         }
         #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
         {
+            let (model_selection, selected_model_name, lease_opt): (
+                RemoteChatModelSelection,
+                String,
+                Option<String>,
+            ) = match self.build_remote_chat_model_selection(thread_id, &peer) {
+                Ok(resolved) => resolved,
+                Err(err_msg) => {
+                    let _: bool = self.get_status_banner().set_if_changed(err_msg.clone());
+                    self.push_log(LogLevel::Error, LOG_SRC_PEER, err_msg.clone());
+                    let _: String = self.append_message_to_thread_returning_id(
+                        thread_id,
+                        ChatRole::Assistant,
+                        CHAT_AUTHOR_CLIENT,
+                        (err_msg, String::new()),
+                        Vec::new(),
+                        None,
+                    );
+                    return;
+                }
+            };
             let next_gen: u64 = self.bump_llm_generation_and_cancel_thread(thread_id);
+            if let Some(lease_id) = lease_opt {
+                let _: bool = self
+                    .get_active_ephemeral_lease()
+                    .set_if_changed(Some((peer.get_id().clone(), lease_id)));
+            }
             let Ok(abort_ctrl) = AbortController::new() else {
                 let _: String = self.append_message_to_thread_returning_id(
                     thread_id,
@@ -14947,13 +16849,15 @@ impl AgentClientState {
                 peer.get_name().clone()
             };
             let pc_prefix: &str = t(self.active_locale_untracked(), I18N_KEY_COMMON_PC_PREFIX);
-            let model_label: String = if peer.get_model_label().trim().is_empty() {
+            let effective_model_name: &str = if !selected_model_name.trim().is_empty() {
+                selected_model_name.as_str()
+            } else {
+                peer.get_model_label().trim()
+            };
+            let model_label: String = if effective_model_name.is_empty() {
                 format!("{pc_prefix} · {display_pc_name}")
             } else {
-                format!(
-                    "{pc_prefix} · {display_pc_name} ({})",
-                    peer.get_model_label()
-                )
+                format!("{pc_prefix} · {display_pc_name} ({effective_model_name})")
             };
             let voice_call_live: bool = self.has_voice_call_for_thread(thread_id);
             let new_run: WebActiveThreadRun = WebActiveThreadRun {
@@ -15041,7 +16945,7 @@ impl AgentClientState {
                 &mut outbound_history,
                 false,
             );
-            let stream_req: RemoteChatStreamRequest = RemoteChatStreamRequest::new(
+            let mut stream_req: RemoteChatStreamRequest = RemoteChatStreamRequest::new(
                 thread_id.to_string(),
                 outbound_history,
                 active_perm_mode,
@@ -15050,6 +16954,7 @@ impl AgentClientState {
                 bg_occupancy,
                 bg_threshold,
             );
+            let _: &mut RemoteChatStreamRequest = stream_req.set_model_selection(model_selection);
             self.push_log(
                 LogLevel::Info,
                 LOG_SRC_PEER,
@@ -15127,6 +17032,7 @@ impl AgentClientState {
         let mut mounted_block: Option<DynamicUiBlock> = None;
         let mut prompt_snapshot_update: Option<Box<FrozenPromptSnapshot>> = None;
         let mut subagent_event: Option<(bool, SubagentLifecycleEvent)> = None;
+        let mut subagent_stream_event: Option<(String, LlmStreamEvent)> = None;
         let snap: Option<WebStreamTickSnapshot> = {
             let Self {
                 web_active_thread_runs,
@@ -15208,6 +17114,9 @@ impl AgentClientState {
                 LlmStreamEvent::SubagentFinished(sub_ev) => {
                     subagent_event = Some((true, sub_ev));
                 }
+                LlmStreamEvent::SubagentEvent { agent_id, event } => {
+                    subagent_stream_event = Some((agent_id, *event));
+                }
                 LlmStreamEvent::Completed(_) => return,
             }
             let elapsed_secs: u64 =
@@ -15236,6 +17145,9 @@ impl AgentClientState {
         };
         if let Some((sub_finished, sub_ev)) = subagent_event {
             self.handle_subagent_lifecycle_event(thread_id, sub_finished, &sub_ev);
+        }
+        if let Some((agent_id, inner_ev)) = subagent_stream_event {
+            let _: bool = self.forward_subagent_stream_event(thread_id, &agent_id, inner_ev);
         }
         if let Some(prompt_snap) = prompt_snapshot_update {
             self.commit_thread_prompt_snapshot(thread_id, Some(*prompt_snap), false);
@@ -15350,6 +17262,7 @@ impl AgentClientState {
             live_prompt_snapshot: None,
             last_checkpoint_convo: run.get_last_checkpoint_convo().clone(),
             subagent_events: Vec::new(),
+            subagent_stream_events: Vec::new(),
         };
         self.finalize_thread_llm_turn(finished);
     }
@@ -16964,6 +18877,10 @@ impl AgentClientState {
                 Arc::clone(shared_active_prompt_snapshot);
             let bg_billing: PendingSubAgentBillingQueue = Arc::clone(pending_subagent_billing);
             let sched_for_lookup: SubAgentProfileLookup = bg_scheduler.profile_lookup();
+            let sched_for_exec: AsyncSubAgentScheduler = bg_scheduler.clone();
+            bg_scheduler.set_live_event_listener(|_: &str, _: LlmStreamEvent| {
+                Context::notify_frame_needed();
+            });
             bg_scheduler.set_work_executor(
                 move |dispatch_req: SubAgentDispatchRequest,
                       cancel_flag: Arc<AtomicBool>|
@@ -17021,21 +18938,22 @@ impl AgentClientState {
                         .sanitized()
                         .get_max_tool_calls();
                     let charter: TaskCharter = TaskCharter::new(dispatch_req.get_brief().clone());
+                    let envelope_perm: PermissionMode =
+                        envelope.get_client_config().get_permission_mode();
                     let mut contract: WorkContract =
-                        CoordinationBlackboard::build_subagent_work_contract(
+                        CoordinationBlackboard::build_subagent_work_contract_with_permission(
                             &profile,
                             &charter,
                             &bg_blackboard,
                             dispatch_req.get_agent_name(),
                             dispatch_req.get_brief(),
                             Vec::new(),
+                            envelope_perm,
                         );
                     let _: &mut WorkContract = contract
                         .set_max_tool_rounds(configured_max_tool_calls)
                         .set_user_words(dispatch_req.get_brief().clone())
                         .set_depth(1);
-                    let envelope_perm: PermissionMode =
-                        envelope.get_client_config().get_permission_mode();
                     if bg_engine.device_info().get_permission_mode() != envelope_perm {
                         let _: AgentRpcResponse =
                             bg_engine.dispatch_rpc(AgentRpcRequest::SetPermissionMode {
@@ -17048,24 +18966,24 @@ impl AgentClientState {
                         .ok()
                         .and_then(|g: RwLockReadGuard<'_, Option<FrozenPromptSnapshot>>| g.clone())
                         .filter(|snap: &FrozenPromptSnapshot| !snap.get_is_pending_freeze());
-                    AsyncSubAgentScheduler::execute_work_contract_with_snapshot(
-                        &bg_engine,
-                        &resolved_models,
-                        &profile,
-                        &contract,
-                        &bg_blackboard,
-                        bg_parent_snapshot.as_ref(),
-                        &cancel_flag,
-                    )
-                    .map(|report: HandoverReport| {
-                        Self::push_pending_subagent_billing(
-                            &bg_billing,
+                    sched_for_exec
+                        .execute_work_contract_streaming(
+                            &bg_engine,
                             &resolved_models,
-                            worker_model_id.as_str(),
-                            &report,
-                        );
-                        report.render_compact_markdown()
-                    })
+                            &profile,
+                            &contract,
+                            &bg_blackboard,
+                            (bg_parent_snapshot.as_ref(), &cancel_flag),
+                        )
+                        .map(|report: HandoverReport| {
+                            Self::push_pending_subagent_billing(
+                                &bg_billing,
+                                &resolved_models,
+                                worker_model_id.as_str(),
+                                &report,
+                            );
+                            report.render_compact_markdown()
+                        })
                 },
             );
         }
@@ -19218,6 +21136,17 @@ impl AgentClientState {
                         self.push_log(LogLevel::Error, LOG_SRC_PEER, notice);
                     }
                 },
+                VoiceAsyncEvent::PairPcClaimedWithCatalog(outcome) => match outcome {
+                    Ok((profile, catalog)) => {
+                        let saved: PairedPcProfile = self.apply_paired_pc_profile(profile);
+                        self.seed_remote_models_catalog(saved.get_id().as_str(), catalog);
+                    }
+                    Err(err_msg) => {
+                        let notice: String = format!("PC pairing failed: {err_msg}");
+                        let _: bool = self.get_status_banner().set_if_changed(notice.clone());
+                        self.push_log(LogLevel::Error, LOG_SRC_PEER, notice);
+                    }
+                },
                 VoiceAsyncEvent::ConfigSyncFetched(outcome) => match outcome {
                     Ok(envelope) => {
                         if let Err(err_msg) = self.apply_full_config_overwrite(*envelope) {
@@ -21291,43 +23220,45 @@ impl AgentClientState {
                         } = self;
                         Arc::clone(pending_subagent_billing)
                     };
+                    let sched_stream: AsyncSubAgentScheduler = scheduler.clone();
                     scheduler.spawn_async(
                         req,
                         move |dispatch_req: SubAgentDispatchRequest,
                               cancel_flag: Arc<AtomicBool>|
                               -> Result<String, String> {
                             let mut contract: WorkContract =
-                                CoordinationBlackboard::build_subagent_work_contract(
+                                CoordinationBlackboard::build_subagent_work_contract_with_permission(
                                     &bg_profile,
                                     &bg_charter,
                                     &bg_blackboard,
                                     dispatch_req.get_agent_name(),
                                     dispatch_req.get_brief(),
                                     Vec::new(),
+                                    parent_perm,
                                 );
                             let _: &mut WorkContract = contract
                                 .set_max_tool_rounds(bg_max_tool_calls)
                                 .set_user_words(dispatch_req.get_brief().clone())
                                 .set_depth(1);
                             let worker_model_id: String = bg_profile.get_model_profile_id().clone();
-                            AsyncSubAgentScheduler::execute_work_contract_with_snapshot(
-                                &bg_engine,
-                                &resolved_models,
-                                &bg_profile,
-                                &contract,
-                                &bg_blackboard,
-                                bg_parent_snapshot.as_ref(),
-                                &cancel_flag,
-                            )
-                            .map(|report: HandoverReport| {
-                                Self::push_pending_subagent_billing(
-                                    &bg_billing,
+                            sched_stream
+                                .execute_work_contract_streaming(
+                                    &bg_engine,
                                     &resolved_models,
-                                    worker_model_id.as_str(),
-                                    &report,
-                                );
-                                report.render_compact_markdown()
-                            })
+                                    &bg_profile,
+                                    &contract,
+                                    &bg_blackboard,
+                                    (bg_parent_snapshot.as_ref(), &cancel_flag),
+                                )
+                                .map(|report: HandoverReport| {
+                                    Self::push_pending_subagent_billing(
+                                        &bg_billing,
+                                        &resolved_models,
+                                        worker_model_id.as_str(),
+                                        &report,
+                                    );
+                                    report.render_compact_markdown()
+                                })
                         },
                     )
                 } else {
@@ -21520,15 +23451,37 @@ impl AgentClientState {
     /// - `bool` - `true` when at least one live child thread was materialized or completed sub-agent result was delivered.
     pub fn poll_async_subagents(&self) -> bool {
         let synced_running: bool = self.sync_running_subagent_threads();
+        let mut live_forwarded: bool = false;
+        for (agent_key, ev) in self.subagent_scheduler().drain_live_events().into_iter() {
+            if self.forward_subagent_stream_event("", &agent_key, ev) {
+                live_forwarded = true;
+            }
+        }
         let completed: Vec<AsyncSubAgentTaskRecord> =
             self.subagent_scheduler().drain_completed_inbox();
         if completed.is_empty() {
-            return synced_running;
+            return synced_running || live_forwarded;
         }
         for rec in completed.into_iter() {
-            let body: String = if rec.get_state() == AsyncSubAgentTaskState::Completed {
+            let succeeded: bool = rec.get_state() == AsyncSubAgentTaskState::Completed;
+            let child_raw_md: String = if succeeded {
+                if !rec.get_full_output_markdown().trim().is_empty() {
+                    rec.get_full_output_markdown().clone()
+                } else {
+                    rec.get_output().clone()
+                }
+            } else if !rec.get_error().trim().is_empty() {
+                rec.get_error().clone()
+            } else {
+                I18nLabels::async_subagent_task_state(
+                    self.active_locale_untracked(),
+                    rec.get_state(),
+                )
+                .to_string()
+            };
+            let parent_preview_src: String = if succeeded {
                 let raw_out: &str = rec.get_output().as_str();
-                let rendered_out: String = if raw_out.chars().count() > HARNESS_PYRAMID_MAX_CHARS {
+                if raw_out.chars().count() > HARNESS_PYRAMID_MAX_CHARS {
                     SubagentReportPayload::format_pyramid_brief(
                         "",
                         raw_out,
@@ -21536,29 +23489,11 @@ impl AgentClientState {
                     )
                 } else {
                     raw_out.to_string()
-                };
-                format!(
-                    "**Sub-agent `@{}`** ({} · `{}` · {}ms)\n\n{}",
-                    rec.get_agent_name(),
-                    rec.get_role(),
-                    rec.get_task_id(),
-                    rec.get_duration_ms(),
-                    rendered_out
-                )
+                }
             } else {
-                format!(
-                    "**Sub-agent `@{}`** ({} · `{}` · {})\n\n{}",
-                    rec.get_agent_name(),
-                    rec.get_role(),
-                    rec.get_task_id(),
-                    I18nLabels::async_subagent_task_state(
-                        self.active_locale_untracked(),
-                        rec.get_state(),
-                    ),
-                    rec.get_error()
-                )
+                rec.get_error().clone()
             };
-            let level: LogLevel = if rec.get_state() == AsyncSubAgentTaskState::Completed {
+            let level: LogLevel = if succeeded {
                 LogLevel::Info
             } else {
                 LogLevel::Warn
@@ -21623,8 +23558,7 @@ impl AgentClientState {
                     rec.get_brief(),
                 )
             });
-            let succeeded: bool = rec.get_state() == AsyncSubAgentTaskState::Completed;
-            let visible_est: u64 = Self::estimate_text_tokens(rec.get_output().as_str());
+            let visible_est: u64 = Self::estimate_text_tokens(child_raw_md.as_str());
             let mut sub_ev: SessionUsageEvent = SessionUsageEvent::default();
             if let Some(billed) = self.take_pending_subagent_billing(rec.get_agent_name().as_str())
             {
@@ -21643,15 +23577,29 @@ impl AgentClientState {
                     .set_elapsed_ms(billed.duration_ms.max(rec.get_duration_ms()))
                     .set_estimated_cost(billed.estimated_cost);
             } else {
-                let fallback_model: String = self
-                    .resolve_thread_model_profile(&origin_thread_id)
-                    .map(|p: ModelProviderProfile| p.get_model_id().clone())
-                    .unwrap_or_else(|| self.get_active_model().get_untracked());
+                let fallback_model: String = if !rec.get_model_id().trim().is_empty() {
+                    rec.get_model_id().clone()
+                } else {
+                    self.resolve_thread_model_profile(&origin_thread_id)
+                        .map(|p: ModelProviderProfile| p.get_model_id().clone())
+                        .unwrap_or_else(|| self.get_active_model().get_untracked())
+                };
+                let rec_p: u64 = u64::from(rec.get_prompt_tokens());
+                let rec_c: u64 = u64::from(rec.get_completion_tokens());
+                let rec_cache: u64 = u64::from(rec.get_cache_read_tokens());
+                let rec_tot: u64 = if rec_p + rec_c > 0 {
+                    rec_p.saturating_add(rec_c)
+                } else {
+                    visible_est
+                };
                 let _: &mut SessionUsageEvent = sub_ev
                     .set_provider_name(LOG_SRC_SWARM.to_string())
                     .set_model_id(fallback_model)
-                    .set_completion_tokens(visible_est)
-                    .set_total_tokens(visible_est)
+                    .set_prompt_tokens(rec_p)
+                    .set_cache_read_tokens(rec_cache)
+                    .set_uncached_prompt_tokens(rec_p.saturating_sub(rec_cache))
+                    .set_completion_tokens(if rec_c > 0 { rec_c } else { visible_est })
+                    .set_total_tokens(rec_tot)
                     .set_elapsed_ms(rec.get_duration_ms());
             }
             let _: &mut SessionUsageEvent = sub_ev
@@ -21660,16 +23608,23 @@ impl AgentClientState {
                 .set_thread_title(format!("@{}", rec.get_agent_name()))
                 .set_visible_output_tokens(visible_est)
                 .set_parent_thread_id(Some(origin_thread_id.clone()))
+                .set_tool_calls(rec.get_call_records().len())
                 .set_success(succeeded)
                 .set_source(UsageEventSource::SubAgent);
             self.record_usage_event(sub_ev);
-            let _: String = self.append_message_to_thread_returning_id(
-                &child_thread_id,
-                ChatRole::Assistant,
-                &format!("@{}", rec.get_agent_name()),
-                (body.clone(), String::new()),
-                Vec::new(),
-                None,
+            let child_author: String = format!("@{}", rec.get_agent_name().trim_start_matches('@'));
+            self.finalize_subagent_child_thread(
+                (&child_thread_id, &origin_thread_id),
+                (&child_author, rec.get_model_id(), succeeded),
+                (&child_raw_md, rec.get_reasoning_content()),
+                (rec.get_call_records(), rec.get_dynamic_blocks()),
+                (
+                    rec.get_duration_ms(),
+                    rec.get_prompt_tokens(),
+                    rec.get_completion_tokens(),
+                    rec.get_cache_read_tokens(),
+                    false,
+                ),
             );
             if origin_thread_id != child_thread_id {
                 let status_label: &str = if succeeded {
@@ -21677,7 +23632,9 @@ impl AgentClientState {
                 } else {
                     SUBAGENT_HANDOVER_STATUS_FAILED
                 };
-                let first_line: &str = body
+                let clean_preview_src: String =
+                    strip_internal_wire_notices_from_text(&parent_preview_src);
+                let first_line: &str = clean_preview_src
                     .lines()
                     .map(str::trim)
                     .find(|line: &&str| !line.is_empty())
@@ -21694,33 +23651,12 @@ impl AgentClientState {
                 let _: String = self.append_message_to_thread_returning_id(
                     &origin_thread_id,
                     ChatRole::Assistant,
-                    &format!("@{}", rec.get_agent_name()),
+                    &child_author,
                     (handover_body, String::new()),
                     Vec::new(),
                     None,
                 );
             }
-            let final_status: ThreadRunStatus = if succeeded {
-                ThreadRunStatus::Completed
-            } else {
-                ThreadRunStatus::Failed
-            };
-            let elapsed_secs: u64 = rec.get_duration_ms() / 1000;
-            self.set_thread_run_state(
-                &child_thread_id,
-                ThreadSidebarRuntime::new(final_status, elapsed_secs, 0, String::new()),
-            );
-            let mut threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
-            if let Some(child_entry) =
-                threads.iter_mut().find(|t: &&mut AgentConversationThread| {
-                    t.get_id().as_str() == child_thread_id.as_str()
-                })
-            {
-                let _: &mut AgentConversationThread = child_entry
-                    .set_last_run_status(final_status)
-                    .set_last_run_duration_secs(elapsed_secs);
-            }
-            let _: bool = self.get_threads().set(threads);
             if succeeded && !rec.get_output().trim().is_empty() {
                 let _: usize = self
                     .dispatch_ai_subagent_directives_for_thread(&child_thread_id, rec.get_output());
@@ -22286,15 +24222,56 @@ impl AgentClientState {
                         json!({
                             "id": p.get_id(),
                             TKEY_NAME: p.get_name(),
-                            "model_id": p.get_model_id(),
+                            LIST_MODELS_KEY_MODEL_ID: p.get_model_id(),
+                            LIST_MODELS_KEY_WIRE_API: p.get_wire_api().as_str(),
+                            LIST_MODELS_KEY_CONTEXT_WINDOW: p.get_context_window(),
                             TKEY_ACTIVE: p.get_id().as_str() == store.get_active_profile_id().as_str(),
                         })
                     })
                     .collect();
+                let active_target: ThreadExecutionTarget =
+                    self.get_active_thread_target().get_untracked();
+                let remote_pc_id_opt: Option<String> = match active_target {
+                    ThreadExecutionTarget::RemotePc { pc_id, .. } => Some(pc_id),
+                    ThreadExecutionTarget::Local => None,
+                };
+                let remote_entries: Vec<Value> = remote_pc_id_opt
+                    .as_deref()
+                    .map(|pc_id: &str| self.cached_remote_models_for_peer(pc_id))
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|entry: RemoteModelCatalogEntry| {
+                        json!({
+                            LIST_MODELS_KEY_PROFILE_ID: entry.get_profile_id(),
+                            LIST_MODELS_KEY_DISPLAY_NAME: entry.get_display_name(),
+                            LIST_MODELS_KEY_MODEL_ID: entry.get_model_id(),
+                            LIST_MODELS_KEY_WIRE_API: entry.get_wire_api().as_str(),
+                            LIST_MODELS_KEY_CONTEXT_WINDOW: entry.get_context_window(),
+                            TKEY_ACTIVE: entry.get_is_active(),
+                            LIST_MODELS_KEY_HAS_API_KEY: entry.get_has_api_key(),
+                        })
+                    })
+                    .collect();
+                let active_source: ThreadModelSource =
+                    self.get_active_thread_model_source().get_untracked();
+                let source_json: Value = match active_source {
+                    ThreadModelSource::Local => json!({
+                        LIST_MODELS_KEY_KIND: LIST_MODELS_SOURCE_LOCAL,
+                    }),
+                    ThreadModelSource::Remote { pc_id, profile_id } => json!({
+                        LIST_MODELS_KEY_KIND: LIST_MODELS_SOURCE_REMOTE,
+                        LIST_MODELS_KEY_REMOTE_PC_ID: pc_id,
+                        LIST_MODELS_KEY_PROFILE_ID: profile_id,
+                    }),
+                };
                 Ok(json!({
                     "ok": true,
                     "active_profile_id": store.get_active_profile_id(),
                     "profiles": list,
+                    LIST_MODELS_KEY_LOCAL_PROFILES: list,
+                    LIST_MODELS_KEY_REMOTE_PC_ID: remote_pc_id_opt,
+                    LIST_MODELS_KEY_REMOTE_MODELS: remote_entries,
+                    LIST_MODELS_KEY_ACTIVE_MODEL_SOURCE: source_json,
                 }))
             }
             ClientControlAction::SelectModel { profile_id } => {
@@ -25772,23 +27749,80 @@ impl AgentClientState {
             .is_ok_and(|mgr: Ref<'_, GuestHotSwapManager>| mgr.active_runtime().is_some())
     }
 
-    /// Returns `true` when a warm last-known-good full-app `.wasm` module is available or a full-app `.wasm` update can be rolled back.
+    /// Returns `true` when a warm last-known-good full-app `.wasm` module (`lkg_depth > 0`) or a prior non-active version history entry is available for rollback.
     ///
     /// # Returns
     ///
-    /// - `bool` - `true` when rollback is available.
+    /// - `bool` - `true` when a rollback target is available.
     #[must_use]
     pub fn can_rollback_app_wasm(&self) -> bool {
         let snap: ReleaseUpdateSnapshot = self.get_release_update_snapshot().get();
-        let has_lkg: bool = self.get_guest_hot_swap().try_borrow().is_ok_and(
+        let has_host_target: bool = self.get_guest_hot_swap().try_borrow().is_ok_and(
             |mgr: Ref<'_, GuestHotSwapManager>| {
-                mgr.lkg_depth() > 0 || mgr.active_runtime().is_some()
+                mgr.lkg_depth() > 0
+                    || mgr
+                        .version_history()
+                        .iter()
+                        .any(|entry: &GuestVersionHistoryEntry| !entry.get_active())
             },
         );
-        has_lkg || snap.get_full_app_wasm_active()
+        let has_history_target: bool = snap
+            .get_version_history()
+            .iter()
+            .any(|entry: &GuestVersionHistoryEntry| !entry.get_active());
+        has_host_target || has_history_target
     }
 
-    /// Rolls back an active Full-App Dynamic WASM release to the previous warm last-known-good module (or built-in native when no LKG remains).
+    /// Returns the ordered list of installed Full-App WASM versions for Settings inspection and switching.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<GuestVersionHistoryEntry>` - Ordered installed version history entries (newest first).
+    #[must_use]
+    pub fn app_wasm_version_history(&self) -> Vec<GuestVersionHistoryEntry> {
+        let host_history: Vec<GuestVersionHistoryEntry> = self
+            .get_guest_hot_swap()
+            .try_borrow()
+            .map(|mgr: Ref<'_, GuestHotSwapManager>| mgr.version_history())
+            .unwrap_or_default();
+        if !host_history.is_empty() {
+            return host_history;
+        }
+        self.get_release_update_snapshot()
+            .get_untracked()
+            .get_version_history()
+            .clone()
+    }
+
+    /// Returns the list of crash-loop quarantined Full-App WASM SHA-256 digests recorded in persistence.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<String>` - Lowercase SHA-256 digests quarantined after crash loops or runtime traps.
+    #[must_use]
+    pub fn quarantined_app_wasm_sha256s(&self) -> Vec<String> {
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        {
+            Vec::new()
+        }
+        #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+        {
+            let data_dir: String = self.get_persistent_home_path().get_untracked();
+            if data_dir.trim().is_empty() {
+                return Vec::new();
+            }
+            let updates_dir: PathBuf = resolve_agent_updates_dir(Path::new(&data_dir));
+            let store: GuestPersistenceStore = GuestPersistenceStore::new(updates_dir);
+            store
+                .load_metadata()
+                .ok()
+                .flatten()
+                .map(|meta: GuestPersistenceMetadata| meta.get_quarantined_sha256s().clone())
+                .unwrap_or_default()
+        }
+    }
+
+    /// Rolls back an active Full-App Dynamic WASM release to the previous warm last-known-good module (or built-in native when no LKG remains) and unmounts any partial `RELEASE_HOT_UPDATE_SLOT` patch.
     pub fn rollback_release_app_wasm(&self) {
         #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
         {
@@ -25799,8 +27833,15 @@ impl AgentClientState {
         #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
         {
             let Self {
-                release_updater, ..
+                release_updater,
+                wasm_dynamic_manager,
+                ..
             } = self;
+            if let Ok(slot) = wasm_dynamic_manager.try_borrow()
+                && let Some(mgr) = slot.as_ref()
+            {
+                mgr.unmount_partial(RELEASE_HOT_UPDATE_SLOT);
+            }
             let next_snap: Option<ReleaseUpdateSnapshot> = release_updater
                 .try_borrow_mut()
                 .ok()
@@ -26330,13 +28371,26 @@ impl AgentClientState {
         }
         let eng: SandboxEngine = self.sandbox_engine();
         let mut policy: SandboxPolicy = eng.policy();
+        let mut prefs: UserPreferences = self.get_user_preferences().get_untracked();
+        let is_bypass: bool = matches!(mode, SandboxMode::FullAccess | SandboxMode::Disabled);
+        let eff_network: SandboxNetworkPolicy = if is_bypass && confirmed {
+            SandboxNetworkPolicy::AllowAll
+        } else {
+            parse_sandbox_network_preference(prefs.get_sandbox_network())
+        };
+        let eff_require_os: bool = if is_bypass && confirmed {
+            false
+        } else {
+            prefs.get_sandbox_require_os_isolation()
+        };
         let _: &mut SandboxPolicy = policy
             .set_mode(mode)
             .set_full_access_confirmed(mode == SandboxMode::FullAccess && confirmed)
-            .set_disabled_override(mode == SandboxMode::Disabled && confirmed);
+            .set_disabled_override(mode == SandboxMode::Disabled && confirmed)
+            .set_network(eff_network)
+            .set_require_os_isolation(eff_require_os);
         eng.set_policy(policy);
         self.get_engine().set_sandbox_engine(eng);
-        let mut prefs: UserPreferences = self.get_user_preferences().get_untracked();
         let _: &mut UserPreferences = prefs.set_sandbox_mode(mode.as_str().to_string());
         let clean: UserPreferences = prefs.sanitized();
         let _: bool = self.get_user_preferences().set_if_changed(clean);
@@ -26797,7 +28851,9 @@ impl AgentClientState {
         let mut raw_messages_json: Vec<Value> = Vec::with_capacity(chat_msgs.len());
         let mut proto_messages: Vec<AgentMessageRecord> = Vec::with_capacity(chat_msgs.len());
         for msg in chat_msgs.iter() {
-            raw_messages_json.push(chat_message_to_json_value(msg));
+            if let Ok(encoded_msg) = to_value(chat_message_to_conversation(msg)) {
+                raw_messages_json.push(encoded_msg);
+            }
             let role_str: &str = match msg.get_role() {
                 ChatRole::User => SNAPSHOT_ROLE_USER,
                 ChatRole::Assistant => SNAPSHOT_ROLE_ASSISTANT,
@@ -26869,6 +28925,7 @@ impl AgentClientState {
             (oid, ojson)
         };
         let snap_prompt: Option<FrozenPromptSnapshot> = self.thread_prompt_snapshot(&active_id);
+        let wire_supps: BTreeMap<String, Vec<String>> = self.thread_wire_supplements(&active_id);
         let mut record: SessionSnapshotRecord = SessionSnapshotRecord::new(
             SESSION_SNAPSHOT_SCHEMA_VERSION,
             String::new(),
@@ -26886,6 +28943,7 @@ impl AgentClientState {
             .set_message_blocks(msg_blocks)
             .set_message_reasonings(msg_reasonings)
             .set_message_timelines(self.get_message_timelines().get_untracked())
+            .set_message_wire_supplements(wire_supps)
             .set_call_records(self.get_thread_call_records().get_untracked())
             .set_task_charter(self.get_task_charter().get_untracked())
             .set_coordination_metrics(self.get_coordination_metrics().get_untracked())
@@ -27011,21 +29069,29 @@ impl AgentClientState {
             target
                 .get_raw_messages_json()
                 .iter()
-                .filter_map(chat_message_from_json_value)
+                .filter_map(|v: &Value| {
+                    from_value::<ConversationMessage>(v.clone()).ok().map(
+                        |cm: ConversationMessage| {
+                            let mut ui_msg: ChatMessageData = conversation_to_chat_message(&cm);
+                            let _: &mut ChatMessageData = ui_msg.set_is_streaming(false);
+                            ui_msg
+                        },
+                    )
+                })
                 .collect()
         } else {
             target
                 .get_messages()
                 .iter()
-                .filter_map(|m: &AgentMessageRecord| {
-                    let val: Value = json!({
-                        JKEY_ID: m.get_id(),
-                        JKEY_ROLE: m.get_role(),
-                        TKEY_AUTHOR: m.get_author(),
-                        TKEY_TIMESTAMP: m.get_timestamp(),
-                        TKEY_CONTENT: m.get_markdown(),
-                    });
-                    chat_message_from_json_value(&val)
+                .map(|m: &AgentMessageRecord| {
+                    let conv_msg: ConversationMessage = ConversationMessage::new(
+                        m.get_id().clone(),
+                        ConversationRole::parse_wire(m.get_role()),
+                        m.get_author().clone(),
+                        m.get_timestamp().clone(),
+                        m.get_markdown().clone(),
+                    );
+                    conversation_to_chat_message(&conv_msg)
                 })
                 .collect()
         };
@@ -27043,6 +29109,16 @@ impl AgentClientState {
         let _: bool = self
             .get_message_timelines()
             .set(target.get_message_timelines().clone());
+        let mut threads_for_supps: Vec<AgentConversationThread> =
+            self.get_threads().get_untracked();
+        if let Some(entry) = threads_for_supps
+            .iter_mut()
+            .find(|t: &&mut AgentConversationThread| t.get_id().as_str() == active_id.as_str())
+        {
+            let _: &mut AgentConversationThread =
+                entry.set_message_wire_supplements(target.get_message_wire_supplements().clone());
+            let _: bool = self.get_threads().set(threads_for_supps);
+        }
         let _: bool = self
             .get_thread_call_records()
             .set(target.get_call_records().clone());
@@ -29523,29 +31599,52 @@ impl AgentClientState {
     ) -> Result<SanitizedExportPayload, String> {
         let active_id: String = self.get_active_thread_id().get_untracked();
         let title: String = self.thread_title_by_id(&active_id);
-        let messages: Vec<ChatMessageData> = self.get_chat_messages().get_untracked();
-        let timelines: BTreeMap<String, Vec<ChatTimelineSegment>> =
-            self.get_message_timelines().get_untracked();
-        let reasonings: BTreeMap<String, String> = self.get_message_reasonings().get_untracked();
-        let blocks: BTreeMap<String, Vec<DynamicUiBlock>> =
-            self.get_message_blocks().get_untracked();
-        let call_records: Vec<AgentCallRecord> = self.get_thread_call_records().get_untracked();
-        let charter: TaskCharter = self.get_task_charter().get_untracked();
-        let metrics: CoordinationMetrics = self.get_coordination_metrics().get_untracked();
+        let messages: Vec<ConversationMessage> = self
+            .get_chat_messages()
+            .get_untracked()
+            .iter()
+            .map(|msg: &ChatMessageData| {
+                let mut conv: ConversationMessage = chat_message_to_conversation(msg);
+                let author_override: Option<String> = match conv.get_role() {
+                    ConversationRole::User => Some(CHAT_AUTHOR_USER.to_string()),
+                    ConversationRole::System => Some(CHAT_AUTHOR_CLIENT.to_string()),
+                    ConversationRole::Assistant => None,
+                };
+                if let Some(next_author) = author_override {
+                    let _: &mut ConversationMessage = conv.set_author(next_author);
+                }
+                conv
+            })
+            .collect();
+        let mut export_thread: ConversationThread = ConversationThread::new(
+            active_id,
+            title,
+            AgentRuntimeEngine::current_timestamp(),
+            messages,
+            self.get_dynamic_blocks().get_untracked(),
+        );
+        let _: &mut ConversationThread = export_thread
+            .set_message_timelines(self.get_message_timelines().get_untracked())
+            .set_message_reasonings(self.get_message_reasonings().get_untracked())
+            .set_message_blocks(self.get_message_blocks().get_untracked())
+            .set_call_records(self.get_thread_call_records().get_untracked())
+            .set_task_charter(self.get_task_charter().get_untracked())
+            .set_coordination_metrics(self.get_coordination_metrics().get_untracked());
         let known_secrets: Vec<String> = self.collect_live_known_secrets();
         let ws_root: PathBuf = self.get_engine().workspace_root();
         let ws_label: String = ws_root.display().to_string();
-        let export_msgs: Vec<ExportMessageRecord> =
-            build_export_messages(&messages, &timelines, &reasonings, &blocks);
-        let exported_at: String = format_local_timestamp(EXPORT_TIMESTAMP_FMT);
-        let mut input: ConversationExportInput =
-            ConversationExportInput::new(active_id, title, exported_at, ws_label, export_msgs);
-        let _: &mut ConversationExportInput = input
-            .set_call_records(call_records)
-            .set_task_charter(Some(charter))
-            .set_coordination_metrics(Some(metrics))
-            .set_known_secrets(known_secrets);
-        SanitizedExportPayload::export_transcript(&input, format)
+        match format {
+            ExportFormat::Markdown => SessionWorkspaceServices::export_thread_markdown(
+                &export_thread,
+                &ws_label,
+                &known_secrets,
+            ),
+            ExportFormat::Json => SessionWorkspaceServices::export_thread_json(
+                &export_thread,
+                &ws_label,
+                &known_secrets,
+            ),
+        }
     }
 
     /// Shares the sanitized conversation transcript via native OS share sheet (`ACTION_SEND` / `UIActivityViewController`) when supported, or copies it to clipboard as fallback.
@@ -29629,6 +31728,20 @@ impl AgentClientState {
                     secrets.push(resolved);
                 }
             }
+            for (hdr_key, raw_hdr_val) in profile.get_custom_headers().iter() {
+                let lower_key: String = hdr_key.trim().to_ascii_lowercase();
+                let is_sensitive_hdr: bool = CC_SNAP_SECRET_HEADER_MARKERS
+                    .iter()
+                    .any(|marker: &&str| lower_key.contains(*marker));
+                if is_sensitive_hdr && !raw_hdr_val.trim().is_empty() {
+                    secrets.push(raw_hdr_val.clone());
+                    let resolved_hdr: String =
+                        AgentConfigStore::resolve_secret_value(raw_hdr_val, &vault);
+                    if !resolved_hdr.trim().is_empty() {
+                        secrets.push(resolved_hdr);
+                    }
+                }
+            }
         }
         let voice_cfg: VoiceConfig = self.get_voice_config().get_untracked();
         let raw_voice_key: &str = voice_cfg.get_api_key().as_str();
@@ -29667,6 +31780,44 @@ impl AgentClientState {
         let peer_a2a_tok: String = self.get_a2a_peer_token_input().get_untracked();
         if !peer_a2a_tok.trim().is_empty() {
             secrets.push(peer_a2a_tok);
+        }
+        let saved_signals: Vec<SavedSignalNetworkProfile> =
+            self.get_signal_saved_networks().get_untracked();
+        for sig_prof in saved_signals.iter() {
+            if !sig_prof.get_node_secret().trim().is_empty() {
+                secrets.push(sig_prof.get_node_secret().clone());
+            }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let sig_path_opt: Option<PathBuf> = {
+                let Self {
+                    persistent_paths, ..
+                } = self;
+                persistent_paths.try_borrow().ok().map(
+                    |paths_ref: Ref<'_, PersistentStoragePaths>| {
+                        resolve_signal_store_path(&paths_ref.client_config_path)
+                    },
+                )
+            };
+            if let Some(sig_path) = sig_path_opt {
+                let loaded_sig: SignalNetworkStore =
+                    SignalMeshClient::load_signal_networks(&sig_path);
+                for sig_prof in loaded_sig.get_networks().iter() {
+                    if !sig_prof.get_node_secret().trim().is_empty() {
+                        secrets.push(sig_prof.get_node_secret().clone());
+                    }
+                }
+            }
+        }
+        #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+        {
+            let loaded_sig: SignalNetworkStore = web_load_signal_network_store();
+            for sig_prof in loaded_sig.get_networks().iter() {
+                if !sig_prof.get_node_secret().trim().is_empty() {
+                    secrets.push(sig_prof.get_node_secret().clone());
+                }
+            }
         }
         secrets
     }
@@ -31575,7 +33726,8 @@ impl AgentClientState {
                 );
                 let claim: RemotePairClaimResponse = client.claim_pairing()?;
                 let profile: PairedPcProfile = build_paired_pc_profile_from_claim(&payload, &claim);
-                let _: PairedPcProfile = self.apply_paired_pc_profile(profile);
+                let saved: PairedPcProfile = self.apply_paired_pc_profile(profile);
+                self.seed_remote_models_from_claim(saved.get_id().as_str(), &claim);
                 Ok(QrScanDispatchOutcome::RemotePairCompleted)
             }
             EuvAgentQrProtocol::FullConfigSyncLan(payload) => {
@@ -31634,14 +33786,17 @@ impl AgentClientState {
                     payload.get_endpoint_url().clone(),
                     payload.get_token().clone(),
                 );
-                let outcome: Result<PairedPcProfile, String> =
-                    client
-                        .claim_pairing()
-                        .map(|claim: RemotePairClaimResponse| {
-                            build_paired_pc_profile_from_claim(&payload, &claim)
-                        });
+                let outcome: Result<(PairedPcProfile, RemoteModelCatalogResponse), String> = client
+                    .claim_pairing()
+                    .map(|claim: RemotePairClaimResponse| {
+                        let prof: PairedPcProfile =
+                            build_paired_pc_profile_from_claim(&payload, &claim);
+                        let catalog: RemoteModelCatalogResponse =
+                            build_remote_catalog_from_claim(&claim);
+                        (prof, catalog)
+                    });
                 let _: Result<(), SendError<VoiceAsyncEvent>> =
-                    tx.send(VoiceAsyncEvent::PairPcClaimed(outcome));
+                    tx.send(VoiceAsyncEvent::PairPcClaimedWithCatalog(outcome));
             });
         }
         #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
@@ -32837,9 +34992,13 @@ impl AgentClientState {
         } else {
             Some(persona_trimmed.as_str())
         };
-        let perm_mode: PermissionMode = self.get_permission_policy().get_untracked().get_mode();
-        let role: AgentCoordinationRole =
-            AgentCoordinationRole::from_role_and_permission(DEFAULT_MAIN_AGENT_ROLE, perm_mode);
+        let perm_mode: PermissionMode = self.effective_permission_mode_for_thread(&active_id);
+        let chat_mode: ChatExecutionMode = self.effective_chat_mode_for_thread(&active_id);
+        let role: AgentCoordinationRole = if matches!(chat_mode, ChatExecutionMode::Swarm { .. }) {
+            AgentCoordinationRole::Coordinator
+        } else {
+            AgentCoordinationRole::from_role_and_permission(DEFAULT_MAIN_AGENT_ROLE, perm_mode)
+        };
         let ctx_win: u64 = self.active_context_window_tokens().max(1);
         let mut next_snap: FrozenPromptSnapshot =
             ProviderStepResponse::build_frozen_prompt_snapshot(
@@ -32866,7 +35025,7 @@ impl AgentClientState {
         next_epoch
     }
 
-    /// Appends a one-shot `<availability_notice>` once per `change_gen` onto the trailing `User` turn of `llm_history` and persists it verbatim on the matching chat message without modifying any earlier user turn.
+    /// Appends a one-shot `<availability_notice>` once per `change_gen` onto the trailing `User` turn of `llm_history` on the wire and records it in `AgentConversationThread::message_wire_supplements` without ever mutating visible `ChatMessageData::content`.
     ///
     /// # Arguments
     ///
@@ -32903,46 +35062,29 @@ impl AgentClientState {
             let _: &mut LlmChatMessage = last_user.set_content(updated);
         }
         let active_id: String = self.get_active_thread_id().get_untracked();
-        if thread_id == active_id.as_str() {
-            let mut msgs: Vec<ChatMessageData> = self.get_chat_messages().get_untracked();
-            if let Some(chat_user) = msgs
-                .iter_mut()
+        let trailing_user_msg_id: Option<String> = if thread_id == active_id.as_str() {
+            self.get_chat_messages()
+                .get_untracked()
+                .iter()
                 .rev()
-                .find(|msg: &&mut ChatMessageData| msg.get_role() == ChatRole::User)
-                && !chat_user
-                    .get_content()
-                    .contains(PROMPT_AVAILABILITY_NOTICE_OPEN)
-            {
-                let updated: String = if chat_user.get_content().trim().is_empty() {
-                    notice
-                } else {
-                    format!("{}\n\n{notice}", chat_user.get_content())
-                };
-                let _: &mut ChatMessageData = chat_user.set_content(updated);
-                let _: bool = self.get_chat_messages().set(msgs);
-            }
+                .find(|msg: &&ChatMessageData| msg.get_role() == ChatRole::User)
+                .map(|msg: &ChatMessageData| msg.get_id().clone())
         } else {
-            let mut threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
-            if let Some(entry) = threads
-                .iter_mut()
-                .find(|item: &&mut AgentConversationThread| item.get_id().as_str() == thread_id)
-                && let Some(chat_user) = entry
-                    .get_mut_messages()
-                    .iter_mut()
-                    .rev()
-                    .find(|msg: &&mut ChatMessageData| msg.get_role() == ChatRole::User)
-                && !chat_user
-                    .get_content()
-                    .contains(PROMPT_AVAILABILITY_NOTICE_OPEN)
-            {
-                let updated: String = if chat_user.get_content().trim().is_empty() {
-                    notice
-                } else {
-                    format!("{}\n\n{notice}", chat_user.get_content())
-                };
-                let _: &mut ChatMessageData = chat_user.set_content(updated);
-                let _: bool = self.get_threads().set(threads);
-            }
+            self.get_threads()
+                .get_untracked()
+                .iter()
+                .find(|item: &&AgentConversationThread| item.get_id().as_str() == thread_id)
+                .and_then(|entry: &AgentConversationThread| {
+                    entry
+                        .get_messages()
+                        .iter()
+                        .rev()
+                        .find(|msg: &&ChatMessageData| msg.get_role() == ChatRole::User)
+                        .map(|msg: &ChatMessageData| msg.get_id().clone())
+                })
+        };
+        if let Some(msg_id) = trailing_user_msg_id {
+            self.append_thread_wire_supplement(thread_id, &msg_id, &notice);
         }
         pending.mark_notified();
         {
@@ -35689,6 +37831,19 @@ impl AgentClientState {
         }
         #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
         {
+            let in_memory_quarantined: bool = self
+                .get_guest_hot_swap()
+                .try_borrow()
+                .is_ok_and(|mgr: Ref<'_, GuestHotSwapManager>| mgr.is_quarantined(clean_sha));
+            let persisted_quarantined: bool = self
+                .quarantined_app_wasm_sha256s()
+                .iter()
+                .any(|sha: &String| sha.eq_ignore_ascii_case(clean_sha));
+            if in_memory_quarantined || persisted_quarantined {
+                return Err(format!(
+                    "refused switching to quarantined release wasm version `{clean_sha}`"
+                ));
+            }
             let Self {
                 release_updater, ..
             } = self;
@@ -36164,9 +38319,9 @@ impl AgentClientState {
                 guest_active_llm_streams,
                 ..
             } = self;
-            let _: Option<GuestActiveLlmStream> = guest_active_llm_streams
-                .borrow_mut()
-                .insert(request_id, stream);
+            if let Ok(mut map) = guest_active_llm_streams.try_borrow_mut() {
+                let _: Option<GuestActiveLlmStream> = map.insert(request_id, stream);
+            }
         }
         let _: bool = self
             .get_active_llm_stream_handle()
@@ -36222,9 +38377,9 @@ impl AgentClientState {
             guest_pending_http_probes,
             ..
         } = self;
-        let _: Option<GuestPendingHttpProbe> = guest_pending_http_probes
-            .borrow_mut()
-            .insert(request_id, probe);
+        if let Ok(mut map) = guest_pending_http_probes.try_borrow_mut() {
+            let _: Option<GuestPendingHttpProbe> = map.insert(request_id, probe);
+        }
     }
 
     /// Feeds an incoming `GuestHostEvent::HttpChunk` into the matching active guest LLM stream or model probe, streaming assistant tokens live and finalizing the turn on `done`.
@@ -36251,8 +38406,9 @@ impl AgentClientState {
                 guest_pending_http_probes,
                 ..
             } = self;
-            let mut map: RefMut<'_, BTreeMap<u64, GuestPendingHttpProbe>> =
-                guest_pending_http_probes.borrow_mut();
+            let Ok(mut map) = guest_pending_http_probes.try_borrow_mut() else {
+                return false;
+            };
             if let Some(probe) = map.get_mut(&request_id) {
                 if status > 0 {
                     probe.last_status = status;
@@ -36305,8 +38461,9 @@ impl AgentClientState {
                 guest_active_llm_streams,
                 ..
             } = self;
-            let mut map: RefMut<'_, BTreeMap<u64, GuestActiveLlmStream>> =
-                guest_active_llm_streams.borrow_mut();
+            let Ok(mut map) = guest_active_llm_streams.try_borrow_mut() else {
+                return false;
+            };
             let Some(stream) = map.get_mut(&request_id) else {
                 return false;
             };
@@ -36314,14 +38471,7 @@ impl AgentClientState {
                 stream.last_status = status;
             }
             if !chunk.is_empty() {
-                stream.raw_body.extend_from_slice(chunk);
                 if (200..300).contains(&stream.last_status) {
-                    let preview: Cow<'_, str> = String::from_utf8_lossy(&stream.raw_body);
-                    let trimmed: &str = preview.trim_start();
-                    if trimmed.starts_with(SSE_DATA_PREFIX) || trimmed.starts_with(SSE_EVENT_PREFIX)
-                    {
-                        stream.is_sse = true;
-                    }
                     if stream.is_sse {
                         let mut text_delta: String = String::new();
                         let mut reason_delta: String = String::new();
@@ -36340,7 +38490,43 @@ impl AgentClientState {
                         if !reason_delta.is_empty() {
                             stream.streaming_reasoning.push_str(&reason_delta);
                         }
+                    } else {
+                        stream.raw_body.extend_from_slice(chunk);
+                        let first_non_ws: usize = stream
+                            .raw_body
+                            .iter()
+                            .position(|b: &u8| !b.is_ascii_whitespace())
+                            .unwrap_or(stream.raw_body.len());
+                        let probe_end: usize = (first_non_ws + 64).min(stream.raw_body.len());
+                        let preview: Cow<'_, str> =
+                            String::from_utf8_lossy(&stream.raw_body[first_non_ws..probe_end]);
+                        if preview.starts_with(SSE_DATA_PREFIX)
+                            || preview.starts_with(SSE_EVENT_PREFIX)
+                        {
+                            stream.is_sse = true;
+                            let buffered: Vec<u8> = take(&mut stream.raw_body);
+                            let mut text_delta: String = String::new();
+                            let mut reason_delta: String = String::new();
+                            stream.parser.push_bytes(
+                                &buffered,
+                                &mut |is_reasoning: bool, piece: &str| {
+                                    if is_reasoning {
+                                        reason_delta.push_str(piece);
+                                    } else {
+                                        text_delta.push_str(piece);
+                                    }
+                                },
+                            );
+                            if !text_delta.is_empty() {
+                                stream.streaming_text.push_str(&text_delta);
+                            }
+                            if !reason_delta.is_empty() {
+                                stream.streaming_reasoning.push_str(&reason_delta);
+                            }
+                        }
                     }
+                } else {
+                    stream.raw_body.extend_from_slice(chunk);
                 }
             }
             let tid: String = stream.thread_id.clone();
@@ -36475,7 +38661,9 @@ impl AgentClientState {
                 guest_pending_http_probes,
                 ..
             } = self;
-            guest_pending_http_probes.borrow_mut().remove(&request_id)
+            guest_pending_http_probes.try_borrow_mut().ok().and_then(
+                |mut map: RefMut<'_, BTreeMap<u64, GuestPendingHttpProbe>>| map.remove(&request_id),
+            )
         };
         if removed_probe.is_some() {
             self.update_model_status_notice(message.to_string(), true);
@@ -36487,7 +38675,9 @@ impl AgentClientState {
                 guest_active_llm_streams,
                 ..
             } = self;
-            guest_active_llm_streams.borrow_mut().remove(&request_id)
+            guest_active_llm_streams.try_borrow_mut().ok().and_then(
+                |mut map: RefMut<'_, BTreeMap<u64, GuestActiveLlmStream>>| map.remove(&request_id),
+            )
         };
         let Some(stream) = removed_stream else {
             return false;

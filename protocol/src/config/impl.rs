@@ -100,6 +100,31 @@ impl Default for SecretVaultStore {
     }
 }
 
+/// Redacting [`Debug`] formatting for [`SecretVaultStore`] ensuring raw secret values never print.
+impl Debug for SecretVaultStore {
+    /// Formats vault version and stored key identifiers while replacing every secret value with `"[REDACTED]"`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut Formatter<'_>` - Target formatter instance.
+    ///
+    /// # Returns
+    ///
+    /// - `fmt::Result` - Formatting outcome.
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        let Self { version, secrets } = self;
+        let mut masked: BTreeMap<&str, &str> = BTreeMap::new();
+        for key in secrets.keys() {
+            let _: Option<&str> = masked.insert(key.as_str(), SECRET_REDACTED_PLACEHOLDER);
+        }
+        formatter
+            .debug_struct(DBG_STRUCT_SECRET_VAULT)
+            .field(DBG_FIELD_VERSION, version)
+            .field(DBG_FIELD_SECRETS, &masked)
+            .finish()
+    }
+}
+
 /// Inherent implementation of [`SecretVaultStore`].
 impl SecretVaultStore {
     /// Looks up a stored secret value by `key_id`.
@@ -172,6 +197,49 @@ impl Default for FullConfigTransferEnvelope {
             a2a_peers: Vec::new(),
             mcp_servers: Vec::new(),
         }
+    }
+}
+
+/// Redacting [`Debug`] formatting for [`FullConfigTransferEnvelope`] ensuring secrets, tokens, and credentials never print.
+impl Debug for FullConfigTransferEnvelope {
+    /// Formats transfer envelope metadata using redacted sub-formatters and counts for credential-bearing collections.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut Formatter<'_>` - Target formatter instance.
+    ///
+    /// # Returns
+    ///
+    /// - `fmt::Result` - Formatting outcome.
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        let Self {
+            schema_version,
+            exported_at,
+            source_device,
+            client_config,
+            secrets,
+            schedules,
+            paired_pcs,
+            permission_mode,
+            a2a_peers,
+            mcp_servers,
+        } = self;
+        let schedules_count: usize = schedules.len();
+        let a2a_peers_count: usize = a2a_peers.len();
+        let mcp_servers_count: usize = mcp_servers.len();
+        formatter
+            .debug_struct(DBG_STRUCT_FULL_CONFIG_ENVELOPE)
+            .field(DBG_FIELD_SCHEMA_VERSION, schema_version)
+            .field(DBG_FIELD_EXPORTED_AT, exported_at)
+            .field(DBG_FIELD_SOURCE_DEVICE, source_device)
+            .field(DBG_FIELD_MODELS, client_config.get_models())
+            .field(DBG_FIELD_SECRETS, secrets)
+            .field(DBG_FIELD_SCHEDULES_COUNT, &schedules_count)
+            .field(DBG_FIELD_PAIRED_PCS, paired_pcs)
+            .field(DBG_FIELD_PERMISSION_MODE, permission_mode)
+            .field(DBG_FIELD_A2A_PEERS_COUNT, &a2a_peers_count)
+            .field(DBG_FIELD_MCP_SERVERS_COUNT, &mcp_servers_count)
+            .finish()
     }
 }
 
@@ -273,6 +341,21 @@ impl SecretVaultStore {
     #[must_use]
     pub fn model_api_key_secret_id(profile_id: &str) -> String {
         model_api_key_secret_id(profile_id)
+    }
+
+    /// Derives the canonical `secrets.json` key identifier for a sensitive custom header on a model profile (`model.<profile_id>.header.<norm_key>`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Model provider profile identifier.
+    /// - `&str` - Sensitive custom HTTP header name.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Canonical vault key identifier.
+    #[must_use]
+    pub fn model_header_secret_id(profile_id: &str, header_key: &str) -> String {
+        model_header_secret_id(profile_id, header_key)
     }
 
     /// Extracts the inner vault key identifier when `raw` matches `{secret:<key_id>}`.

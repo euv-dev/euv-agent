@@ -1,0 +1,51 @@
+{
+  "schema_version": 1,
+  "suite": "runtime_subagent_sandbox",
+  "description": "Runtime sub-agent parity policy, fail-closed OS/policy sandbox, command execution, and omni tool guards.",
+  "lanes": [
+    {
+      "id": "runtime-subagent-parity-policy",
+      "kind": "cargo_lib_test",
+      "package": "euv-agent-runtime",
+      "filters": ["tests::subagent_parity_policy::"],
+      "phase": "parallel",
+      "modes": ["quick", "gate", "ci", "full"],
+      "timeout_sec": 240,
+      "min_tests": 1,
+      "requires_guest_wasm": false
+    },
+    {
+      "id": "runtime-sandbox",
+      "kind": "cargo_lib_test",
+      "package": "euv-agent-runtime",
+      "filters": ["tests::sandbox::"],
+      "phase": "parallel",
+      "modes": ["quick", "gate", "ci", "full"],
+      "timeout_sec": 240,
+      "min_tests": 1,
+      "requires_guest_wasm": false
+    },
+    {
+      "id": "runtime-command-exec",
+      "kind": "cargo_lib_test",
+      "package": "euv-agent-runtime",
+      "filters": ["tests::command_exec::"],
+      "phase": "parallel",
+      "modes": ["quick", "gate", "ci", "full"],
+      "timeout_sec": 240,
+      "min_tests": 1,
+      "requires_guest_wasm": false
+    },
+    {
+      "id": "runtime-omni-tools",
+      "kind": "cargo_lib_test",
+      "package": "euv-agent-runtime",
+      "filters": ["tests::omni_tools::"],
+      "phase": "parallel",
+      "modes": ["quick", "gate", "ci", "full"],
+      "timeout_sec": 240,
+      "min_tests": 1,
+      "requires_guest_wasm": false
+    }
+  ]
+}

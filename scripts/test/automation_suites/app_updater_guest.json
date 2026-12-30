@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "suite": "app_updater_guest",
+  "description": "Auto-rollback quarantine recovery, slot unmount, guest hot-swap, and real compiled WASM wasmi smoke.",
+  "lanes": [
+    {
+      "id": "app-updater-rollback-recovery",
+      "kind": "cargo_lib_test",
+      "package": "euv-agent-app",
+      "filters": ["tests::updater_rollback_recovery::"],
+      "phase": "parallel",
+      "modes": ["gate", "ci", "full"],
+      "timeout_sec": 240,
+      "min_tests": 1,
+      "requires_guest_wasm": false
+    },
+    {
+      "id": "app-guest-hot-swap",
+      "kind": "cargo_lib_test",
+      "package": "euv-agent-app",
+      "filters": ["tests::guest_hot_swap::"],
+      "phase": "parallel",
+      "modes": ["ci", "full"],
+      "timeout_sec": 300,
+      "min_tests": 1,
+      "requires_guest_wasm": false
+    },
+    {
+      "id": "app-guest-wasm-smoke",
+      "kind": "cargo_lib_test",
+      "package": "euv-agent-app",
+      "filters": ["tests::guest_wasm_smoke::"],
+      "phase": "parallel",
+      "modes": ["ci", "full"],
+      "timeout_sec": 300,
+      "min_tests": 1,
+      "requires_guest_wasm": true
+    }
+  ]
+}

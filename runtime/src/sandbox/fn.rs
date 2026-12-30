@@ -532,8 +532,10 @@ pub(crate) fn is_default_sensitive_path(canonical: &Path) -> bool {
     }
     if let Some(file_name) = canonical.file_name().and_then(|s: &OsStr| s.to_str()) {
         let lower: String = file_name.to_ascii_lowercase();
-        if lower.starts_with(SB_DOTENV_PREFIX)
-            || SB_DEFAULT_DENIED_FILENAMES.contains(&lower.as_str())
+        let is_safe_dotenv_template: bool = SB_DOTENV_SAFE_EXEMPTIONS.contains(&lower.as_str());
+        if !is_safe_dotenv_template
+            && (lower.starts_with(SB_DOTENV_PREFIX)
+                || SB_DEFAULT_DENIED_FILENAMES.contains(&lower.as_str()))
         {
             return true;
         }
@@ -623,43 +625,6 @@ pub(crate) fn extract_url_host(token: &str) -> Option<String> {
     } else {
         Some(host.to_string())
     }
-}
-
-/// Splits a raw shell line into whitespace-separated tokens while preserving quoted substrings.
-///
-/// # Arguments
-///
-/// - `&str` - Raw shell command line.
-///
-/// # Returns
-///
-/// - `Vec<String>` - Extracted shell tokens.
-#[must_use]
-pub(crate) fn split_shell_words(line: &str) -> Vec<String> {
-    let mut words: Vec<String> = Vec::new();
-    let mut current: String = String::new();
-    let mut quote: Option<char> = None;
-    for ch in line.chars() {
-        if let Some(active) = quote {
-            if ch == active {
-                quote = None;
-            } else {
-                current.push(ch);
-            }
-        } else if ch == '\'' || ch == '"' {
-            quote = Some(ch);
-        } else if ch.is_whitespace() {
-            if !current.is_empty() {
-                words.push(take(&mut current));
-            }
-        } else {
-            current.push(ch);
-        }
-    }
-    if !current.is_empty() {
-        words.push(current);
-    }
-    words
 }
 
 /// Scans a raw shell command line for disallowed injection tokens using POSIX quoting rules (rejecting newlines anywhere, command or parameter expansions outside single quotes, and `;` outside quotes).
@@ -911,7 +876,405 @@ pub(crate) fn to_owned_list(items: &[&str]) -> Vec<String> {
     items.iter().map(|s: &&str| (*s).to_string()).collect()
 }
 
-/// Returns whether a shell argument looks like a local filesystem path rather than a URL or plain flag.
+/// Returns `true` when `raw` names a standard POSIX safe device node (`/dev/null`, `/dev/zero`, `/dev/tty`, `/dev/stdout`, `/dev/stderr`).
+///
+/// # Arguments
+///
+/// - `&str` - Candidate path token.
+///
+/// # Returns
+///
+/// - `bool` - `true` when `raw` matches a whitelisted safe device path.
+#[must_use]
+pub(crate) fn is_safe_device_path(raw: &str) -> bool {
+    let trimmed: &str = raw.trim();
+    SB_SAFE_DEVICE_PATHS.contains(&trimmed)
+}
+
+/// Returns `true` when `rule` is a sandbox denial code that should escalate to interactive user approval.
+///
+/// # Arguments
+///
+/// - `&str` - Machine-readable sandbox denial rule code.
+///
+/// # Returns
+///
+/// - `bool` - `true` when `rule` belongs to [`SB_ESCALATABLE_RULES`].
+#[must_use]
+pub(crate) fn is_escalatable_sandbox_rule(rule: &str) -> bool {
+    SB_ESCALATABLE_RULES.contains(&rule.trim())
+}
+
+/// Extracts the sandbox rule identifier from a formatted `"sandbox denied (<rule>): ..."` error message.
+///
+/// # Arguments
+///
+/// - `&str` - Formatted error message string.
+///
+/// # Returns
+///
+/// - `Option<&str>` - Extracted sandbox rule code when the error matches the sandbox denial format.
+#[must_use]
+pub(crate) fn extract_sandbox_denied_rule(err: &str) -> Option<&str> {
+    let rest: &str = err.trim().strip_prefix(SB_DENIED_ERR_PREFIX)?;
+    let (rule, _): (&str, &str) = rest.split_once(')')?;
+    let clean: &str = rule.trim();
+    if clean.is_empty() { None } else { Some(clean) }
+}
+
+/// Discovers canonical enclosing Git metadata directories (including linked worktree `gitdir` and `commondir`) for `workspace_root`.
+///
+/// # Arguments
+///
+/// - `&Path` - Workspace root directory (possibly a nested subdirectory or Git worktree).
+///
+/// # Returns
+///
+/// - `Vec<PathBuf>` - Deduplicated canonical `.git` metadata and common directories outside or enclosing `workspace_root`.
+#[must_use]
+pub(crate) fn resolve_enclosing_git_dirs(workspace_root: &Path) -> Vec<PathBuf> {
+    let Ok(canon_ws) = fs::canonicalize(workspace_root) else {
+        return Vec::new();
+    };
+    let os_home: Option<PathBuf> =
+        resolve_home_dir().and_then(|dir: PathBuf| fs::canonicalize(dir).ok());
+    let tmp_root: Option<PathBuf> = fs::canonicalize(env::temp_dir()).ok();
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    for ancestor in canon_ws.ancestors() {
+        if ancestor.parent().is_none() {
+            break;
+        }
+        if os_home.as_deref() == Some(ancestor) || tmp_root.as_deref() == Some(ancestor) {
+            continue;
+        }
+        let dot_git: PathBuf = ancestor.join(SB_GIT_DIR);
+        if dot_git.is_dir() {
+            if let Ok(canon_git) = fs::canonicalize(&dot_git) {
+                if !dirs.iter().any(|p: &PathBuf| p == &canon_git) {
+                    dirs.push(canon_git.clone());
+                }
+                let common_file: PathBuf = canon_git.join(SB_GIT_COMMONDIR_FILE);
+                if common_file.is_file()
+                    && let Ok(raw_common) = fs::read_to_string(&common_file)
+                {
+                    let trimmed_common: &str = raw_common.trim();
+                    if !trimmed_common.is_empty() {
+                        let common_cand: PathBuf = if Path::new(trimmed_common).is_absolute() {
+                            PathBuf::from(trimmed_common)
+                        } else {
+                            canon_git.join(trimmed_common)
+                        };
+                        if let Ok(canon_common) = fs::canonicalize(&common_cand)
+                            && !dirs.iter().any(|p: &PathBuf| p == &canon_common)
+                        {
+                            dirs.push(canon_common);
+                        }
+                    }
+                }
+            }
+            break;
+        }
+        if dot_git.is_file() {
+            if let Ok(raw_gitfile) = fs::read_to_string(&dot_git) {
+                let first_line: &str = raw_gitfile.lines().next().unwrap_or("").trim();
+                let lower_prefix_ok: bool = first_line
+                    .get(..SB_GIT_GITDIR_PREFIX.len())
+                    .is_some_and(|p: &str| p.eq_ignore_ascii_case(SB_GIT_GITDIR_PREFIX));
+                if lower_prefix_ok {
+                    let raw_target: &str = first_line[SB_GIT_GITDIR_PREFIX.len()..].trim();
+                    if !raw_target.is_empty() {
+                        let gitdir_cand: PathBuf = if Path::new(raw_target).is_absolute() {
+                            PathBuf::from(raw_target)
+                        } else {
+                            ancestor.join(raw_target)
+                        };
+                        if let Ok(canon_gitdir) = fs::canonicalize(&gitdir_cand) {
+                            if !dirs.iter().any(|p: &PathBuf| p == &canon_gitdir) {
+                                dirs.push(canon_gitdir.clone());
+                            }
+                            let common_file: PathBuf = canon_gitdir.join(SB_GIT_COMMONDIR_FILE);
+                            if common_file.is_file()
+                                && let Ok(raw_common) = fs::read_to_string(&common_file)
+                            {
+                                let trimmed_common: &str = raw_common.trim();
+                                if !trimmed_common.is_empty() {
+                                    let common_cand: PathBuf =
+                                        if Path::new(trimmed_common).is_absolute() {
+                                            PathBuf::from(trimmed_common)
+                                        } else {
+                                            canon_gitdir.join(trimmed_common)
+                                        };
+                                    if let Ok(canon_common) = fs::canonicalize(&common_cand)
+                                        && !dirs.iter().any(|p: &PathBuf| p == &canon_common)
+                                    {
+                                        dirs.push(canon_common);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            break;
+        }
+    }
+    dirs
+}
+
+/// Splits a raw shell script into tokens while separating unquoted `;`, `\n`, `&&`, `||`, and `|` command separators.
+///
+/// # Arguments
+///
+/// - `&str` - Raw shell command line or multi-line script.
+///
+/// # Returns
+///
+/// - `Vec<String>` - Ordered shell words and standalone control separators.
+#[must_use]
+pub(crate) fn split_shell_tokens(line: &str) -> Vec<String> {
+    let chars: Vec<char> = line.chars().collect();
+    let mut tokens: Vec<String> = Vec::new();
+    let mut current: String = String::new();
+    let mut quote: Option<char> = None;
+    let mut escaped: bool = false;
+    let mut idx: usize = 0;
+    while idx < chars.len() {
+        let ch: char = chars[idx];
+        if let Some(active) = quote {
+            if active == '\'' {
+                if ch == '\'' {
+                    quote = None;
+                } else {
+                    current.push(ch);
+                }
+            } else if escaped {
+                current.push(ch);
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                quote = None;
+            } else {
+                current.push(ch);
+            }
+            idx += 1;
+            continue;
+        }
+        if escaped {
+            current.push(ch);
+            escaped = false;
+            idx += 1;
+            continue;
+        }
+        if ch == '\\' {
+            escaped = true;
+            idx += 1;
+            continue;
+        }
+        if ch == '\'' || ch == '"' {
+            quote = Some(ch);
+            idx += 1;
+            continue;
+        }
+        if ch == '\n' || ch == ';' {
+            if !current.is_empty() {
+                tokens.push(take(&mut current));
+            }
+            tokens.push(ch.to_string());
+            idx += 1;
+            continue;
+        }
+        if ch == '|' {
+            if !current.is_empty() {
+                tokens.push(take(&mut current));
+            }
+            if chars.get(idx + 1) == Some(&'|') {
+                tokens.push("||".to_string());
+                idx += 2;
+            } else {
+                tokens.push("|".to_string());
+                idx += 1;
+            }
+            continue;
+        }
+        if ch == '&' && chars.get(idx + 1) == Some(&'&') {
+            if !current.is_empty() {
+                tokens.push(take(&mut current));
+            }
+            tokens.push("&&".to_string());
+            idx += 2;
+            continue;
+        }
+        if ch.is_whitespace() {
+            if !current.is_empty() {
+                tokens.push(take(&mut current));
+            }
+            idx += 1;
+            continue;
+        }
+        current.push(ch);
+        idx += 1;
+    }
+    if !current.is_empty() {
+        tokens.push(current);
+    }
+    tokens
+}
+
+/// Returns `true` when `token` is a POSIX variable assignment (`NAME=VALUE`) preceding a command.
+///
+/// # Arguments
+///
+/// - `&str` - Candidate command-position shell token.
+///
+/// # Returns
+///
+/// - `bool` - `true` when `token` begins with a valid POSIX identifier followed by `=`.
+#[must_use]
+pub(crate) fn is_shell_env_assignment(token: &str) -> bool {
+    let Some((lhs, _)) = token.split_once('=') else {
+        return false;
+    };
+    let bytes: &[u8] = lhs.as_bytes();
+    if bytes.is_empty() {
+        return false;
+    }
+    (bytes[0].is_ascii_alphabetic() || bytes[0] == b'_')
+        && bytes[1..]
+            .iter()
+            .all(|b: &u8| b.is_ascii_alphanumeric() || *b == b'_')
+}
+
+/// Extracts the destination target from an attached shell write redirection token (such as `2>/dev/null` or `>/tmp/out`), returning `Some("")` for file-descriptor duplications like `2>&1`.
+///
+/// # Arguments
+///
+/// - `&str` - Single shell token.
+///
+/// # Returns
+///
+/// - `Option<&str>` - Attached redirection target path, `Some("")` for fd dup, or `None` when not an attached write redirection.
+#[must_use]
+pub(crate) fn extract_attached_redirection_target(token: &str) -> Option<&str> {
+    let prefixes: [&str; 8] = ["&>>", "&>", "1>>", "2>>", "1>", "2>", ">>", ">"];
+    for pref in prefixes {
+        if let Some(rest) = token.strip_prefix(pref)
+            && !rest.is_empty()
+        {
+            if rest.starts_with('&') {
+                return Some("");
+            }
+            return Some(rest);
+        }
+    }
+    None
+}
+
+/// Returns `true` when `candidate` looks like a `sed`/`awk` expression, regular expression, SSH remote spec, or relative wildcard glob rather than a local filesystem path.
+///
+/// # Arguments
+///
+/// - `&str` - Trimmed candidate argument value.
+///
+/// # Returns
+///
+/// - `bool` - `true` when `candidate` should be skipped by path-argument validation.
+#[must_use]
+fn is_non_path_pattern_or_expr(candidate: &str) -> bool {
+    if candidate.contains("://")
+        && !candidate
+            .to_ascii_lowercase()
+            .starts_with(SB_FILE_SCHEME_PREFIX)
+    {
+        return true;
+    }
+    if !candidate.starts_with('/')
+        && !candidate.starts_with('\\')
+        && !candidate.starts_with('~')
+        && !candidate.starts_with('.')
+        && let Some((lhs, _)) = candidate.split_once(':')
+        && lhs.contains('@')
+        && !lhs.contains('/')
+        && !lhs.contains('\\')
+    {
+        return true;
+    }
+    let addr_trimmed: &str = candidate.trim_start_matches(|c: char| {
+        c.is_ascii_digit() || matches!(c, ',' | '$' | '.' | '+' | '-' | '!')
+    });
+    let addr_bytes: &[u8] = addr_trimmed.as_bytes();
+    if addr_bytes.len() >= 3
+        && b"sy".contains(&addr_bytes[0])
+        && b"/|#@".contains(&addr_bytes[1])
+        && addr_bytes[2..].contains(&addr_bytes[1])
+    {
+        return true;
+    }
+    if candidate.starts_with('/')
+        && candidate.contains("/s/")
+        && candidate.matches('/').count() >= 3
+    {
+        return true;
+    }
+    if candidate.chars().any(|c: char| {
+        matches!(
+            c,
+            '^' | '$' | '|' | '(' | ')' | '{' | '}' | '?' | '+' | '[' | ']'
+        )
+    }) {
+        return true;
+    }
+    let bytes: &[u8] = candidate.as_bytes();
+    let mut b_idx: usize = 0;
+    while b_idx + 1 < bytes.len() {
+        if bytes[b_idx] == b'\\'
+            && matches!(
+                bytes[b_idx + 1],
+                b'd' | b'D'
+                    | b'w'
+                    | b'W'
+                    | b's'
+                    | b'S'
+                    | b'b'
+                    | b'B'
+                    | b'.'
+                    | b'/'
+                    | b'('
+                    | b')'
+                    | b'['
+                    | b']'
+                    | b'+'
+                    | b'*'
+                    | b'?'
+            )
+        {
+            return true;
+        }
+        b_idx += 1;
+    }
+    if let Some(after_lead) = candidate.strip_prefix('/')
+        && let Some((mid, tail)) = after_lead.split_once('/')
+        && !mid.is_empty()
+        && !tail.contains('/')
+        && tail.len() <= 2
+        && tail
+            .chars()
+            .all(|c: char| matches!(c, 'd' | 'p' | 'q' | 'n' | 'g' | 'i' | 'm' | 'x'))
+    {
+        let root_probe: String = format!("/{mid}");
+        if !Path::new(&root_probe).is_dir() {
+            return true;
+        }
+    }
+    candidate.contains('*')
+        && !candidate.starts_with('/')
+        && !candidate.starts_with('\\')
+        && !candidate.starts_with('~')
+        && !candidate.starts_with("./")
+        && !candidate.starts_with("../")
+}
+
+/// Returns whether a shell argument looks like a local filesystem path rather than a URL, regex, `sed` expression, safe device node, or non-path CLI flag.
 ///
 /// # Arguments
 ///
@@ -923,19 +1286,28 @@ pub(crate) fn to_owned_list(items: &[&str]) -> Vec<String> {
 #[must_use]
 pub(crate) fn extract_path_like_arg(arg: &str) -> Option<&str> {
     let trimmed: &str = arg.trim();
-    if trimmed.is_empty() || extract_url_host(trimmed).is_some() {
+    if trimmed.is_empty() || extract_url_host(trimmed).is_some() || is_safe_device_path(trimmed) {
         return None;
     }
     let candidate: &str = if trimmed.starts_with('-') {
-        let (_, val): (&str, &str) = trimmed.split_once('=')?;
+        let (flag_name, val): (&str, &str) = trimmed.split_once('=')?;
+        let flag_lower: String = flag_name.trim().to_ascii_lowercase();
+        if SB_NON_PATH_FLAGS.contains(&flag_lower.as_str()) {
+            return None;
+        }
         val.trim()
     } else {
         trimmed
     };
-    if candidate.is_empty() || extract_url_host(candidate).is_some() {
+    if candidate.is_empty()
+        || extract_url_host(candidate).is_some()
+        || is_safe_device_path(candidate)
+        || is_non_path_pattern_or_expr(candidate)
+    {
         return None;
     }
     let lower: String = candidate.to_ascii_lowercase();
+    let is_safe_dotenv_template: bool = SB_DOTENV_SAFE_EXEMPTIONS.contains(&lower.as_str());
     let looks_like_path: bool = candidate.starts_with('/')
         || candidate.starts_with('\\')
         || candidate.starts_with('~')
@@ -944,8 +1316,9 @@ pub(crate) fn extract_path_like_arg(arg: &str) -> Option<&str> {
         || candidate.contains('/')
         || candidate.contains('\\')
         || candidate == ".."
-        || lower.starts_with(SB_DOTENV_PREFIX)
-        || SB_DEFAULT_DENIED_FILENAMES.contains(&lower.as_str());
+        || (!is_safe_dotenv_template
+            && (lower.starts_with(SB_DOTENV_PREFIX)
+                || SB_DEFAULT_DENIED_FILENAMES.contains(&lower.as_str())));
     looks_like_path.then_some(candidate)
 }
 

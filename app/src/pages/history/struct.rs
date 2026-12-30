@@ -28,6 +28,56 @@ pub(crate) struct ThreadSidebarRowMeta {
     pub(crate) subagent_name: Option<String>,
 }
 
+/// Flattened visible row inside the recursive sidebar sub-session tree carrying rail continuity and status rollup metadata.
+#[derive(Clone, Data, Debug, New, PartialEq)]
+pub(crate) struct FlattenedThreadTreeRow {
+    /// Index of the thread metadata entry inside the active `ThreadSidebarRowMeta` slice.
+    #[get(type(copy))]
+    pub(crate) entry_index: usize,
+    /// Zero-based tree nesting depth (`0` for root threads).
+    #[get(type(copy))]
+    pub(crate) depth: usize,
+    /// Total count of reachable descendant sub-session threads.
+    #[get(type(copy))]
+    pub(crate) descendant_count: usize,
+    /// Whether this thread's sub-session children are currently expanded.
+    #[get(type(copy))]
+    pub(crate) is_expanded: bool,
+    /// Whether this row is the final sibling under its immediate parent.
+    #[get(type(copy))]
+    pub(crate) is_last_sibling: bool,
+    /// Whether this row is the active thread or an ancestor of the active thread.
+    #[get(type(copy))]
+    pub(crate) is_on_active_path: bool,
+    /// Per-ancestor continuation rail flags (`(continues_below, is_active_ancestor)` for depths `0..depth - 1`).
+    #[new(skip)]
+    pub(crate) ancestor_rails: Vec<(bool, bool)>,
+    /// Highest-priority live or error status across hidden descendants when collapsed (`AwaitingApproval` > `Running` > `Failed`).
+    #[get(type(copy))]
+    #[new(skip)]
+    pub(crate) collapsed_rollup_status: Option<ThreadRunStatus>,
+}
+
+/// Borrowed read-only lookup tables passed through recursive sidebar sub-session tree flattening.
+#[derive(Clone, Copy, Data, Debug, New)]
+pub(crate) struct ThreadTreeFlattenContext<'a> {
+    /// Complete thread metadata slice for the sidebar.
+    #[get(type(copy))]
+    pub(crate) threads: &'a [ThreadSidebarRowMeta],
+    /// Map of parent thread id to direct child metadata indices.
+    #[get(type(copy))]
+    pub(crate) children_by_parent: &'a BTreeMap<String, Vec<usize>>,
+    /// Set of currently expanded parent thread identifiers.
+    #[get(type(copy))]
+    pub(crate) expanded: &'a BTreeSet<String>,
+    /// Set of thread identifiers on the active thread's ancestor chain.
+    #[get(type(copy))]
+    pub(crate) active_ancestors: &'a BTreeSet<String>,
+    /// Live runtime status and pending-approval map keyed by thread id.
+    #[get(type(copy))]
+    pub(crate) run_struct: &'a BTreeMap<String, (ThreadRunStatus, usize)>,
+}
+
 /// Declarative `euv` component rendering the conversation history sidebar pane.
 #[component]
 #[derive(Clone, CustomDebug, Data, Props)]

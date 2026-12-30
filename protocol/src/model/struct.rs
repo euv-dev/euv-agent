@@ -21,7 +21,7 @@ pub struct ModelPricingPerMillion {
 }
 
 /// User-defined custom LLM provider and model profile persisted in local configuration.
-#[derive(Clone, Data, Debug, Default, New, PartialEq, Serialize)]
+#[derive(Clone, Data, Default, New, PartialEq, Serialize)]
 pub struct ModelProviderProfile {
     /// Stable unique profile identifier (for example `"my-deepseek"` or `"ollama"`).
     pub(crate) id: String,
@@ -333,7 +333,7 @@ pub struct LlmAgentTurnResult {
 }
 
 /// Live lifecycle payload streamed whenever an inline harness subagent (`spawn_subagent` or `fork_subagent`) starts or completes, including recursive nesting.
-#[derive(Clone, Data, Debug, Default, Deserialize, Eq, New, PartialEq, Serialize)]
+#[derive(Clone, Data, Debug, Default, Deserialize, New, PartialEq, Serialize)]
 #[serde(default)]
 pub struct SubagentLifecycleEvent {
     /// Deterministic hierarchical subagent identifier (unique across recursive levels).
@@ -362,4 +362,39 @@ pub struct SubagentLifecycleEvent {
     #[new(skip)]
     #[get(type(copy))]
     pub(crate) elapsed_ms: u64,
+    /// Chronological tool, MCP, client-control, and skill call records executed inside this subagent turn.
+    #[new(skip)]
+    #[serde(default)]
+    pub(crate) call_records: Vec<AgentCallRecord>,
+    /// Accumulated model thinking or reasoning trace emitted inside this subagent turn.
+    #[new(skip)]
+    #[serde(default)]
+    pub(crate) reasoning_content: String,
+    /// Live declarative dynamic UI blocks mounted during this subagent turn.
+    #[new(skip)]
+    #[serde(default)]
+    pub(crate) dynamic_blocks: Vec<DynamicUiBlock>,
+    /// Untruncated full assistant Markdown produced by this subagent for its child session view.
+    #[new(skip)]
+    #[serde(default)]
+    pub(crate) full_output_markdown: String,
+    /// Active model identifier that executed this subagent turn.
+    #[new(skip)]
+    #[serde(default)]
+    pub(crate) model_id: String,
+    /// Prompt tokens consumed across this subagent turn.
+    #[new(skip)]
+    #[get(type(copy))]
+    #[serde(default)]
+    pub(crate) prompt_tokens: u32,
+    /// Completion tokens generated across this subagent turn.
+    #[new(skip)]
+    #[get(type(copy))]
+    #[serde(default)]
+    pub(crate) completion_tokens: u32,
+    /// Prompt tokens served from provider prompt/KV cache across this subagent turn.
+    #[new(skip)]
+    #[get(type(copy))]
+    #[serde(default)]
+    pub(crate) cache_read_tokens: u32,
 }

@@ -97,18 +97,20 @@ fn resolve_vscode_icons_cache_root() -> PathBuf {
     PathBuf::from(VSCODE_ICONS_CACHE_THEME_DIR)
 }
 
-/// Decodes the compiled-in `vscode-icons` binary bundle rooted at `cache_root` so every `iconPath` resolves to `<cache_root>/icons/<name>.svg`.
+/// Decodes the compiled-in `vscode-icons` binary bundle rooted at `cache_root` into a single [`AgentEmbeddedVscodeIconsBundle`] with inline SVGs registered directly on its [`VscodeIconTheme`].
 ///
 /// # Arguments
 ///
 /// - `&Path` - Root directory where `<cache_root>/dist/src` anchors relative `../../icons/<name>.svg` paths.
+/// - `bool` - When `true`, also retains a copy of raw SVG bytes in `svg_by_name` for manifest inspection callers; when `false`, stores each SVG once inside `theme` to avoid duplicating all 1,664 byte buffers.
 ///
 /// # Returns
 ///
-/// - `Option<AgentEmbeddedVscodeIconsBundle>` - Decoded theme, manifest JSON, and all 1,664 SVG payloads, or `None` if corrupt.
+/// - `Option<AgentEmbeddedVscodeIconsBundle>` - Decoded theme, manifest JSON, and SVG payloads, or `None` if corrupt.
 #[must_use]
-pub(crate) fn agent_decode_embedded_vscode_icons_bundle_into(
+fn decode_embedded_vscode_icons_bundle(
     cache_root: &Path,
+    populate_svg_map: bool,
 ) -> Option<AgentEmbeddedVscodeIconsBundle> {
     let header: &[u8] = AGENT_VSCODE_ICONS_BUNDLE_BYTES.get(..VSCODE_ICONS_BUNDLE_HEADER_LEN)?;
     if header[0..4] != AGENT_VSCODE_ICONS_BUNDLE_MAGIC {
@@ -130,16 +132,6 @@ pub(crate) fn agent_decode_embedded_vscode_icons_bundle_into(
     let languages_len: usize = read_bundle_u32_le(&raw, &mut cursor)? as usize;
     let languages_slice: &[u8] = read_bundle_slice(&raw, &mut cursor, languages_len)?;
     let languages_json: String = String::from_utf8(languages_slice.to_vec()).ok()?;
-    let svg_count: usize = read_bundle_u32_le(&raw, &mut cursor)? as usize;
-    let mut svg_by_name: HashMap<String, Vec<u8>> = HashMap::with_capacity(svg_count);
-    for _ in 0..svg_count {
-        let name_len: usize = usize::from(read_bundle_u16_le(&raw, &mut cursor)?);
-        let name_slice: &[u8] = read_bundle_slice(&raw, &mut cursor, name_len)?;
-        let name: String = String::from_utf8(name_slice.to_vec()).ok()?;
-        let svg_len: usize = read_bundle_u32_le(&raw, &mut cursor)? as usize;
-        let svg_slice: &[u8] = read_bundle_slice(&raw, &mut cursor, svg_len)?;
-        let _: Option<Vec<u8>> = svg_by_name.insert(name, svg_slice.to_vec());
-    }
     let manifest_dir: PathBuf = cache_root
         .join(VSCODE_ICONS_MANIFEST_DIST_DIR)
         .join(VSCODE_ICONS_MANIFEST_SRC_DIR);
@@ -149,12 +141,48 @@ pub(crate) fn agent_decode_embedded_vscode_icons_bundle_into(
         &manifest_json,
     );
     theme.ingest_package_languages_json(&languages_json);
+    let svg_count: usize = read_bundle_u32_le(&raw, &mut cursor)? as usize;
+    let mut svg_by_name: HashMap<String, Vec<u8>> = if populate_svg_map {
+        HashMap::with_capacity(svg_count)
+    } else {
+        HashMap::new()
+    };
+    for _ in 0..svg_count {
+        let name_len: usize = usize::from(read_bundle_u16_le(&raw, &mut cursor)?);
+        let name_slice: &[u8] = read_bundle_slice(&raw, &mut cursor, name_len)?;
+        let name: String = String::from_utf8(name_slice.to_vec()).ok()?;
+        let svg_len: usize = read_bundle_u32_le(&raw, &mut cursor)? as usize;
+        let svg_slice: &[u8] = read_bundle_slice(&raw, &mut cursor, svg_len)?;
+        let svg_bytes: Vec<u8> = svg_slice.to_vec();
+        if populate_svg_map {
+            theme.register_inline_svg(&name, svg_bytes.clone());
+            let _: Option<Vec<u8>> = svg_by_name.insert(name, svg_bytes);
+        } else {
+            theme.register_inline_svg(&name, svg_bytes);
+        }
+    }
     Some(AgentEmbeddedVscodeIconsBundle {
         theme: Arc::new(theme),
         manifest_json,
         svg_by_name,
         icons_dir: cache_root.join(VSCODE_ICONS_SUBDIR_NAME),
     })
+}
+
+/// Decodes the compiled-in `vscode-icons` binary bundle rooted at `cache_root` so every `iconPath` resolves to `<cache_root>/icons/<name>.svg`.
+///
+/// # Arguments
+///
+/// - `&Path` - Root directory where `<cache_root>/dist/src` anchors relative `../../icons/<name>.svg` paths.
+///
+/// # Returns
+///
+/// - `Option<AgentEmbeddedVscodeIconsBundle>` - Decoded theme, manifest JSON, and all 1,664 SVG payloads, or `None` if corrupt.
+#[must_use]
+pub(crate) fn agent_decode_embedded_vscode_icons_bundle_into(
+    cache_root: &Path,
+) -> Option<AgentEmbeddedVscodeIconsBundle> {
+    decode_embedded_vscode_icons_bundle(cache_root, true)
 }
 
 /// Returns the process-wide lazily decoded embedded `vscode-icons` bundle (lock-free after initialization).
@@ -166,7 +194,7 @@ pub(crate) fn agent_decode_embedded_vscode_icons_bundle_into(
 pub(crate) fn agent_embedded_vscode_icons_bundle() -> &'static AgentEmbeddedVscodeIconsBundle {
     EMBEDDED_VSCODE_ICONS_BUNDLE.get_or_init(|| {
         let cache_root: PathBuf = resolve_vscode_icons_cache_root();
-        agent_decode_embedded_vscode_icons_bundle_into(&cache_root).unwrap_or_else(|| {
+        decode_embedded_vscode_icons_bundle(&cache_root, false).unwrap_or_else(|| {
             AgentEmbeddedVscodeIconsBundle {
                 theme: Arc::new(VscodeIconTheme::with_builtin_languages(
                     AGENT_VSCODE_ICONS_THEME_ID,
@@ -179,19 +207,14 @@ pub(crate) fn agent_embedded_vscode_icons_bundle() -> &'static AgentEmbeddedVsco
     })
 }
 
-/// Returns the shared embedded official `vscode-icons` `VscodeIconTheme` decoded directly from `AGENT_VSCODE_ICONS_BUNDLE_BYTES` in memory across Native, Web, and `guest-wasm` with zero filesystem I/O.
+/// Returns the shared embedded official `vscode-icons` `VscodeIconTheme` decoded once from `AGENT_VSCODE_ICONS_BUNDLE_BYTES` across Native, Web, and `guest-wasm` with zero duplicate caches or filesystem I/O.
 ///
 /// # Returns
 ///
 /// - `Arc<VscodeIconTheme>` - Parsed `vscode-icons` theme with full folder, file, extension, light override, language mappings, and inline SVG payloads.
 #[must_use]
 pub(crate) fn agent_embedded_vscode_icon_theme() -> Arc<VscodeIconTheme> {
-    Arc::clone(IN_MEMORY_VSCODE_ICON_THEME.get_or_init(|| {
-        let theme: VscodeIconTheme =
-            VscodeIconTheme::from_memory_bundle(AGENT_VSCODE_ICONS_BUNDLE_BYTES)
-                .unwrap_or_default();
-        Arc::new(theme)
-    }))
+    Arc::clone(agent_embedded_vscode_icons_bundle().get_theme())
 }
 
 /// Lazily writes a single resolved SVG icon from `bundle` to `svg_path` on native targets if not already cached on disk.
@@ -226,7 +249,12 @@ pub(crate) fn materialize_vscode_icon_from_bundle(
         let Some(file_name): Option<&str> = svg_path.file_name().and_then(OsStr::to_str) else {
             return false;
         };
-        let Some(svg_bytes): Option<&Vec<u8>> = bundle.get_svg_by_name().get(file_name) else {
+        let Some(svg_bytes): Option<&[u8]> = bundle
+            .get_theme()
+            .lookup_inline_svg(svg_path)
+            .map(|arc: &Arc<Vec<u8>>| arc.as_slice())
+            .or_else(|| bundle.get_svg_by_name().get(file_name).map(Vec::as_slice))
+        else {
             return false;
         };
         if let Some(parent) = svg_path.parent() {
@@ -1692,7 +1720,12 @@ pub(crate) fn render_code_viewer_modal(state: &AgentClientState, tokens: ThemeTo
             }
         }
     };
-    attach_overlay_escape_handlers(&mut ctx, &[surface], state, OverlayLayer::CodeViewer);
+    attach_overlay_escape_handlers(
+        &mut ctx,
+        &[backdrop, page_node, surface],
+        state,
+        OverlayLayer::CodeViewer,
+    );
     let prev_code_open: Cell<bool> = Cell::new(false);
     let prev_code_theme: Cell<ThemeKey> = Cell::new(init_tok.key());
     let handle_open: SceneHandle = ctx.get_scene().clone();

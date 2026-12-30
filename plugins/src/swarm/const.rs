@@ -13,8 +13,7 @@ pub(crate) const TOOL_SWARM_STATUS: &str = "swarm_status";
 pub(crate) const TOOL_SWARM_STATUS_DESC: &str =
     "Inspect active swarm workers, models, and message board sequence.";
 pub(crate) const TOOL_SWARM_ADD: &str = "swarm_add";
-pub(crate) const TOOL_SWARM_ADD_DESC: &str =
-    "Spawn a new worker agent on the shared swarm message board.";
+pub(crate) const TOOL_SWARM_ADD_DESC: &str = "Spawn a new specialist worker agent on the shared swarm message board for multi-domain parallel work. Never delegate simple questions, single-file reads/edits, quick searches, or trivial 1-3 step tasks; execute those directly.";
 pub(crate) const TOOL_SWARM_POST: &str = "swarm_post";
 pub(crate) const TOOL_SWARM_POST_DESC: &str =
     "Post an @mention update or deliverable to the shared swarm board.";
@@ -26,10 +25,9 @@ pub(crate) const TOOL_SUBAGENT_LIST_PROFILES_DESC: &str =
 pub(crate) const TOOL_SUBAGENT_DEFINE: &str = "subagent_define";
 pub(crate) const TOOL_SUBAGENT_DEFINE_DESC: &str = "Dynamically create or update a reusable sub-agent profile with role, model, workspace mode, and system prompt.";
 pub(crate) const TOOL_SUBAGENT_SPAWN: &str = "subagent_spawn";
-pub(crate) const TOOL_SUBAGENT_SPAWN_DESC: &str =
-    "Spawn a configured or dynamic sub-agent onto the shared swarm roster and post its brief.";
+pub(crate) const TOOL_SUBAGENT_SPAWN_DESC: &str = "Spawn a configured or dynamic sub-agent onto the shared swarm roster and post its brief for substantial independent workstreams. Never delegate simple questions, single-file reads/edits, quick searches, or trivial 1-3 step tasks; handle those directly.";
 pub(crate) const TOOL_SUBAGENT_SPAWN_ASYNC: &str = "subagent_spawn_async";
-pub(crate) const TOOL_SUBAGENT_SPAWN_ASYNC_DESC: &str = "Dynamically create-if-missing and asynchronously dispatch a background sub-agent task, returning its task_id immediately.";
+pub(crate) const TOOL_SUBAGENT_SPAWN_ASYNC_DESC: &str = "Dynamically create-if-missing and asynchronously dispatch a background sub-agent task for genuinely multi-domain parallel work or heavy exploratory research, returning its task_id immediately. Never spawn a background sub-agent for simple questions, single-file reads/edits, quick searches, or trivial 1-3 step tasks.";
 pub(crate) const TOOL_SUBAGENT_WAIT: &str = "subagent_wait";
 pub(crate) const TOOL_SUBAGENT_WAIT_DESC: &str = "Wait reactively (mode: all or any) with timeout_ms for asynchronous sub-agent tasks to finish and return their outputs.";
 pub(crate) const TOOL_SUBAGENT_STATUS: &str = "subagent_status";

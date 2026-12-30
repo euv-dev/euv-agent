@@ -11,7 +11,9 @@ mod client_control;
 mod command;
 mod config;
 mod context_harness;
+mod conversation;
 mod coordination;
+mod crypto;
 mod dynamic_ui;
 mod model;
 mod omni;
@@ -36,9 +38,10 @@ mod tests;
 
 pub use {
     a2a::*, analytics::*, chat_modes::*, client_control::*, command::*, config::*,
-    context_harness::*, coordination::*, dynamic_ui::*, model::*, omni::*, openui::*, pairing::*,
-    permission::*, plugin::*, preferences::*, progressive::*, rpc::*, script_vm::*, session::*,
-    signaling::*, skills::*, swarm::*, tool_scheduler::*, voice::*,
+    context_harness::*, conversation::*, coordination::*, crypto::*, dynamic_ui::*, model::*,
+    omni::*, openui::*, pairing::*, permission::*, plugin::*, preferences::*, progressive::*,
+    rpc::*, script_vm::*, session::*, signaling::*, skills::*, swarm::*, tool_scheduler::*,
+    voice::*,
 };
 
 use std::{
@@ -49,8 +52,12 @@ use std::{
     io::{self, Read, Write},
     mem::take,
     num::ParseFloatError,
+    ptr::write_volatile,
     str::{Chars, Split, SplitWhitespace},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{self, compiler_fence},
+    },
     vec,
 };
 
@@ -58,6 +65,6 @@ use {
     flate2::{Compression, read::ZlibDecoder, write::ZlibEncoder},
     lombok_macros::{Data, New},
     serde::{Deserialize, Deserializer, Serialize, de},
-    serde_json::{Error, Map, from_str, from_value, to_string},
+    serde_json::{Error, Map, from_slice, from_str, from_value, to_string, to_vec},
     serde_yaml::Value,
 };

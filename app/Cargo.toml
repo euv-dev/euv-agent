@@ -26,12 +26,14 @@ guest-wasm = [
     "euv/guest-wasm",
     "euv-ui/guest-wasm",
     "euv-agent-runtime/guest-wasm",
+    "euv-agent-session/guest-wasm",
 ]
 
 [dependencies]
 euv-agent-kernel = { workspace = true }
 euv-agent-plugins = { workspace = true }
 euv-agent-runtime = { workspace = true }
+euv-agent-session = { workspace = true }
 euv-agent-protocol = { workspace = true }
 
 euv = { workspace = true }

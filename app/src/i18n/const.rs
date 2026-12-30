@@ -4564,6 +4564,156 @@ pub const I18N_KEY_SETTINGS_UPD_ERR_HTTP: &str = "settings.upd_err_http";
 /// Translation catalog key for `settings.upd_err_generic`.
 pub const I18N_KEY_SETTINGS_UPD_ERR_GENERIC: &str = "settings.upd_err_generic";
 
+/// Translation catalog key for `settings.upd_err_quarantined`.
+pub const I18N_KEY_SETTINGS_UPD_ERR_QUARANTINED: &str = "settings.upd_err_quarantined";
+
+/// Translation catalog key for `settings.upd_version_history`.
+pub const I18N_KEY_SETTINGS_UPD_VERSION_HISTORY: &str = "settings.upd_version_history";
+
+/// Translation catalog key for `settings.upd_btn_switch`.
+pub const I18N_KEY_SETTINGS_UPD_BTN_SWITCH: &str = "settings.upd_btn_switch";
+
+/// Translation catalog key for `settings.upd_badge_active`.
+pub const I18N_KEY_SETTINGS_UPD_BADGE_ACTIVE: &str = "settings.upd_badge_active";
+
+/// Translation catalog key for `settings.upd_quarantined_title`.
+pub const I18N_KEY_SETTINGS_UPD_QUARANTINED_TITLE: &str = "settings.upd_quarantined_title";
+
+/// Translation catalog key for `model_picker.search_placeholder`.
+pub const I18N_KEY_MODEL_PICKER_SEARCH_PLACEHOLDER: &str = "model_picker.search_placeholder";
+
+/// Translation catalog key for `model_picker.refresh`.
+pub const I18N_KEY_MODEL_PICKER_REFRESH: &str = "model_picker.refresh";
+
+/// Translation catalog key for `model_picker.syncing`.
+pub const I18N_KEY_MODEL_PICKER_SYNCING: &str = "model_picker.syncing";
+
+/// Translation catalog key for `model_picker.synced`.
+pub const I18N_KEY_MODEL_PICKER_SYNCED: &str = "model_picker.synced";
+
+/// Translation catalog key for `model_picker.cat_remote`.
+pub const I18N_KEY_MODEL_PICKER_CAT_REMOTE: &str = "model_picker.cat_remote";
+
+/// Translation catalog key for `model_picker.cat_local_ephemeral`.
+pub const I18N_KEY_MODEL_PICKER_CAT_LOCAL_EPHEMERAL: &str = "model_picker.cat_local_ephemeral";
+
+/// Translation catalog key for `model_picker.badge_host_active`.
+pub const I18N_KEY_MODEL_PICKER_BADGE_HOST_ACTIVE: &str = "model_picker.badge_host_active";
+
+/// Translation catalog key for `model_picker.badge_ephemeral`.
+pub const I18N_KEY_MODEL_PICKER_BADGE_EPHEMERAL: &str = "model_picker.badge_ephemeral";
+
+/// Translation catalog key for `model_picker.remote_empty`.
+pub const I18N_KEY_MODEL_PICKER_REMOTE_EMPTY: &str = "model_picker.remote_empty";
+
+/// Translation catalog key for `model_picker.no_match`.
+pub const I18N_KEY_MODEL_PICKER_NO_MATCH: &str = "model_picker.no_match";
+
+/// Translation catalog key for `model_picker.privacy_note`.
+pub const I18N_KEY_MODEL_PICKER_PRIVACY_NOTE: &str = "model_picker.privacy_note";
+
+/// Translation catalog key for `model_picker.revoke_lease`.
+pub const I18N_KEY_MODEL_PICKER_REVOKE_LEASE: &str = "model_picker.revoke_lease";
+
+/// Translation catalog key for `model_picker.lease_revoked`.
+pub const I18N_KEY_MODEL_PICKER_LEASE_REVOKED: &str = "model_picker.lease_revoked";
+
+/// Translation catalog key for `model_picker.err_unauth_forward`.
+pub const I18N_KEY_MODEL_PICKER_ERR_UNAUTH_FORWARD: &str = "model_picker.err_unauth_forward";
+
+/// Translation catalog key for `model_picker.pill_remote`.
+pub const I18N_KEY_MODEL_PICKER_PILL_REMOTE: &str = "model_picker.pill_remote";
+
+/// Translation catalog key for `model_picker.pill_local_forward`.
+pub const I18N_KEY_MODEL_PICKER_PILL_LOCAL_FORWARD: &str = "model_picker.pill_local_forward";
+
+/// Translation catalog key for `history.expand_all`.
+pub const I18N_KEY_HISTORY_EXPAND_ALL: &str = "history.expand_all";
+
+/// Translation catalog key for `history.collapse_all`.
+pub const I18N_KEY_HISTORY_COLLAPSE_ALL: &str = "history.collapse_all";
+
+/// Translation catalog key for `history.ctx_expand_subsessions`.
+pub const I18N_KEY_HISTORY_CTX_EXPAND_SUBSESSIONS: &str = "history.ctx_expand_subsessions";
+
+/// Translation catalog key for `history.ctx_collapse_subsessions`.
+pub const I18N_KEY_HISTORY_CTX_COLLAPSE_SUBSESSIONS: &str = "history.ctx_collapse_subsessions";
+
+/// Translation catalog key for `history.ctx_go_to_parent`.
+pub const I18N_KEY_HISTORY_CTX_GO_TO_PARENT: &str = "history.ctx_go_to_parent";
+
+/// Translation catalog key for `chat.call_expand_all`.
+pub const I18N_KEY_CHAT_CALL_EXPAND_ALL: &str = "chat.call_expand_all";
+
+/// Translation catalog key for `chat.call_collapse_all`.
+pub const I18N_KEY_CHAT_CALL_COLLAPSE_ALL: &str = "chat.call_collapse_all";
+
+/// Translation catalog key for `chat.call_view_formatted`.
+pub const I18N_KEY_CHAT_CALL_VIEW_FORMATTED: &str = "chat.call_view_formatted";
+
+/// Translation catalog key for `chat.call_view_raw`.
+pub const I18N_KEY_CHAT_CALL_VIEW_RAW: &str = "chat.call_view_raw";
+
+/// Translation catalog key for `chat.call_height_preview`.
+pub const I18N_KEY_CHAT_CALL_HEIGHT_PREVIEW: &str = "chat.call_height_preview";
+
+/// Translation catalog key for `chat.call_height_full`.
+pub const I18N_KEY_CHAT_CALL_HEIGHT_FULL: &str = "chat.call_height_full";
+
+/// Translation catalog key for `chat.call_open_file`.
+pub const I18N_KEY_CHAT_CALL_OPEN_FILE: &str = "chat.call_open_file";
+
+/// Translation catalog key for `chat.call_copy_all`.
+pub const I18N_KEY_CHAT_CALL_COPY_ALL: &str = "chat.call_copy_all";
+
+/// Translation catalog key for `chat.call_a11y_copy_quick`.
+pub const I18N_KEY_CHAT_CALL_A11Y_COPY_QUICK: &str = "chat.call_a11y_copy_quick";
+
+/// Translation catalog key for `chat.call_verb_read`.
+pub const I18N_KEY_CHAT_CALL_VERB_READ: &str = "chat.call_verb_read";
+
+/// Translation catalog key for `chat.call_verb_edit`.
+pub const I18N_KEY_CHAT_CALL_VERB_EDIT: &str = "chat.call_verb_edit";
+
+/// Translation catalog key for `chat.call_verb_write`.
+pub const I18N_KEY_CHAT_CALL_VERB_WRITE: &str = "chat.call_verb_write";
+
+/// Translation catalog key for `chat.call_verb_search`.
+pub const I18N_KEY_CHAT_CALL_VERB_SEARCH: &str = "chat.call_verb_search";
+
+/// Translation catalog key for `chat.call_verb_list`.
+pub const I18N_KEY_CHAT_CALL_VERB_LIST: &str = "chat.call_verb_list";
+
+/// Translation catalog key for `chat.call_verb_shell`.
+pub const I18N_KEY_CHAT_CALL_VERB_SHELL: &str = "chat.call_verb_shell";
+
+/// Translation catalog key for `chat.call_verb_subagent`.
+pub const I18N_KEY_CHAT_CALL_VERB_SUBAGENT: &str = "chat.call_verb_subagent";
+
+/// Translation catalog key for `chat.call_verb_skill`.
+pub const I18N_KEY_CHAT_CALL_VERB_SKILL: &str = "chat.call_verb_skill";
+
+/// Translation catalog key for `inspector.filter_errors`.
+pub const I18N_KEY_INSPECTOR_FILTER_ERRORS: &str = "inspector.filter_errors";
+
+/// Translation catalog key for `inspector.search_calls`.
+pub const I18N_KEY_INSPECTOR_SEARCH_CALLS: &str = "inspector.search_calls";
+
+/// Translation catalog key for `inspector.view_list`.
+pub const I18N_KEY_INSPECTOR_VIEW_LIST: &str = "inspector.view_list";
+
+/// Translation catalog key for `inspector.view_waterfall`.
+pub const I18N_KEY_INSPECTOR_VIEW_WATERFALL: &str = "inspector.view_waterfall";
+
+/// Translation catalog key for `inspector.waterfall_title`.
+pub const I18N_KEY_INSPECTOR_WATERFALL_TITLE: &str = "inspector.waterfall_title";
+
+/// Translation catalog key for `shell.back_to_parent`.
+pub const I18N_KEY_SHELL_BACK_TO_PARENT: &str = "shell.back_to_parent";
+
+/// Translation catalog key for `shell.a11y_back_to_parent`.
+pub const I18N_KEY_SHELL_A11Y_BACK_TO_PARENT: &str = "shell.a11y_back_to_parent";
+
 /// Translation catalog key for `explorer.preview_truncated`.
 pub const I18N_KEY_EXPLORER_PREVIEW_TRUNCATED: &str = "explorer.preview_truncated";
 
@@ -6184,6 +6334,9 @@ pub(crate) const I18N_UPD_ERR_PAT_NO_WASM: &str = "release archive contains no .
 /// Updater error pattern for unsupported release URL schemes.
 pub(crate) const I18N_UPD_ERR_PAT_INVALID_URL: &str = "invalid release URL scheme";
 
+/// Updater error pattern when a downloaded WASM artifact is crash-loop quarantined.
+pub(crate) const I18N_UPD_ERR_PAT_QUARANTINED: &str = "is quarantined";
+
 /// Updater error prefix for release JSON parse errors.
 pub(crate) const I18N_UPD_ERR_PAT_INVALID_JSON: &str = "invalid release JSON:";
 
@@ -6381,6 +6534,10 @@ pub(crate) const I18N_UPD_ERR_RULES: &[(&str, &str)] = &[
     (
         I18N_UPD_ERR_PAT_INVALID_URL,
         I18N_KEY_SETTINGS_UPD_ERR_INVALID_URL,
+    ),
+    (
+        I18N_UPD_ERR_PAT_QUARANTINED,
+        I18N_KEY_SETTINGS_UPD_ERR_QUARANTINED,
     ),
 ];
 

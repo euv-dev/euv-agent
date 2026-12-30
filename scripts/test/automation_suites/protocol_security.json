@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "suite": "protocol_security",
+  "description": "Protocol pairing, RPC security, model schema, and ephemeral credential contracts.",
+  "lanes": [
+    {
+      "id": "protocol-pairing-rpc-security",
+      "kind": "cargo_lib_test",
+      "package": "euv-agent-protocol",
+      "filters": [
+        "tests::pairing::",
+        "tests::rpc::",
+        "tests::ephemeral_model_security::",
+        "tests::remote_models::"
+      ],
+      "phase": "parallel",
+      "modes": ["gate", "ci", "full"],
+      "timeout_sec": 180,
+      "min_tests": 1,
+      "requires_guest_wasm": false
+    },
+    {
+      "id": "protocol-model-config-contracts",
+      "kind": "cargo_lib_test",
+      "package": "euv-agent-protocol",
+      "filters": ["tests::model::", "tests::config::"],
+      "phase": "parallel",
+      "modes": ["gate", "ci", "full"],
+      "timeout_sec": 180,
+      "min_tests": 1,
+      "requires_guest_wasm": false
+    }
+  ]
+}

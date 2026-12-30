@@ -1,3 +1,5 @@
+use super::*;
+
 /// Route path for the main Agent Chat and Dynamic UI workspace.
 pub const ROUTE_CHAT: &str = "/";
 
@@ -227,7 +229,7 @@ pub const CODE_TREE_MAX_INDENT_DEPTH: usize = 6;
 pub const CODE_TREE_INDENT_STEP_PX: f32 = 12.0;
 
 /// Default title assigned to a freshly created empty conversation thread.
-pub const DEFAULT_THREAD_TITLE: &str = "New Conversation";
+pub const DEFAULT_THREAD_TITLE: &str = CONVERSATION_DEFAULT_THREAD_TITLE;
 
 /// Identifier prefix used for generated conversation thread IDs.
 pub const DEFAULT_THREAD_ID_PREFIX: &str = "thread-";
@@ -827,7 +829,10 @@ pub const THREAD_RUN_HINT_APPROVAL: &str = "Approval required";
 pub const THREADS_FILE_NAME: &str = "threads.json";
 
 /// Schema version number persisted inside `~/.euv-agent/threads.json`.
-pub const THREADS_BUNDLE_VERSION: u32 = 1;
+pub const THREADS_BUNDLE_VERSION: u32 = CONVERSATION_BUNDLE_VERSION;
+
+/// Maximum UTF-8 byte length persisted per tool-call `arguments_json` or `output_text` field inside `threads.json`.
+pub const PERSISTED_CALL_TEXT_MAX_BYTES: usize = CONVERSATION_PERSISTED_CALL_TEXT_MAX_BYTES;
 
 /// Lightweight polling cadence in milliseconds while unfocused/backgrounded with active LLM turns, downloads, or scheduled work.
 pub const BACKGROUND_ACTIVE_POLL_INTERVAL_MS: u32 = 120;
@@ -1129,107 +1134,14 @@ pub(crate) const TKEY_TASK_ID: &str = "task_id";
 /// JSON field key `thread_id` inside client-control responses.
 pub(crate) const TKEY_THREAD_ID: &str = "thread_id";
 
-/// JSON field key `version` inside `threads.json`.
-pub(crate) const TKEY_VERSION: &str = "version";
-
-/// JSON field key `active_thread_id` inside `threads.json`.
+/// JSON field key `active_thread_id` inside client-control responses.
 pub(crate) const TKEY_ACTIVE_THREAD_ID: &str = "active_thread_id";
 
-/// JSON field key `threads` inside `threads.json`.
-pub(crate) const TKEY_THREADS: &str = "threads";
-
-/// JSON field key `created_at` inside `threads.json`.
-pub(crate) const TKEY_CREATED_AT: &str = "created_at";
-
-/// JSON field key `updated_at` inside `threads.json`.
-pub(crate) const TKEY_UPDATED_AT: &str = "updated_at";
-
-/// JSON field key `title` inside `threads.json`.
+/// JSON field key `title` inside client-control responses.
 pub(crate) const TKEY_TITLE: &str = "title";
 
-/// JSON field key `messages` inside `threads.json`.
-pub(crate) const TKEY_MESSAGES: &str = "messages";
-
-/// JSON field key `dynamic_blocks` inside `threads.json`.
-pub(crate) const TKEY_DYNAMIC_BLOCKS: &str = "dynamic_blocks";
-
-/// JSON field key `message_blocks` inside `threads.json`.
-pub(crate) const TKEY_MESSAGE_BLOCKS: &str = "message_blocks";
-
-/// JSON field key `message_reasonings` inside `threads.json`.
-pub(crate) const TKEY_MESSAGE_REASONINGS: &str = "message_reasonings";
-
-/// JSON field key `message_timelines` inside `threads.json`.
-pub(crate) const TKEY_MESSAGE_TIMELINES: &str = "message_timelines";
-
-/// JSON field key `call_records` inside `threads.json`.
-pub(crate) const TKEY_CALL_RECORDS: &str = "call_records";
-
-/// JSON field key `task_charter` inside `threads.json`.
-pub(crate) const TKEY_TASK_CHARTER: &str = "task_charter";
-
-/// JSON field key `coordination_metrics` inside `threads.json`.
-pub(crate) const TKEY_COORDINATION_METRICS: &str = "coordination_metrics";
-
-/// JSON field key `last_run_status` inside `threads.json`.
-pub(crate) const TKEY_LAST_RUN_STATUS: &str = "last_run_status";
-
-/// JSON field key `last_run_duration_secs` inside `threads.json`.
-pub(crate) const TKEY_LAST_RUN_DURATION_SECS: &str = "last_run_duration_secs";
-
-/// JSON field key `queued_prompts` inside `threads.json`.
-pub(crate) const TKEY_QUEUED_PROMPTS: &str = "queued_prompts";
-
-/// JSON field key `author` inside persisted chat messages.
-pub(crate) const TKEY_AUTHOR: &str = "author";
-
-/// JSON field key `timestamp` inside persisted chat messages.
-pub(crate) const TKEY_TIMESTAMP: &str = "timestamp";
-
-/// JSON field key `content` inside persisted chat messages.
-pub(crate) const TKEY_CONTENT: &str = "content";
-
-/// JSON field key `token_usage` inside persisted chat messages.
-pub(crate) const TKEY_TOKEN_USAGE: &str = "token_usage";
-
-/// JSON field key `citations` inside persisted chat messages.
-pub(crate) const TKEY_CITATIONS: &str = "citations";
-
-/// JSON field key `attachments` inside persisted chat messages.
-pub(crate) const TKEY_ATTACHMENTS: &str = "attachments";
-
-/// JSON field key `tool_calls` inside persisted chat messages.
-pub(crate) const TKEY_TOOL_CALLS: &str = "tool_calls";
-
-/// JSON field key `index` inside persisted citation sources.
-pub(crate) const TKEY_INDEX: &str = "index";
-
-/// JSON field key `snippet` inside persisted citation sources.
-pub(crate) const TKEY_SNIPPET: &str = "snippet";
-
-/// JSON field key `mime` inside persisted chat attachments.
-pub(crate) const TKEY_MIME: &str = "mime";
-
-/// JSON field key `size_label` inside persisted chat attachments.
-pub(crate) const TKEY_SIZE_LABEL: &str = "size_label";
-
-/// JSON field key `summary` inside persisted chat tool calls.
-pub(crate) const TKEY_SUMMARY: &str = "summary";
-
-/// JSON field key `status` inside persisted chat tool calls.
-pub(crate) const TKEY_STATUS: &str = "status";
-
-/// Serialized status token for [`ChatToolStatus::Pending`].
-pub(crate) const TVAL_TOOL_PENDING: &str = "pending";
-
-/// Serialized status token for [`ChatToolStatus::Running`].
-pub(crate) const TVAL_TOOL_RUNNING: &str = "running";
-
-/// Serialized status token for [`ChatToolStatus::Succeeded`].
-pub(crate) const TVAL_TOOL_SUCCEEDED: &str = "succeeded";
-
-/// Serialized status token for [`ChatToolStatus::Failed`].
-pub(crate) const TVAL_TOOL_FAILED: &str = "failed";
+/// Maximum dynamic UI block window retained per thread while protecting pending `ApprovalGate` entries from eviction.
+pub(crate) const MAX_THREAD_DYNAMIC_BLOCKS: usize = 24;
 
 /// Message identifier prefix stripped when recovering monotonic `next_msg_seq` on startup.
 pub(crate) const TURN_MSG_ID_PREFIX: &str = "turn-";
@@ -1600,19 +1512,6 @@ pub(crate) const EXPORT_FILE_PREFIX: &str = "euv-agent-export-";
 /// Log source tag for sanitized conversation transcript exports.
 pub(crate) const LOG_SRC_EXPORT: &str = "export";
 
-/// ISO-like local timestamp format recorded in exported transcript headers.
-pub(crate) const EXPORT_TIMESTAMP_FMT: &str = "%Y-%m-%d %H:%M:%S";
-
-/// Canonical exported role tag for user turns.
-pub(crate) const EXPORT_ROLE_USER: &str = "user";
-
-/// Canonical exported role tag for assistant turns.
-pub(crate) const EXPORT_ROLE_ASSISTANT: &str = "assistant";
-
-/// Canonical exported role tag for system notices.
-pub(crate) const EXPORT_ROLE_SYSTEM: &str = "system";
-
-/// Fallback thread identifier when exporting standalone message slices without a thread ID.
 /// Legacy Swarm plugin subcommands forwarded to `SwarmPlugin` and runtime RPC management.
 pub(crate) const LEGACY_SWARM_RPC_SUBCMDS: [&str; 7] =
     ["add", "kill", "post", "template", "models", "model", "wait"];
@@ -1719,47 +1618,11 @@ pub(crate) const OS_ARG_PS_COMMAND: &str = "-Command";
 #[cfg(target_os = "windows")]
 pub(crate) const OS_SCRIPT_PS_PICK_FILE: &str = "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.OpenFileDialog; if ($d.ShowDialog() -eq 'OK') { Write-Output $d.FileName }";
 
-/// JSON field key `execution_target` inside `threads.json`.
-pub(crate) const TKEY_EXECUTION_TARGET: &str = "execution_target";
-
-/// JSON field key `permission_mode` inside `threads.json`.
-pub(crate) const TKEY_PERMISSION_MODE: &str = "permission_mode";
-
-/// JSON field key `chat_execution_mode` inside `threads.json`.
-pub(crate) const TKEY_CHAT_EXECUTION_MODE: &str = "chat_execution_mode";
-
-/// JSON field key `composer_draft` inside `threads.json`.
-pub(crate) const TKEY_COMPOSER_DRAFT: &str = "composer_draft";
-
-/// JSON field key `workspace_path` inside `threads.json`.
-pub(crate) const TKEY_WORKSPACE_PATH: &str = "workspace_path";
-
-/// JSON field key `model_profile_id` inside `threads.json`.
-pub(crate) const TKEY_MODEL_PROFILE_ID: &str = "model_profile_id";
-
-/// JSON field key `output_level` inside `threads.json`.
-pub(crate) const TKEY_OUTPUT_LEVEL: &str = "output_level";
-
-/// JSON field key `prompt_snapshot` inside `threads.json`.
-pub(crate) const TKEY_PROMPT_SNAPSHOT: &str = "prompt_snapshot";
-
-/// JSON field key `parent_thread_id` inside `threads.json`.
+/// JSON field key `parent_thread_id` inside client-control responses.
 pub(crate) const TKEY_PARENT_THREAD_ID: &str = "parent_thread_id";
-
-/// JSON field key `subagent_task_id` inside `threads.json`.
-pub(crate) const TKEY_SUBAGENT_TASK_ID: &str = "subagent_task_id";
-
-/// JSON field key `subagent_name` inside `threads.json`.
-pub(crate) const TKEY_SUBAGENT_NAME: &str = "subagent_name";
 
 /// Maximum bounded depth of the navigation [`RouteEntry`] history stack for System Back popping.
 pub(crate) const ROUTE_STACK_MAX_DEPTH: usize = 32;
-
-/// Maximum recursive traversal depth cap when cascading sub-agent thread hierarchy operations.
-pub(crate) const SUBAGENT_TREE_MAX_DEPTH: usize = 16;
-
-/// Markdown body prefix identifying sub-agent completion reports that must never expose Regenerate.
-pub(crate) const SUBAGENT_REPORT_BODY_PREFIX: &str = "**Sub-agent";
 
 /// Filename for persistent paired PC profiles stored alongside `config.json`.
 pub(crate) const PAIRED_PCS_STORE_FILE_NAME: &str = "paired_pcs.json";
@@ -1875,9 +1738,6 @@ pub(crate) const WATCH_SKILL_DIR_MAX_DEPTH: usize = 6;
 /// Maximum filesystem entries collected per watched skill/rule root during hot-reload polling.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const WATCH_SKILL_DIR_MAX_ENTRIES: usize = 512;
-
-/// Maximum UTF-8 byte length persisted per tool-call `arguments_json` or `output_text` field inside `threads.json`.
-pub(crate) const PERSISTED_CALL_TEXT_MAX_BYTES: usize = 8_192;
 
 /// Heavy non-rule directory basenames skipped during recursive skill/rule hot-reload fingerprinting.
 #[cfg(not(target_arch = "wasm32"))]
@@ -2511,3 +2371,102 @@ pub(crate) const GUEST_ERR_HTTP_EMPTY_RESPONSE: &str = "Empty HTTP response from
 
 /// Diagnostic returned when a guest-bridged model probe succeeds with a formatted latency summary.
 pub(crate) const GUEST_PROBE_CONNECTED_LABEL: &str = "Connected to";
+
+/// DOM event name emitted when the browser enters or exits standard fullscreen mode.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_EVENT_FULLSCREEN_CHANGE: &str = "fullscreenchange";
+
+/// Safari WebKit DOM event name emitted when the browser enters or exits fullscreen mode.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_EVENT_WEBKIT_FULLSCREEN_CHANGE: &str = "webkitfullscreenchange";
+
+/// Sanitized model label recorded in host mirrors and analytics for RAM-only ephemeral forwarded local models.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const EPHEMERAL_FORWARDED_MODEL_LABEL: &str = "Forwarded Local Model (Ephemeral)";
+
+/// Prefix prepended to generated ephemeral forwarded model lease identifiers.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+pub(crate) const EPHEMERAL_LEASE_PREFIX: &str = "lease-";
+
+/// Default ephemeral forwarded model lease lifetime in seconds.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+pub(crate) const EPHEMERAL_DEFAULT_TTL_SECS: u64 = 120;
+
+/// Loopback hostname allowed for unauthenticated local bridge testing.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+pub(crate) const LOOPBACK_HOST_LOCALHOST: &str = "localhost";
+
+/// Loopback IPv4 address allowed for unauthenticated local bridge testing.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+pub(crate) const LOOPBACK_HOST_IPV4: &str = "127.0.0.1";
+
+/// Loopback IPv6 address allowed for unauthenticated local bridge testing.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+pub(crate) const LOOPBACK_HOST_IPV6: &str = "::1";
+
+/// URL scheme separator used when extracting the authority host from an endpoint URL.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+pub(crate) const URL_SCHEME_SEPARATOR: &str = "://";
+
+/// Domain separation label mixed into ephemeral AEAD nonce derivation.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+pub(crate) const EPHEMERAL_NONCE_DOMAIN_A: &str = "euv-ephemeral-nonce-a-v1";
+
+/// Secondary domain separation label mixed into ephemeral AEAD nonce derivation.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+pub(crate) const EPHEMERAL_NONCE_DOMAIN_B: &str = "euv-ephemeral-nonce-b-v1";
+
+/// Default mirrored thread identifier when an incoming remote chat request omits `thread_id`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const REMOTE_MIRROR_DEFAULT_THREAD_ID: &str = "remote-mirror-mobile";
+
+/// Default mirrored thread title when an incoming remote chat request omits `thread_id`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const REMOTE_MIRROR_DEFAULT_TITLE: &str = "Remote: Mobile Peer";
+
+/// Prefix for host-mirrored remote conversation thread identifiers.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const REMOTE_MIRROR_THREAD_ID_PREFIX: &str = "remote-mirror-";
+
+/// Prefix for host-mirrored remote conversation thread titles.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const REMOTE_MIRROR_TITLE_PREFIX: &str = "Remote: ";
+
+/// Structured JSON key listing local provider profiles in `ClientControlAction::ListModels`.
+pub(crate) const LIST_MODELS_KEY_LOCAL_PROFILES: &str = "local_profiles";
+
+/// Structured JSON key listing sanitized remote host models in `ClientControlAction::ListModels`.
+pub(crate) const LIST_MODELS_KEY_REMOTE_MODELS: &str = "remote_models";
+
+/// Structured JSON key describing the active thread model source in `ClientControlAction::ListModels`.
+pub(crate) const LIST_MODELS_KEY_ACTIVE_MODEL_SOURCE: &str = "active_model_source";
+
+/// Structured JSON key identifying the active remote PC in `ClientControlAction::ListModels`.
+pub(crate) const LIST_MODELS_KEY_REMOTE_PC_ID: &str = "remote_pc_id";
+
+/// Structured JSON key identifying a remote catalog profile ID.
+pub(crate) const LIST_MODELS_KEY_PROFILE_ID: &str = "profile_id";
+
+/// Structured JSON key identifying a remote catalog profile display name.
+pub(crate) const LIST_MODELS_KEY_DISPLAY_NAME: &str = "display_name";
+
+/// Structured JSON key identifying a model profile wire API.
+pub(crate) const LIST_MODELS_KEY_WIRE_API: &str = "wire_api";
+
+/// Structured JSON key identifying a model profile context window capacity.
+pub(crate) const LIST_MODELS_KEY_CONTEXT_WINDOW: &str = "context_window";
+
+/// Structured JSON key identifying whether a remote host profile has an API key configured.
+pub(crate) const LIST_MODELS_KEY_HAS_API_KEY: &str = "has_api_key";
+
+/// Source tag indicating the active thread resolves its model from local profiles.
+pub(crate) const LIST_MODELS_SOURCE_LOCAL: &str = "local";
+
+/// Source tag indicating the active thread resolves its model from a remote host catalog.
+pub(crate) const LIST_MODELS_SOURCE_REMOTE: &str = "remote";
+
+/// Structured JSON key identifying a model identifier in `ClientControlAction::ListModels`.
+pub(crate) const LIST_MODELS_KEY_MODEL_ID: &str = "model_id";
+
+/// Structured JSON key identifying the active model source discriminant in `ClientControlAction::ListModels`.
+pub(crate) const LIST_MODELS_KEY_KIND: &str = "kind";

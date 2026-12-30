@@ -290,6 +290,22 @@ def run_agent_gates(snapshot: Path, env: dict[str, str], base: str, artifacts: P
     guest_wasm_env = dict(env)
     guest_wasm_env["RUSTFLAGS"] = "-D warnings"
     run_gate(
+        "ci wasm-check (session guest-wasm)",
+        [
+            "cargo",
+            "check",
+            "-p",
+            "euv-agent-session",
+            "--lib",
+            "--target",
+            "wasm32-unknown-unknown",
+            "--features",
+            "guest-wasm",
+        ],
+        snapshot,
+        guest_wasm_env,
+    )
+    run_gate(
         "ci wasm-check (guest-wasm)",
         [
             "cargo",
@@ -325,6 +341,8 @@ def run_agent_gates(snapshot: Path, env: dict[str, str], base: str, artifacts: P
             ("package-version fixtures", "scripts/test/test-package-version.py"),
             ("android fixtures", "scripts/test/test-android-cargo.py"),
             ("mobile host fixtures", "scripts/test/test-mobile-host-scripts.py"),
+            ("hot-update e2e fixtures", "scripts/test/test-hot-update-e2e.py"),
+            ("automation suite fixtures", "scripts/test/test-automation-suites.py"),
         ),
         snapshot,
         test_env,
@@ -336,9 +354,30 @@ def run_agent_gates(snapshot: Path, env: dict[str, str], base: str, artifacts: P
         snapshot, env,
     )
 
+    print("pre-commit (euv-agent): [ci automation] running parallel batch automation suites ...", flush=True)
+    run_gate(
+        "ci automation",
+        [
+            sys.executable,
+            "-B",
+            "scripts/test/run_automation_suites.py",
+            "--mode",
+            "gate",
+            "--json-out",
+            str(artifacts / "automation.json"),
+            "--timeout",
+            "900",
+        ],
+        snapshot,
+        env,
+    )
+
     print("pre-commit (euv-agent): [ci tests] running workspace tests and headless smoke ...", flush=True)
     run_gate("ci tests", [sys.executable, "-B", "scripts/test/workspace_tests.py", "fast"], snapshot, env)
     run_gate("ci smoke", ["cargo", "run", "--profile", "fast", "-p", "euv-agent-app", "--", "--headless", "--software", "--workspace", "."], snapshot, env)
+    run_gate("ci cli smoke (version)", ["cargo", "run", "--profile", "fast", "-p", "euv-agent-cli", "--", "--version"], snapshot, env)
+    run_gate("ci cli smoke (help)", ["cargo", "run", "--profile", "fast", "-p", "euv-agent-cli", "--", "--help"], snapshot, env)
+    run_gate("ci cli smoke (status)", ["cargo", "run", "--profile", "fast", "-p", "euv-agent-cli", "--", "status", "--json", "--workspace", "."], snapshot, env)
 
     print(f"pre-commit (euv-agent): [ci coverage] running crate coverage (base: {base}) ...", flush=True)
     coverage_env = dict(env)

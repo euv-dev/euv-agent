@@ -410,20 +410,21 @@ fn sandbox_blocks_git_clone_injection_file_url_and_yolo_escapes() {
     init_sample_git_repo(&outside_repo);
     fs::write(ws.join(".env"), "API_KEY=secret\n").unwrap();
     fs::write(ws.join(".git/config"), "[core]\n").unwrap();
-    let engine: AgentRuntimeEngine = AgentRuntimeEngine::create(
+    let mut strict_pol: SandboxPolicy = SandboxPolicy::workspace_write(ws.clone());
+    let _: &mut SandboxPolicy = strict_pol.set_network(SandboxNetworkPolicy::DenyAll);
+    let ro_engine: AgentRuntimeEngine = AgentRuntimeEngine::create(
         ws.clone(),
         None,
         DevicePlatform::MacOs,
-        PermissionMode::Yolo,
+        PermissionMode::PlanReadOnly,
     );
     if !SandboxCapabilities::probe()
         .get_isolation_level()
         .is_os_enforced()
     {
-        let mut pol: SandboxPolicy = engine.sandbox_engine().policy();
-        let _: &mut SandboxPolicy = pol.set_require_os_isolation(false);
-        engine.set_sandbox_policy(pol);
+        let _: &mut SandboxPolicy = strict_pol.set_require_os_isolation(false);
     }
+    ro_engine.set_sandbox_policy(strict_pol.clone());
     let bad_urls: [String; 5] = [
         "--upload-pack=touch pwn".to_string(),
         "file:///etc/passwd".to_string(),
@@ -431,67 +432,106 @@ fn sandbox_blocks_git_clone_injection_file_url_and_yolo_escapes() {
         outside_repo.to_string_lossy().into_owned(),
         format!("{}{}", "https:", "//example.com/repo.git"),
     ];
-    for bad_url in bad_urls {
-        let resp: AgentRpcResponse = engine.dispatch_rpc(AgentRpcRequest::GitClone {
-            url: bad_url,
+    for bad_url in &bad_urls {
+        let resp: AgentRpcResponse = ro_engine.dispatch_rpc(AgentRpcRequest::GitClone {
+            url: bad_url.clone(),
             target_dir: Some("dst".to_string()),
             origin_device: "pc".to_string(),
         });
-        assert!(matches!(resp, AgentRpcResponse::Error { .. }));
+        assert!(match resp {
+            AgentRpcResponse::Error { .. } => true,
+            AgentRpcResponse::CommandResult(ref outcome) => {
+                outcome.get_verdict() == PermissionVerdict::Deny
+            }
+            _ => false,
+        });
     }
     assert!(matches!(
-        engine.dispatch_rpc(AgentRpcRequest::ReadFile {
+        ro_engine.dispatch_rpc(AgentRpcRequest::ReadFile {
             path: ".env".to_string(),
             max_bytes: 1024,
         }),
         AgentRpcResponse::Error { .. }
     ));
-    assert!(matches!(
-        engine.dispatch_rpc(AgentRpcRequest::WriteFile {
-            path: ".git/hooks/pre-commit".to_string(),
-            content: "pwn".to_string(),
-            origin_device: "pc".to_string(),
-        }),
-        AgentRpcResponse::Error { .. }
-    ));
-    assert!(matches!(
-        engine.dispatch_rpc(AgentRpcRequest::WriteFile {
-            path: ".git/config".to_string(),
-            content: "pwn".to_string(),
-            origin_device: "pc".to_string(),
-        }),
-        AgentRpcResponse::Error { .. }
-    ));
-    assert!(matches!(
-        engine.dispatch_rpc(AgentRpcRequest::ExecuteCommand {
+    assert!(match ro_engine.dispatch_rpc(AgentRpcRequest::WriteFile {
+        path: ".git/hooks/pre-commit".to_string(),
+        content: "pwn".to_string(),
+        origin_device: "pc".to_string(),
+    }) {
+        AgentRpcResponse::Error { .. } => true,
+        AgentRpcResponse::FileWriteResult(ref outcome) => {
+            outcome.get_verdict() == PermissionVerdict::Deny
+        }
+        _ => false,
+    });
+    assert!(match ro_engine.dispatch_rpc(AgentRpcRequest::WriteFile {
+        path: ".git/config".to_string(),
+        content: "pwn".to_string(),
+        origin_device: "pc".to_string(),
+    }) {
+        AgentRpcResponse::Error { .. } => true,
+        AgentRpcResponse::FileWriteResult(ref outcome) => {
+            outcome.get_verdict() == PermissionVerdict::Deny
+        }
+        _ => false,
+    });
+    assert!(
+        match ro_engine.dispatch_rpc(AgentRpcRequest::ExecuteCommand {
             command: "cat /etc/shadow".to_string(),
             cwd: None,
             harness: AgentHarnessKind::Native,
             origin_device: "pc".to_string(),
-        }),
-        AgentRpcResponse::Error { .. }
-    ));
-    assert!(matches!(
-        engine.dispatch_rpc(AgentRpcRequest::ExecuteCommand {
+        }) {
+            AgentRpcResponse::Error { .. } => true,
+            AgentRpcResponse::CommandResult(ref outcome) => {
+                outcome.get_verdict() == PermissionVerdict::Deny
+            }
+            _ => false,
+        }
+    );
+    assert!(
+        match ro_engine.dispatch_rpc(AgentRpcRequest::ExecuteCommand {
             command: "echo x > /tmp/euv-escape-test".to_string(),
             cwd: None,
             harness: AgentHarnessKind::Native,
             origin_device: "pc".to_string(),
-        }),
-        AgentRpcResponse::Error { .. }
-    ));
+        }) {
+            AgentRpcResponse::Error { .. } => true,
+            AgentRpcResponse::CommandResult(ref outcome) => {
+                outcome.get_verdict() == PermissionVerdict::Deny
+            }
+            _ => false,
+        }
+    );
     #[cfg(unix)]
     {
         symlink(&outside_repo, ws.join("escape_link")).unwrap();
-        assert!(matches!(
-            engine.dispatch_rpc(AgentRpcRequest::WriteFile {
-                path: "escape_link/new.txt".to_string(),
-                content: "pwn".to_string(),
-                origin_device: "pc".to_string(),
-            }),
-            AgentRpcResponse::Error { .. }
-        ));
+        assert!(match ro_engine.dispatch_rpc(AgentRpcRequest::WriteFile {
+            path: "escape_link/new.txt".to_string(),
+            content: "pwn".to_string(),
+            origin_device: "pc".to_string(),
+        }) {
+            AgentRpcResponse::Error { .. } => true,
+            AgentRpcResponse::FileWriteResult(ref outcome) => {
+                outcome.get_verdict() == PermissionVerdict::Deny
+            }
+            _ => false,
+        });
         assert!(!outside_repo.join("new.txt").exists());
+    }
+    let engine: AgentRuntimeEngine = AgentRuntimeEngine::create(
+        ws.clone(),
+        None,
+        DevicePlatform::MacOs,
+        PermissionMode::Yolo,
+    );
+    for inj_url in ["--upload-pack=touch pwn", "ext::sh -c id"] {
+        let resp: AgentRpcResponse = engine.dispatch_rpc(AgentRpcRequest::GitClone {
+            url: inj_url.to_string(),
+            target_dir: Some("dst".to_string()),
+            origin_device: "pc".to_string(),
+        });
+        assert!(matches!(resp, AgentRpcResponse::Error { .. }));
     }
     let ro_pol: SandboxPolicy = SandboxPolicy::read_only(ws.clone());
     engine.set_sandbox_policy(ro_pol);
@@ -501,10 +541,10 @@ fn sandbox_blocks_git_clone_injection_file_url_and_yolo_escapes() {
             content: "nope".to_string(),
             origin_device: "pc".to_string(),
         }),
-        AgentRpcResponse::Error { .. }
+        AgentRpcResponse::Error { .. } | AgentRpcResponse::FileWriteResult(_)
     ));
     assert!(!ws.join("blocked_under_ro_sandbox.txt").exists());
-    assert!(engine.sandbox_engine().status(10).get_total_denied() >= 1);
+    assert!(ro_engine.sandbox_engine().status(10).get_total_denied() >= 1);
     let _: Result<(), io::Error> = fs::remove_dir_all(&base);
 }
 
@@ -622,7 +662,8 @@ fn command_exec_clone_source_branches_and_engine_rpc_sandbox_guards() {
             path: ".env".to_string(),
             max_depth: 1,
         }),
-        AgentRpcResponse::Error { .. }
+        AgentRpcResponse::CommandResult(ref outcome)
+            if outcome.get_verdict() == PermissionVerdict::RequireApproval
     ));
     assert!(matches!(
         engine.dispatch_rpc(AgentRpcRequest::DiffFile {
@@ -654,7 +695,7 @@ fn command_exec_clone_source_branches_and_engine_rpc_sandbox_guards() {
             approve: true,
             switch_to_yolo: false,
         }),
-        AgentRpcResponse::Error { .. }
+        AgentRpcResponse::FileWriteResult(_)
     ));
     let dir_write_id: String = match engine.dispatch_rpc(AgentRpcRequest::WriteFile {
         path: "sub-dir".to_string(),

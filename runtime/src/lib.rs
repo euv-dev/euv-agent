@@ -33,6 +33,8 @@ mod skills;
 mod snapshot_store;
 mod swarm_runner;
 mod sync_lock;
+#[cfg(not(target_arch = "wasm32"))]
+mod tls;
 mod tool_scheduler;
 mod vision_capture;
 mod voice;
@@ -52,6 +54,9 @@ pub use {
 };
 
 pub use sparse_engram::*;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use tls::*;
 
 #[cfg(all(not(target_arch = "wasm32"), unix))]
 use std::ffi::c_int;
@@ -136,6 +141,19 @@ use {
         ClientConfig, ClientConnection, HttpClient, HttpResponse, RequestBuilder, RequestError,
         RootCertStore, ServerName, StreamOwned, TLS_SERVER_ROOTS,
     },
+    ring::{
+        error::Unspecified,
+        rand::{self, SystemRandom},
+    },
+    rustls::{
+        SignatureScheme,
+        crypto::{
+            self, CryptoProvider, GetRandomFailed, KeyProvider, WebPkiSupportedAlgorithms,
+            ring::{DEFAULT_CIPHER_SUITES, DEFAULT_KX_GROUPS, sign::any_supported_type},
+        },
+        sign::SigningKey,
+    },
+    rustls_pki_types::PrivateKeyDer,
     serde_json::{from_slice, from_value, to_vec},
     tokio::{
         runtime::{Builder, Handle, Runtime, RuntimeFlavor},
@@ -150,5 +168,13 @@ use {
         },
         task::{AbortHandle, block_in_place},
         time::{self, timeout},
+    },
+    webpki::ring::{
+        ECDSA_P256_SHA256, ECDSA_P256_SHA384, ECDSA_P384_SHA256, ECDSA_P384_SHA384, ED25519,
+        RSA_PKCS1_2048_8192_SHA256, RSA_PKCS1_2048_8192_SHA256_ABSENT_PARAMS,
+        RSA_PKCS1_2048_8192_SHA384, RSA_PKCS1_2048_8192_SHA384_ABSENT_PARAMS,
+        RSA_PKCS1_2048_8192_SHA512, RSA_PKCS1_2048_8192_SHA512_ABSENT_PARAMS,
+        RSA_PSS_2048_8192_SHA256_LEGACY_KEY, RSA_PSS_2048_8192_SHA384_LEGACY_KEY,
+        RSA_PSS_2048_8192_SHA512_LEGACY_KEY,
     },
 };

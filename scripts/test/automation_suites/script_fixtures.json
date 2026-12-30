@@ -1,0 +1,73 @@
+{
+  "schema_version": 1,
+  "suite": "script_fixtures",
+  "description": "Hermetic Python automation, hot-update, packaging, and build-script unit fixtures.",
+  "lanes": [
+    {
+      "id": "scripts-hot-update-e2e-unit",
+      "kind": "python_script",
+      "script": "scripts/test/test-hot-update-e2e.py",
+      "args": [],
+      "phase": "parallel",
+      "modes": ["gate", "ci", "full"],
+      "timeout_sec": 120,
+      "min_tests": 1,
+      "requires_guest_wasm": false
+    },
+    {
+      "id": "scripts-package-version-unit",
+      "kind": "python_script",
+      "script": "scripts/test/test-package-version.py",
+      "args": [],
+      "phase": "parallel",
+      "modes": ["gate", "ci", "full"],
+      "timeout_sec": 120,
+      "min_tests": 1,
+      "requires_guest_wasm": false
+    },
+    {
+      "id": "scripts-android-cargo-unit",
+      "kind": "python_script",
+      "script": "scripts/test/test-android-cargo.py",
+      "args": [],
+      "phase": "parallel",
+      "modes": ["gate", "ci", "full"],
+      "timeout_sec": 120,
+      "min_tests": 1,
+      "requires_guest_wasm": false
+    },
+    {
+      "id": "scripts-mobile-host-unit",
+      "kind": "python_script",
+      "script": "scripts/test/test-mobile-host-scripts.py",
+      "args": [],
+      "phase": "parallel",
+      "modes": ["gate", "ci", "full"],
+      "timeout_sec": 120,
+      "min_tests": 1,
+      "requires_guest_wasm": false
+    },
+    {
+      "id": "scripts-cache-cargo-unit",
+      "kind": "python_script",
+      "script": "scripts/test/test-cache-cargo.py",
+      "args": [],
+      "phase": "parallel",
+      "modes": ["ci", "full"],
+      "timeout_sec": 120,
+      "min_tests": 1,
+      "requires_guest_wasm": false
+    },
+    {
+      "id": "scripts-staged-snapshot-unit",
+      "kind": "python_script",
+      "script": "scripts/test/test-staged-snapshot.py",
+      "args": [],
+      "phase": "parallel",
+      "modes": ["ci", "full"],
+      "timeout_sec": 120,
+      "min_tests": 1,
+      "requires_guest_wasm": false
+    }
+  ]
+}

@@ -11,28 +11,34 @@ fn remote_pair_claim_chat_stream_cancel_and_pc_file_write_e2e() {
     );
     let exec_engine: AgentRuntimeEngine = pc_engine.clone();
     let executor: RemoteChatExecutor = Arc::new(
-        move |req: &RemoteChatStreamRequest,
-              cancel_flag: &AtomicBool,
-              on_event: &mut dyn FnMut(LlmStreamEvent)|
-              -> Result<LlmAgentTurnResult, String> {
+        move |req: RemoteChatStreamRequest,
+              _resolved_model: Option<ResolvedRemoteChatModel>,
+              cancel_flag: Arc<AtomicBool>,
+              mut on_event: Box<dyn FnMut(RemoteStreamEvent) -> bool + Send>| {
             let prompt: String = req
                 .get_messages()
                 .last()
                 .map(|msg: &LlmChatMessage| msg.get_content().clone())
                 .unwrap_or_default();
             if prompt.contains("wait-cancel") {
-                on_event(LlmStreamEvent::ReasoningDelta(
+                let _: bool = on_event(RemoteStreamEvent::ReasoningDelta(
                     "waiting for cancel".to_string(),
                 ));
                 for _ in 0..500 {
                     if cancel_flag.load(Ordering::Acquire) {
-                        return Err(ERR_REMOTE_CHAT_CANCELLED.to_string());
+                        let _: bool = on_event(RemoteStreamEvent::Completed(Box::new(Err(
+                            ERR_REMOTE_CHAT_CANCELLED.to_string(),
+                        ))));
+                        return;
                     }
                     sleep(Duration::from_millis(10));
                 }
-                return Err("cancel test timed out".to_string());
+                let _: bool = on_event(RemoteStreamEvent::Completed(Box::new(Err(
+                    "cancel test timed out".to_string(),
+                ))));
+                return;
             }
-            on_event(LlmStreamEvent::ReasoningDelta(
+            let _: bool = on_event(RemoteStreamEvent::ReasoningDelta(
                 "Inspecting PC workspace".to_string(),
             ));
             let call_start: AgentCallRecord = AgentCallRecord::new(
@@ -43,7 +49,7 @@ fn remote_pair_claim_chat_stream_cancel_and_pc_file_write_e2e() {
                 "{\"path\":\"remote_created.txt\"}".to_string(),
                 AgentCallStatus::Running,
             );
-            on_event(LlmStreamEvent::CallStarted(call_start));
+            let _: bool = on_event(RemoteStreamEvent::CallStarted(call_start));
             let write_resp: AgentRpcResponse =
                 exec_engine.dispatch_rpc(AgentRpcRequest::WriteFile {
                     path: "remote_created.txt".to_string(),
@@ -62,9 +68,9 @@ fn remote_pair_claim_chat_stream_cancel_and_pc_file_write_e2e() {
             );
             let _: &mut AgentCallRecord =
                 call_done.set_output_text("wrote remote_created.txt".to_string());
-            on_event(LlmStreamEvent::CallFinished(call_done.clone()));
-            on_event(LlmStreamEvent::Delta("Created ".to_string()));
-            on_event(LlmStreamEvent::Delta(
+            let _: bool = on_event(RemoteStreamEvent::CallFinished(call_done.clone()));
+            let _: bool = on_event(RemoteStreamEvent::Delta("Created ".to_string()));
+            let _: bool = on_event(RemoteStreamEvent::Delta(
                 "remote_created.txt on PC.".to_string(),
             ));
             let mut result: LlmAgentTurnResult = LlmAgentTurnResult::new(
@@ -77,7 +83,7 @@ fn remote_pair_claim_chat_stream_cancel_and_pc_file_write_e2e() {
             );
             let _: &mut LlmAgentTurnResult = result.set_workspace_mutated(true);
             let _: &mut LlmAgentTurnResult = result.set_call_records(vec![call_done]);
-            Ok(result)
+            let _: bool = on_event(RemoteStreamEvent::Completed(Box::new(Ok(result))));
         },
     );
     let mut server: PeerBridgeServer = PeerBridgeServer::start_with_chat_executor(

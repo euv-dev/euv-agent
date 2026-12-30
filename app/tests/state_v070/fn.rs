@@ -247,8 +247,10 @@ fn recursive_subagent_tree_zero_focus_steal_and_cycle_safe_cascade_delete() {
     assert!(
         child_ref
             .get_messages()
-            .iter()
-            .all(|m: &ChatMessageData| m.get_role() != ChatRole::User)
+            .first()
+            .is_some_and(|m: &ChatMessageData| m.get_role() == ChatRole::User
+                && m.get_author() == CHAT_AUTHOR_USER
+                && m.get_content() == "Implement parser")
     );
     let gc_ref: &AgentConversationThread = threads_now
         .iter()
@@ -401,8 +403,10 @@ fn subagent_completion_preserves_parent_focus_with_zero_fake_user_or_cancelled_b
     assert!(
         child_after
             .get_messages()
-            .iter()
-            .all(|m: &ChatMessageData| m.get_role() != ChatRole::User)
+            .first()
+            .is_some_and(|m: &ChatMessageData| m.get_role() == ChatRole::User
+                && m.get_author() == CHAT_AUTHOR_USER
+                && m.get_content() == "Inspect workspace")
     );
     assert_ne!(task_rec.get_task_id(), "");
     let _: SwarmBoardSnapshot = state
@@ -632,12 +636,12 @@ fn guest_hot_swap_disables_auto_rollback_and_relocate_same_dir_skips_double_rest
     let (_app, state): (App, AgentClientState) =
         AgentClientState::create_app_for_platform_with_home(spec, Some(home.clone())).unwrap();
     assert!(
-        !state
+        state
             .get_guest_hot_swap()
             .borrow()
             .get_config()
             .get_auto_rollback(),
-        "GuestRuntimeConfig must explicitly set auto_rollback = false"
+        "GuestRuntimeConfig must enable auto_rollback = true to prevent crash loops"
     );
     let active_json_path: PathBuf = home
         .join(AGENT_CONFIG_DIR_NAME)
@@ -873,7 +877,7 @@ fn hot_swap_edge_branches_and_mobile_host_audio_route_hooks() {
     let _: bool = state.get_release_update_snapshot().set(empty_snap);
     assert!(!state.effective_app_version().is_empty());
     assert!(state.is_guest_hot_swap_active());
-    assert!(state.can_rollback_app_wasm());
+    assert!(!state.can_rollback_app_wasm());
     let env_fallback: GuestSwapEnvelope = state.snapshot_hot_swap_envelope();
     assert!(!env_fallback.get_app_version().is_empty());
     let mut synthetic: AgentHotSwapStateV1 = AgentHotSwapStateV1::default();

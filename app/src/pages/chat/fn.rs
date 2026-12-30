@@ -65,8 +65,8 @@ fn enable_selectable_text_in_bubble_subtree_with_scratch(
             bool,
         ) = match tree.get_node(cur) {
             Some(node) => {
-                let skip: bool = cur != root
-                    && (node.a11y_props_ref().is_some_and(|a: &A11yProps| {
+                let is_interactive_a11y: bool =
+                    node.a11y_props_ref().is_some_and(|a: &A11yProps| {
                         matches!(
                             a.get_role(),
                             A11yRole::Button
@@ -74,7 +74,12 @@ fn enable_selectable_text_in_bubble_subtree_with_scratch(
                                 | A11yRole::Checkbox
                                 | A11yRole::Link
                         )
-                    }) || node.style_ref().get_paint().get_cursor() == CursorIcon::Pointer);
+                    });
+                let skip: bool = cur != root
+                    && (matches!(node.get_kind(), NodeKind::Portal)
+                        || node.style_ref().get_layout().get_z_index() >= Z_INDEX_FULLSCREEN
+                        || is_interactive_a11y
+                        || node.style_ref().get_paint().get_cursor() == CursorIcon::Pointer);
                 if skip {
                     (true, false, false, false)
                 } else {
@@ -1313,75 +1318,616 @@ fn draw_call_category_micro_icon(
     draw_app_icon_glyph(glyph, bounds, dl, color);
 }
 
-/// Paints the left vertical trunk rail and curved quarter-circle L-connector joining a tool-call tree row to its parent burst container.
+/// Removes abbreviated live vision bracket notices (`[Live Screen Share attached...]` / `[Live Camera attached...]`) composed around [`WireHistoryBuilder::sanitize_assistant_display`].
 ///
 /// # Arguments
 ///
-/// - `bool` - `true` when this branch is the final row in the tree (terminating the vertical trunk at the elbow).
-/// - `bool` - `true` when this branch is actively running or awaiting approval (accent-tinted rail).
-/// - `Rect` - Gutter canvas bounding rectangle in logical pixels.
-/// - `&mut DisplayList` - Destination GPU display list.
-/// - `ThemePalette` - Active theme color palette.
-fn draw_tree_connector_gutter(
-    is_last: bool,
-    is_active: bool,
-    bounds: Rect,
-    dl: &mut DisplayList,
-    pal: ThemePalette,
-) {
-    let rail_x: f32 = bounds.get_x() + CHAT_CALL_TREE_RAIL_X_PX;
-    let top_y: f32 = bounds.get_y();
-    let bot_y: f32 = bounds.get_y() + bounds.get_height();
-    let mid_y: f32 = (top_y + CHAT_CALL_TREE_BRANCH_MID_Y_PX)
-        .min(bot_y - 3.0)
-        .max(top_y + 4.0);
-    let end_x: f32 = (bounds.get_x() + bounds.get_width() - 2.0).max(rail_x + 4.0);
-    let curve_r: f32 = 5.5_f32
-        .min((end_x - rail_x) * 0.65)
-        .min((mid_y - top_y).max(2.0));
-    let stroke_w: f32 = 1.5;
-    let rail_col: Color = if is_active {
-        ThemeTokens::blend_over(pal.get_primary().with_alpha(150), pal.get_border())
+/// - `&str` - Text already sanitized by [`WireHistoryBuilder::sanitize_assistant_display`].
+///
+/// # Returns
+///
+/// - `String` - Clean display-safe Markdown text.
+#[must_use]
+fn strip_gui_vision_notice_prefixes(text: &str) -> String {
+    let prefixes: [&str; 2] = [CHAT_SANITIZE_SCREEN_PREFIX, CHAT_SANITIZE_CAMERA_PREFIX];
+    if !prefixes.iter().any(|pfx: &&str| text.contains(*pfx)) {
+        return text.to_string();
+    }
+    let mut kept: Vec<String> = Vec::new();
+    for line in text.lines() {
+        let trimmed: &str = line.trim();
+        if prefixes.iter().any(|pfx: &&str| trimmed.starts_with(*pfx)) {
+            continue;
+        }
+        let mut cleaned: String = line.to_string();
+        for pfx in prefixes.iter() {
+            while let Some(pos) = cleaned.find(*pfx) {
+                let tail: &str = &cleaned[pos..];
+                let end_pos: usize = tail
+                    .find(']')
+                    .map(|idx: usize| pos + idx + 1)
+                    .unwrap_or(cleaned.len());
+                cleaned.replace_range(pos..end_pos, "");
+            }
+        }
+        kept.push(cleaned);
+    }
+    WireHistoryBuilder::sanitize_assistant_display(&kept.join("\n"))
+}
+
+/// Sanitizes persisted or live-streaming chat message content for display via [`WireHistoryBuilder::sanitize_assistant_display`] so internal wire notices, system reminders, Swarm/Goal/Loop prompts, and subagent dispatch fences never render visibly in chat bubbles.
+///
+/// # Arguments
+///
+/// - `&str` - Raw stored or live-streaming chat Markdown text.
+/// - `bool` - `true` when sanitizing an in-flight streaming buffer.
+///
+/// # Returns
+///
+/// - `String` - Clean display-ready Markdown free of internal agent protocol artifacts.
+#[must_use]
+pub(crate) fn sanitize_chat_message_for_display(raw: &str, streaming: bool) -> String {
+    let base_clean: String = if streaming {
+        let no_sentinels: String = SwarmBoardEngine::strip_sentinel_markers_streaming(raw);
+        WireHistoryBuilder::sanitize_assistant_display(no_sentinels.as_str())
     } else {
-        pal.get_border()
+        WireHistoryBuilder::sanitize_assistant_display(raw)
     };
-    let elbow_top_y: f32 = (mid_y - curve_r).max(top_y);
-    if elbow_top_y > top_y {
-        dl.push(DrawCommand::Line {
-            from: Point::new(rail_x, top_y),
-            to: Point::new(rail_x, elbow_top_y),
-            color: rail_col,
-            width: stroke_w,
-        });
+    strip_gui_vision_notice_prefixes(base_clean.as_str())
+}
+
+/// Maps an [`AgentCallStatus`] to its canonical semantic [`EuvTone`].
+///
+/// # Arguments
+///
+/// - `AgentCallStatus` - Lifecycle status of a call or burst.
+///
+/// # Returns
+///
+/// - `EuvTone` - Matching semantic badge or trace span tone.
+#[must_use]
+fn call_status_to_tone(status: AgentCallStatus) -> EuvTone {
+    match status {
+        AgentCallStatus::Running => EuvTone::Primary,
+        AgentCallStatus::Succeeded => EuvTone::Success,
+        AgentCallStatus::Failed => EuvTone::Destructive,
+        AgentCallStatus::AwaitingApproval => EuvTone::Warning,
+        AgentCallStatus::Cancelled => EuvTone::Neutral,
     }
-    if !is_last && bot_y > elbow_top_y {
-        dl.push(DrawCommand::Line {
-            from: Point::new(rail_x, elbow_top_y),
-            to: Point::new(rail_x, bot_y),
-            color: pal.get_border(),
-            width: stroke_w,
-        });
+}
+
+/// Parses a call record's JSON argument payload into a JSON object map when valid.
+///
+/// # Arguments
+///
+/// - `&AgentCallRecord` - Execution trace record whose `arguments_json` should be inspected.
+///
+/// # Returns
+///
+/// - `Option<Map<String, Value>>` - Parsed JSON argument object when present and valid.
+#[must_use]
+fn parse_call_args_object(record: &AgentCallRecord) -> Option<Map<String, Value>> {
+    let trimmed: &str = record.get_arguments_json().trim();
+    if trimmed.is_empty() {
+        return None;
     }
-    let arc_cx: f32 = rail_x + curve_r;
-    let arc_cy: f32 = elbow_top_y;
-    let arc_segs: usize = 4;
-    for step in 0..arc_segs {
-        let a0: f32 = PI - (PI * 0.5) * (step as f32 / arc_segs as f32);
-        let a1: f32 = PI - (PI * 0.5) * ((step + 1) as f32 / arc_segs as f32);
-        dl.push(DrawCommand::Line {
-            from: Point::new(arc_cx + curve_r * a0.cos(), arc_cy + curve_r * a0.sin()),
-            to: Point::new(arc_cx + curve_r * a1.cos(), arc_cy + curve_r * a1.sin()),
-            color: rail_col,
-            width: stroke_w,
-        });
+    from_str::<Value>(trimmed)
+        .ok()
+        .and_then(|val: Value| val.as_object().cloned())
+}
+
+/// Looks up the first non-empty trimmed string field matching `keys` inside a JSON object map.
+///
+/// # Arguments
+///
+/// - `&'a Map<String, Value>` - Parsed JSON argument map.
+/// - `&[&str]` - Candidate field keys in priority order.
+///
+/// # Returns
+///
+/// - `Option<&'a str>` - First non-empty string value found.
+#[must_use]
+fn call_arg_str<'a>(obj: &'a Map<String, Value>, keys: &[&str]) -> Option<&'a str> {
+    for key in keys.iter() {
+        if let Some(val) = obj.get(*key).and_then(|v: &Value| v.as_str()) {
+            let trimmed: &str = val.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed);
+            }
+        }
     }
-    if end_x > arc_cx {
-        dl.push(DrawCommand::Line {
-            from: Point::new(arc_cx, mid_y),
-            to: Point::new(end_x, mid_y),
-            color: rail_col,
-            width: stroke_w,
+    None
+}
+
+/// Extracts the primary workspace file path argument from file-oriented tool calls (`read_file`, `edit_file`, `write_file`, `list_directory`).
+///
+/// # Arguments
+///
+/// - `&AgentCallRecord` - Execution trace record to inspect.
+///
+/// # Returns
+///
+/// - `Option<String>` - Trimmed file or directory path when present.
+#[must_use]
+fn extract_call_file_path(record: &AgentCallRecord) -> Option<String> {
+    let obj: Map<String, Value> = parse_call_args_object(record)?;
+    call_arg_str(
+        &obj,
+        &[
+            CHAT_CALL_ARG_KEY_PATH,
+            CHAT_CALL_ARG_KEY_FILE_PATH,
+            JKEY_REL_PATH,
+        ],
+    )
+    .map(str::to_string)
+}
+
+/// Extracts `(old_text, new_text, added_lines, removed_lines)` from an `edit_file` call's JSON arguments.
+///
+/// # Arguments
+///
+/// - `&AgentCallRecord` - Execution trace record to inspect.
+///
+/// # Returns
+///
+/// - `Option<(String, String, usize, usize)>` - Original text, replacement text, added line count, and removed line count when both sides exist.
+#[must_use]
+fn extract_edit_diff_pair(record: &AgentCallRecord) -> Option<(String, String, usize, usize)> {
+    let obj: Map<String, Value> = parse_call_args_object(record)?;
+    let pairs: [(&str, &str); 3] = [
+        (CHAT_CALL_ARG_KEY_OLD_STRING, CHAT_CALL_ARG_KEY_NEW_STRING),
+        (CHAT_CALL_ARG_KEY_OLD_TEXT, CHAT_CALL_ARG_KEY_NEW_TEXT),
+        (CHAT_CALL_ARG_KEY_TARGET, CHAT_CALL_ARG_KEY_REPLACEMENT),
+    ];
+    for (old_k, new_k) in pairs.iter() {
+        if let (Some(old_s), Some(new_s)) = (
+            obj.get(*old_k).and_then(|v: &Value| v.as_str()),
+            obj.get(*new_k).and_then(|v: &Value| v.as_str()),
+        ) {
+            let old_lines: Vec<&str> = old_s.lines().collect();
+            let new_lines: Vec<&str> = new_s.lines().collect();
+            let common_prefix: usize = old_lines
+                .iter()
+                .zip(new_lines.iter())
+                .take_while(|(a, b): &(&&str, &&str)| a == b)
+                .count();
+            let common_suffix: usize = old_lines[common_prefix..]
+                .iter()
+                .rev()
+                .zip(new_lines[common_prefix..].iter().rev())
+                .take_while(|(a, b): &(&&str, &&str)| a == b)
+                .count();
+            let removed: usize = old_lines
+                .len()
+                .saturating_sub(common_prefix + common_suffix);
+            let added: usize = new_lines
+                .len()
+                .saturating_sub(common_prefix + common_suffix);
+            return Some((old_s.to_string(), new_s.to_string(), added, removed));
+        }
+    }
+    None
+}
+
+/// Checks whether a tool call's arguments JSON is blank or an empty object/array (`{}` / `[]`).
+///
+/// # Arguments
+///
+/// - `&str` - Raw arguments JSON text.
+///
+/// # Returns
+///
+/// - `bool` - `true` when the input carries no meaningful fields and can be omitted in Formatted mode.
+#[must_use]
+fn is_empty_json_payload(raw: &str) -> bool {
+    let trimmed: &str = raw.trim();
+    if trimmed.is_empty()
+        || trimmed == CHAT_CALL_EMPTY_JSON_OBJ
+        || trimmed == CHAT_CALL_EMPTY_JSON_ARR
+    {
+        return true;
+    }
+    match from_str::<Value>(trimmed) {
+        Ok(Value::Object(map)) => map.is_empty(),
+        Ok(Value::Array(arr)) => arr.is_empty(),
+        Ok(Value::Null) => true,
+        _ => false,
+    }
+}
+
+/// Returns `true` when a burst of call records includes any swarm or sub-agent delegation tool call.
+///
+/// # Arguments
+///
+/// - `&[&AgentCallRecord]` - Ordered records inside the call burst.
+///
+/// # Returns
+///
+/// - `bool` - `true` when the Swarm glyph should lead the burst header instead of a generic execution status indicator.
+#[must_use]
+fn burst_contains_swarm_call(records: &[&AgentCallRecord]) -> bool {
+    records.iter().any(|rec: &&AgentCallRecord| {
+        let lower: String = rec.get_name().to_ascii_lowercase();
+        lower == HARNESS_TOOL_SPAWN_SUBAGENT
+            || lower == HARNESS_TOOL_FORK_SUBAGENT
+            || CHAT_CALL_ICON_SWARM_KEYS
+                .iter()
+                .any(|kw: &&str| lower.contains(*kw))
+    })
+}
+
+/// Splits an [`AgentCallRecord`] into a localized human-readable action verb and concise single-line detail string for redesigned tool-call rows.
+///
+/// # Arguments
+///
+/// - `&AgentCallRecord` - Execution trace record to summarize.
+/// - `AppLocale` - Active UI locale for localized action verbs.
+///
+/// # Returns
+///
+/// - `(String, String)` - Pair of single-line `(verb, detail)` strings.
+#[must_use]
+pub(crate) fn split_call_verb_and_detail_localized(
+    record: &AgentCallRecord,
+    locale: AppLocale,
+) -> (String, String) {
+    let args_obj: Option<Map<String, Value>> = parse_call_args_object(record);
+    let raw_name: &str = record.get_name().trim();
+    match record.get_category() {
+        AgentCallCategory::SkillLoad => {
+            let verb: String = t(locale, I18N_KEY_CHAT_CALL_VERB_SKILL).to_string();
+            let detail_src: String = args_obj
+                .as_ref()
+                .and_then(|o: &Map<String, Value>| {
+                    call_arg_str(o, &[CHAT_CALL_ARG_KEY_SKILL, CHAT_CALL_ARG_KEY_NAME])
+                })
+                .map(str::to_string)
+                .unwrap_or_else(|| raw_name.to_string());
+            return (
+                verb,
+                collapse_single_line_summary(&detail_src, CHAT_CALL_HEADER_DETAIL_MAX_CHARS),
+            );
+        }
+        AgentCallCategory::McpCall => {
+            let src: &str = record.get_source_label().trim();
+            let verb: String = if src.is_empty() {
+                t(locale, I18N_KEY_INSPECTOR_FILTER_MCP).to_string()
+            } else {
+                collapse_single_line_summary(src, 32)
+            };
+            let key_arg: Option<&str> = args_obj.as_ref().and_then(|o: &Map<String, Value>| {
+                call_arg_str(
+                    o,
+                    &[
+                        CHAT_CALL_ARG_KEY_PATH,
+                        CHAT_CALL_ARG_KEY_FILE_PATH,
+                        CHAT_CALL_ARG_KEY_QUERY,
+                        CHAT_CALL_ARG_KEY_PATTERN,
+                        CHAT_CALL_ARG_KEY_URL,
+                        JKEY_COMMAND,
+                        CHAT_CALL_ARG_KEY_NAME,
+                    ],
+                )
+            });
+            let detail: String = match key_arg {
+                Some(arg) => format!("{raw_name}{CHAT_CALL_TARGET_SEP}{arg}"),
+                None => raw_name.to_string(),
+            };
+            return (
+                verb,
+                collapse_single_line_summary(&detail, CHAT_CALL_HEADER_DETAIL_MAX_CHARS),
+            );
+        }
+        AgentCallCategory::ToolCall | AgentCallCategory::ClientControl => {}
+    }
+    let lower: String = raw_name.to_ascii_lowercase();
+    if lower == TOOL_READ_FILE {
+        let verb: String = t(locale, I18N_KEY_CHAT_CALL_VERB_READ).to_string();
+        let mut detail: String = extract_call_file_path(record).unwrap_or_default();
+        if let Some(ref obj) = args_obj {
+            let start_ln: Option<u64> = obj
+                .get(CHAT_CALL_ARG_KEY_START_LINE)
+                .and_then(|v: &Value| v.as_u64());
+            let end_ln: Option<u64> = obj
+                .get(CHAT_CALL_ARG_KEY_END_LINE)
+                .and_then(|v: &Value| v.as_u64());
+            if let (Some(s), Some(e)) = (start_ln, end_ln)
+                && !detail.is_empty()
+            {
+                detail = format!("{detail}:{s}-{e}");
+            }
+        }
+        return (
+            verb,
+            collapse_single_line_summary(&detail, CHAT_CALL_HEADER_DETAIL_MAX_CHARS),
+        );
+    }
+    if lower == TOOL_EDIT_FILE {
+        let verb: String = t(locale, I18N_KEY_CHAT_CALL_VERB_EDIT).to_string();
+        let path_str: String = extract_call_file_path(record).unwrap_or_default();
+        let detail: String = if let Some((_, _, added, removed)) = extract_edit_diff_pair(record) {
+            if path_str.is_empty() {
+                format!("+{added} -{removed}")
+            } else {
+                format!("{path_str} +{added} -{removed}")
+            }
+        } else {
+            path_str
+        };
+        return (
+            verb,
+            collapse_single_line_summary(&detail, CHAT_CALL_HEADER_DETAIL_MAX_CHARS),
+        );
+    }
+    if lower == TOOL_WRITE_FILE {
+        let verb: String = t(locale, I18N_KEY_CHAT_CALL_VERB_WRITE).to_string();
+        let detail: String = extract_call_file_path(record).unwrap_or_default();
+        return (
+            verb,
+            collapse_single_line_summary(&detail, CHAT_CALL_HEADER_DETAIL_MAX_CHARS),
+        );
+    }
+    if lower == TOOL_SEARCH_FILES {
+        let verb: String = t(locale, I18N_KEY_CHAT_CALL_VERB_SEARCH).to_string();
+        let query: &str = args_obj
+            .as_ref()
+            .and_then(|o: &Map<String, Value>| {
+                call_arg_str(o, &[CHAT_CALL_ARG_KEY_QUERY, CHAT_CALL_ARG_KEY_PATTERN])
+            })
+            .unwrap_or("");
+        let path_opt: Option<&str> = args_obj.as_ref().and_then(|o: &Map<String, Value>| {
+            call_arg_str(o, &[CHAT_CALL_ARG_KEY_PATH, CHAT_CALL_ARG_KEY_FILE_PATH])
         });
+        let detail: String = match (query.is_empty(), path_opt) {
+            (false, Some(p)) => format!("{query}{CHAT_CALL_TARGET_SEP}{p}"),
+            (false, None) => query.to_string(),
+            (true, Some(p)) => p.to_string(),
+            (true, None) => String::new(),
+        };
+        return (
+            verb,
+            collapse_single_line_summary(&detail, CHAT_CALL_HEADER_DETAIL_MAX_CHARS),
+        );
+    }
+    if lower == TOOL_LIST_DIRECTORY {
+        let verb: String = t(locale, I18N_KEY_CHAT_CALL_VERB_LIST).to_string();
+        let detail: String = extract_call_file_path(record).unwrap_or_default();
+        return (
+            verb,
+            collapse_single_line_summary(&detail, CHAT_CALL_HEADER_DETAIL_MAX_CHARS),
+        );
+    }
+    if lower == TOOL_RUN_COMMAND {
+        let verb: String = t(locale, I18N_KEY_CHAT_CALL_VERB_SHELL).to_string();
+        let cmd: String = args_obj
+            .as_ref()
+            .and_then(|o: &Map<String, Value>| call_arg_str(o, &[JKEY_COMMAND]))
+            .map(|c: &str| {
+                let collapsed: String =
+                    collapse_single_line_summary(c, CHAT_CALL_HEADER_DETAIL_MAX_CHARS);
+                if collapsed.starts_with('$') {
+                    collapsed
+                } else {
+                    format!("$ {collapsed}")
+                }
+            })
+            .unwrap_or_default();
+        return (verb, cmd);
+    }
+    if lower == HARNESS_TOOL_SPAWN_SUBAGENT || lower == HARNESS_TOOL_FORK_SUBAGENT {
+        let verb: String = t(locale, I18N_KEY_CHAT_CALL_VERB_SUBAGENT).to_string();
+        let agent: Option<&str> = args_obj.as_ref().and_then(|o: &Map<String, Value>| {
+            call_arg_str(o, &[CHAT_CALL_ARG_KEY_AGENT_NAME, CHAT_CALL_ARG_KEY_NAME])
+        });
+        let task: Option<&str> = args_obj.as_ref().and_then(|o: &Map<String, Value>| {
+            call_arg_str(o, &[CHAT_CALL_ARG_KEY_TASK, CHAT_CALL_ARG_KEY_BRIEF])
+        });
+        let detail: String = match (agent, task) {
+            (Some(a), Some(tk)) => {
+                format!("@{}{CHAT_CALL_TARGET_SEP}{tk}", a.trim_start_matches('@'))
+            }
+            (Some(a), None) => format!("@{}", a.trim_start_matches('@')),
+            (None, Some(tk)) => tk.to_string(),
+            (None, None) => String::new(),
+        };
+        return (
+            verb,
+            collapse_single_line_summary(&detail, CHAT_CALL_HEADER_DETAIL_MAX_CHARS),
+        );
+    }
+    if lower == TOOL_LOAD_SKILL {
+        let verb: String = t(locale, I18N_KEY_CHAT_CALL_VERB_SKILL).to_string();
+        let detail: String = args_obj
+            .as_ref()
+            .and_then(|o: &Map<String, Value>| {
+                call_arg_str(o, &[CHAT_CALL_ARG_KEY_SKILL, CHAT_CALL_ARG_KEY_NAME])
+            })
+            .unwrap_or("")
+            .to_string();
+        return (
+            verb,
+            collapse_single_line_summary(&detail, CHAT_CALL_HEADER_DETAIL_MAX_CHARS),
+        );
+    }
+    let (base_verb, base_detail): (String, String) = split_call_verb_and_detail(record);
+    if !base_detail.is_empty() {
+        return (base_verb, base_detail);
+    }
+    let fallback_arg: String = args_obj
+        .as_ref()
+        .and_then(|o: &Map<String, Value>| {
+            call_arg_str(
+                o,
+                &[
+                    CHAT_CALL_ARG_KEY_PATH,
+                    CHAT_CALL_ARG_KEY_FILE_PATH,
+                    CHAT_CALL_ARG_KEY_QUERY,
+                    CHAT_CALL_ARG_KEY_URL,
+                    JKEY_COMMAND,
+                    CHAT_CALL_ARG_KEY_NAME,
+                ],
+            )
+        })
+        .map(|s: &str| collapse_single_line_summary(s, CHAT_CALL_HEADER_DETAIL_MAX_CHARS))
+        .unwrap_or_default();
+    (base_verb, fallback_arg)
+}
+
+/// Builds a concise, human-readable summary string for a multi-call execution burst (e.g. `"Read 4 files, ran 1 command"`).
+///
+/// # Arguments
+///
+/// - `&[&AgentCallRecord]` - Ordered execution records belonging to the burst.
+/// - `AppLocale` - Active UI locale.
+///
+/// # Returns
+///
+/// - `String` - Concise single-line human summary describing the burst's actions.
+#[must_use]
+pub(crate) fn build_call_burst_human_summary(
+    records: &[&AgentCallRecord],
+    locale: AppLocale,
+) -> String {
+    let mut read_n: usize = 0;
+    let mut edit_n: usize = 0;
+    let mut search_n: usize = 0;
+    let mut shell_n: usize = 0;
+    let mut subagent_n: usize = 0;
+    let mut mcp_n: usize = 0;
+    let mut skill_n: usize = 0;
+    let mut other_n: usize = 0;
+    for rec in records.iter() {
+        match rec.get_category() {
+            AgentCallCategory::McpCall => {
+                mcp_n += 1;
+            }
+            AgentCallCategory::SkillLoad => {
+                skill_n += 1;
+            }
+            AgentCallCategory::ToolCall | AgentCallCategory::ClientControl => {
+                let lower: String = rec.get_name().to_ascii_lowercase();
+                if lower == TOOL_READ_FILE {
+                    read_n += 1;
+                } else if lower == TOOL_EDIT_FILE || lower == TOOL_WRITE_FILE {
+                    edit_n += 1;
+                } else if lower == TOOL_SEARCH_FILES || lower == TOOL_LIST_DIRECTORY {
+                    search_n += 1;
+                } else if lower == TOOL_RUN_COMMAND {
+                    shell_n += 1;
+                } else if lower == HARNESS_TOOL_SPAWN_SUBAGENT
+                    || lower == HARNESS_TOOL_FORK_SUBAGENT
+                {
+                    subagent_n += 1;
+                } else if lower == TOOL_LOAD_SKILL {
+                    skill_n += 1;
+                } else {
+                    other_n += 1;
+                }
+            }
+        }
+    }
+    let mut parts: Vec<String> = Vec::with_capacity(4);
+    let is_english: bool = locale == AppLocale::En;
+    if read_n > 0 {
+        if is_english {
+            let unit: &str = if read_n == 1 {
+                CHAT_CALL_WORD_FILE
+            } else {
+                CHAT_CALL_WORD_FILES
+            };
+            parts.push(format!(
+                "{} {read_n} {unit}",
+                t(locale, I18N_KEY_CHAT_CALL_VERB_READ)
+            ));
+        } else {
+            parts.push(format!(
+                "{} {read_n}",
+                t(locale, I18N_KEY_CHAT_CALL_VERB_READ)
+            ));
+        }
+    }
+    if edit_n > 0 {
+        if is_english {
+            let unit: &str = if edit_n == 1 {
+                CHAT_CALL_WORD_FILE
+            } else {
+                CHAT_CALL_WORD_FILES
+            };
+            let verb_str: &str = if parts.is_empty() {
+                t(locale, I18N_KEY_CHAT_CALL_VERB_EDIT)
+            } else {
+                CHAT_CALL_WORD_EDITED
+            };
+            parts.push(format!("{verb_str} {edit_n} {unit}"));
+        } else {
+            parts.push(format!(
+                "{} {edit_n}",
+                t(locale, I18N_KEY_CHAT_CALL_VERB_EDIT)
+            ));
+        }
+    }
+    if shell_n > 0 {
+        if is_english {
+            let unit: &str = if shell_n == 1 {
+                CHAT_CALL_WORD_COMMAND
+            } else {
+                CHAT_CALL_WORD_COMMANDS
+            };
+            let verb_str: &str = if parts.is_empty() {
+                t(locale, I18N_KEY_CHAT_CALL_VERB_SHELL)
+            } else {
+                CHAT_CALL_WORD_RAN
+            };
+            parts.push(format!("{verb_str} {shell_n} {unit}"));
+        } else {
+            parts.push(format!(
+                "{} {shell_n}",
+                t(locale, I18N_KEY_CHAT_CALL_VERB_SHELL)
+            ));
+        }
+    }
+    if search_n > 0 {
+        if is_english {
+            let verb_str: &str = if parts.is_empty() {
+                t(locale, I18N_KEY_CHAT_CALL_VERB_SEARCH)
+            } else {
+                CHAT_CALL_WORD_SEARCHED
+            };
+            parts.push(format!("{verb_str} {search_n}"));
+        } else {
+            parts.push(format!(
+                "{} {search_n}",
+                t(locale, I18N_KEY_CHAT_CALL_VERB_SEARCH)
+            ));
+        }
+    }
+    if subagent_n > 0 {
+        parts.push(format!(
+            "{} {subagent_n}",
+            t(locale, I18N_KEY_CHAT_CALL_VERB_SUBAGENT)
+        ));
+    }
+    if mcp_n > 0 {
+        parts.push(format!(
+            "{} {mcp_n}",
+            t(locale, I18N_KEY_INSPECTOR_FILTER_MCP)
+        ));
+    }
+    if skill_n > 0 {
+        parts.push(format!(
+            "{} {skill_n}",
+            t(locale, I18N_KEY_CHAT_CALL_VERB_SKILL)
+        ));
+    }
+    if other_n > 0 {
+        let unit: &str = t(locale, I18N_KEY_CHAT_RUN_DETAILS_CALLS_SUFFIX);
+        parts.push(format!("{other_n} {unit}"));
+    }
+    if parts.is_empty() {
+        let unit: &str = t(locale, I18N_KEY_CHAT_RUN_DETAILS_CALLS_SUFFIX);
+        format!("{} {unit}", records.len())
+    } else {
+        parts.join(CHAT_CALL_BURST_JOIN_SEP)
     }
 }
 
@@ -1460,7 +2006,7 @@ pub(crate) fn split_call_verb_and_detail(record: &AgentCallRecord) -> (String, S
     )
 }
 
-/// Extracts a concise single-line green/red outcome preview from a completed or failed [`AgentCallRecord`] for inline tree scanning.
+/// Extracts a clean single-line outcome subtitle for failed, approval-awaiting, or concise non-JSON call outputs, never leaking raw JSON prefixes such as `✓ {`.
 ///
 /// # Arguments
 ///
@@ -1468,12 +2014,13 @@ pub(crate) fn split_call_verb_and_detail(record: &AgentCallRecord) -> (String, S
 ///
 /// # Returns
 ///
-/// - `Option<String>` - Single-line truncated outcome summary when non-empty and terminal, otherwise `None`.
+/// - `Option<String>` - Single-line truncated outcome summary when meaningful and non-JSON, otherwise `None`.
 #[must_use]
 fn extract_call_record_outcome_preview(record: &AgentCallRecord) -> Option<String> {
+    let status: AgentCallStatus = record.get_status();
     if !matches!(
-        record.get_status(),
-        AgentCallStatus::Succeeded | AgentCallStatus::Failed
+        status,
+        AgentCallStatus::Succeeded | AgentCallStatus::Failed | AgentCallStatus::AwaitingApproval
     ) {
         return None;
     }
@@ -1481,51 +2028,78 @@ fn extract_call_record_outcome_preview(record: &AgentCallRecord) -> Option<Strin
     if trimmed.is_empty() {
         return None;
     }
-    let raw_line: String = if record.get_name().as_str() == TOOL_RUN_COMMAND
-        && let Ok(parsed) = from_str::<Value>(trimmed)
-        && let Some(obj) = parsed.as_object()
-    {
-        let stdout_first: &str = obj
-            .get(JKEY_STDOUT)
-            .and_then(|v: &Value| v.as_str())
-            .and_then(|s: &str| s.lines().find(|ln: &&str| !ln.trim().is_empty()))
-            .map(str::trim)
-            .unwrap_or("");
-        let stderr_first: &str = obj
-            .get(JKEY_STDERR)
-            .and_then(|v: &Value| v.as_str())
-            .and_then(|s: &str| s.lines().find(|ln: &&str| !ln.trim().is_empty()))
-            .map(str::trim)
-            .unwrap_or("");
-        if record.get_status() == AgentCallStatus::Failed && !stderr_first.is_empty() {
-            stderr_first.to_string()
-        } else if !stdout_first.is_empty() {
-            stdout_first.to_string()
-        } else if !stderr_first.is_empty() {
-            stderr_first.to_string()
+    let raw_line: String = if let Ok(parsed) = from_str::<Value>(trimmed) {
+        let obj: &Map<String, Value> = parsed.as_object()?;
+        if record.get_name().as_str() == TOOL_RUN_COMMAND {
+            let stderr_first: &str = obj
+                .get(JKEY_STDERR)
+                .and_then(|v: &Value| v.as_str())
+                .and_then(|s: &str| s.lines().find(|ln: &&str| !ln.trim().is_empty()))
+                .map(str::trim)
+                .unwrap_or("");
+            let stdout_first: &str = obj
+                .get(JKEY_STDOUT)
+                .and_then(|v: &Value| v.as_str())
+                .and_then(|s: &str| s.lines().find(|ln: &&str| !ln.trim().is_empty()))
+                .map(str::trim)
+                .unwrap_or("");
+            if status == AgentCallStatus::Failed && !stderr_first.is_empty() {
+                stderr_first.to_string()
+            } else if !stdout_first.is_empty() {
+                stdout_first.to_string()
+            } else if !stderr_first.is_empty() {
+                stderr_first.to_string()
+            } else {
+                return None;
+            }
+        } else if matches!(
+            status,
+            AgentCallStatus::Failed | AgentCallStatus::AwaitingApproval
+        ) {
+            call_arg_str(obj, &[CHAT_CALL_ARG_KEY_ERROR, CHAT_CALL_ARG_KEY_MESSAGE])
+                .map(str::to_string)
+                .unwrap_or_default()
         } else {
             return None;
         }
     } else {
-        trimmed
+        let first_ln: &str = trimmed
             .lines()
             .find(|ln: &&str| !ln.trim().is_empty())
-            .map(|ln: &str| ln.trim().to_string())
-            .unwrap_or_default()
+            .map(str::trim)
+            .unwrap_or("");
+        if first_ln.is_empty()
+            || first_ln.starts_with('{')
+            || first_ln.starts_with('[')
+            || first_ln.starts_with("```")
+        {
+            return None;
+        }
+        let is_file_tool: bool = [
+            TOOL_READ_FILE,
+            TOOL_WRITE_FILE,
+            TOOL_EDIT_FILE,
+            TOOL_LIST_DIRECTORY,
+        ]
+        .contains(&record.get_name().as_str());
+        if status == AgentCallStatus::Succeeded && trimmed.lines().count() > 2 && is_file_tool {
+            return None;
+        }
+        first_ln.to_string()
     };
-    if raw_line.is_empty() {
+    let clean_line: String =
+        collapse_single_line_summary(&raw_line, CHAT_CALL_OUTCOME_PREVIEW_MAX_CHARS);
+    if clean_line.is_empty() || clean_line.starts_with('{') || clean_line.starts_with('[') {
         return None;
     }
-    let clipped: String = truncate_topology_text(&raw_line, CHAT_CALL_OUTCOME_PREVIEW_MAX_CHARS);
-    let prefix: &str = if record.get_status() == AgentCallStatus::Failed {
-        CHAT_CALL_OUTCOME_ERR_PREFIX
+    if status == AgentCallStatus::Failed {
+        Some(format!("{CHAT_CALL_OUTCOME_ERR_PREFIX}{clean_line}"))
     } else {
-        CHAT_CALL_OUTCOME_OK_PREFIX
-    };
-    Some(format!("{prefix}{clipped}"))
+        Some(clean_line)
+    }
 }
 
-/// Mounts a compact three-tier nested execution-tree drawer summarizing a consecutive burst of two or more tool calls, expanding all individual tree branches and a hairline telemetry footer in place on click without remounting sibling messages.
+/// Mounts a single flat-elevation collapsible execution group card summarizing a consecutive burst of two or more tool calls, using hairline `EuvDivider` separation, a single semantic `EuvBadge`, total duration, and an Expand/Collapse All toggle.
 ///
 /// # Arguments
 ///
@@ -1537,7 +2111,7 @@ fn extract_call_record_outcome_preview(record: &AgentCallRecord) -> Option<Strin
 ///
 /// # Returns
 ///
-/// - `NodeId` - Mounted collapsible tool-call burst execution-tree drawer handle.
+/// - `NodeId` - Mounted flat-elevation collapsible tool-call burst card handle.
 #[must_use]
 fn mount_call_burst_drawer(
     group_id: &str,
@@ -1550,6 +2124,7 @@ fn mount_call_burst_drawer(
     let geo: ThemeGeometry = tokens.get_geometry();
     let loc: AppLocale = state.active_locale_untracked();
     let expanded_groups_sig: Signal<BTreeSet<String>> = state.get_expanded_call_group_ids();
+    let expanded_calls_sig: Signal<BTreeSet<String>> = state.get_expanded_call_ids();
     let init_expanded: bool = expanded_groups_sig
         .try_with_ref_untracked(|set: &BTreeSet<String>| set.contains(group_id))
         .unwrap_or(false);
@@ -1558,14 +2133,19 @@ fn mount_call_burst_drawer(
         .iter()
         .map(|rec: &&AgentCallRecord| (*rec).clone())
         .collect();
+    let all_call_ids: Vec<String> = owned_records
+        .iter()
+        .map(|rec: &AgentCallRecord| rec.get_id().clone())
+        .collect();
     let total: usize = records.len();
-    let mut running_name: Option<String> = None;
+    let is_swarm_burst: bool = burst_contains_swarm_call(records);
+    let mut running_count: usize = 0;
     let mut awaiting_count: usize = 0;
     let mut failed_count: usize = 0;
     let mut done_count: usize = 0;
     let mut total_ms: u64 = 0;
     let mut distinct_sources: BTreeSet<String> = BTreeSet::new();
-    for rec in records {
+    for rec in records.iter() {
         total_ms = total_ms.saturating_add(rec.get_duration_ms());
         let src_trimmed: &str = rec.get_source_label().trim();
         if !src_trimmed.is_empty() {
@@ -1573,13 +2153,10 @@ fn mount_call_burst_drawer(
         }
         match rec.get_status() {
             AgentCallStatus::Running => {
-                running_name = Some(rec.get_name().clone());
+                running_count += 1;
             }
             AgentCallStatus::AwaitingApproval => {
                 awaiting_count += 1;
-                if running_name.is_none() {
-                    running_name = Some(rec.get_name().clone());
-                }
             }
             AgentCallStatus::Failed | AgentCallStatus::Cancelled => {
                 failed_count += 1;
@@ -1590,83 +2167,82 @@ fn mount_call_burst_drawer(
             }
         }
     }
-    let agg_status: AgentCallStatus = if running_name.is_some() && awaiting_count == 0 {
-        AgentCallStatus::Running
-    } else if awaiting_count > 0 {
+    let agg_status: AgentCallStatus = if awaiting_count > 0 {
         AgentCallStatus::AwaitingApproval
+    } else if running_count > 0 {
+        AgentCallStatus::Running
     } else if failed_count > 0 {
         AgentCallStatus::Failed
     } else {
         AgentCallStatus::Succeeded
     };
-    let (_, badge_bg, badge_fg): (Color, Color, Color) = call_status_colors(agg_status, pal);
     let dur_text: String = if total_ms > 0 {
         format_compact_duration_ms(total_ms)
-    } else if is_live_stream || running_name.is_some() {
+    } else if is_live_stream || running_count > 0 {
         t(loc, I18N_KEY_CHAT_STREAMING_LIVE).to_string()
     } else {
         format_compact_duration_ms(0)
     };
-    let summary_text: String = if let Some(active_tool) = running_name {
-        t(loc, I18N_KEY_CHAT_CALL_BURST_RUNNING)
-            .replace(CHAT_TPL_TOOL, &active_tool)
-            .replace(CHAT_TPL_DONE, &done_count.to_string())
-            .replace(CHAT_TPL_TOTAL, &total.to_string())
-            .replace(CHAT_TPL_DURATION, &dur_text)
-    } else if failed_count > 0 {
-        t(loc, I18N_KEY_CHAT_CALL_BURST_FAILED)
-            .replace(CHAT_TPL_TOTAL, &total.to_string())
-            .replace(CHAT_TPL_FAILED, &failed_count.to_string())
-            .replace(CHAT_TPL_DURATION, &dur_text)
+    let active_running_tool: Option<&str> = records
+        .iter()
+        .rev()
+        .find(|rec: &&&AgentCallRecord| rec.get_status() == AgentCallStatus::Running)
+        .map(|rec: &&AgentCallRecord| rec.get_name().as_str());
+    let summary_text: String = if let Some(running_name) = active_running_tool {
+        format!(
+            "{} {running_name}",
+            I18nLabels::agent_call_status_badge(loc, AgentCallStatus::Running)
+        )
     } else {
-        t(loc, I18N_KEY_CHAT_CALL_BURST_COMPLETED)
-            .replace(CHAT_TPL_TOTAL, &total.to_string())
-            .replace(CHAT_TPL_DURATION, &dur_text)
+        build_call_burst_human_summary(records, loc)
     };
     let a11y_label: String =
         t(loc, I18N_KEY_CHAT_CALL_BURST_EXPAND_A11Y).replace(CHAT_TPL_TOTAL, &total.to_string());
-    let shell_bg: Color = ThemeTokens::blend_over(pal.get_muted().with_alpha(96), pal.get_card());
     let shell_radius: f32 = geo.get_radius_lg();
-    let badge_icon_bg: Color = if agg_status == AgentCallStatus::Running {
-        pal.get_primary()
+    let lead_icon_style: Style = style! {
+        Width::Size(Length::Number(16.0))
+        Height::Size(Length::Number(16.0))
+        Flex::Shrink(FlexFactor::None)
+        Interact::PointerEvents(PointerEvents::None)
+    };
+    let paint_lead = move |bounds: Rect, dl: &mut DisplayList| {
+        let cur_pal: ThemePalette = UiThemeState::live_tokens_untracked(tokens).get_palette();
+        if is_swarm_burst {
+            let col: Color = if agg_status == AgentCallStatus::Running {
+                cur_pal.get_primary()
+            } else {
+                cur_pal.get_foreground()
+            };
+            draw_app_icon_glyph(AppIconGlyph::Swarm, bounds, dl, col);
+        } else {
+            draw_call_status_indicator(agg_status, bounds, dl, cur_pal);
+        }
+    };
+    let badge_label: String = if failed_count > 0 {
+        let failed_word: String = t(loc, I18N_KEY_SIDEBAR_STATUS_FAILED).to_lowercase();
+        format!("{done_count}/{total} · {failed_count} {failed_word}")
+    } else if awaiting_count > 0 || running_count > 0 {
+        format!(
+            "{} {done_count}/{total}",
+            I18nLabels::agent_call_status_badge(loc, agg_status)
+        )
     } else {
-        pal.get_foreground()
+        format!("{done_count}/{total}")
     };
-    let badge_icon_fg: Color = pal.readable_foreground_with(pal.get_background(), badge_icon_bg);
-    let lead_badge_style: Style = style! {
-        Width::Size(Length::Number(CHAT_CALL_BURST_ICON_BADGE_PX))
-        Height::Size(Length::Number(CHAT_CALL_BURST_ICON_BADGE_PX))
-        Flex::AlignItems(AlignItems::Center)
-        Flex::JustifyContent(JustifyContent::Center)
-        Paint::Background(badge_icon_bg)
-        Paint::Radius(Length::Number(geo.get_radius_sm()))
-        Flex::Shrink(FlexFactor::None)
-        Interact::PointerEvents(PointerEvents::None)
+    let status_badge: NodeId = view! {
+        EuvBadge {
+            label: badge_label
+            tone: call_status_to_tone(agg_status)
+            tokens: tokens
+        }
     };
-    let lead_glyph_style: Style = style! {
-        Width::Size(Length::Number(13.0))
-        Height::Size(Length::Number(13.0))
-        Flex::Shrink(FlexFactor::None)
-        Interact::PointerEvents(PointerEvents::None)
-    };
-    let paint_lead_glyph = move |bounds: Rect, dl: &mut DisplayList| {
-        draw_app_icon_glyph(AppIconGlyph::Swarm, bounds, dl, badge_icon_fg);
-    };
-    let status_pill_style: Style = style! {
-        Width::Size(Length::FitContent)
+    let dur_style: Style = style! {
         Text::Family(FontFamily::Monospace)
         Text::Size(Length::Number(10.5))
-        Text::Weight(FontWeight::SemiBold)
-        Text::Color(badge_fg)
-        Paint::Background(badge_bg)
-        Paint::Radius(Length::Number(RADIUS_PILL))
-        Space::Padding(Edges::new(2.0, 7.0, 2.0, 7.0))
+        Text::Color(pal.get_muted_foreground())
         Flex::Shrink(FlexFactor::None)
         Interact::PointerEvents(PointerEvents::None)
     };
-    let status_word: &str = I18nLabels::agent_call_status_badge(loc, agg_status);
-    let status_pill_text: String =
-        format!("{CHAT_CALL_PILL_DOT_PREFIX}{status_word} {done_count}/{total}");
     let summary_style: Style = style! {
         Text::Size(Length::Number(12.5))
         Text::Weight(FontWeight::SemiBold)
@@ -1677,6 +2253,95 @@ fn mount_call_burst_drawer(
         Layout::Overflow(Overflow::Hidden)
         Text::Overflow(TextOverflow::Ellipsis)
         Interact::PointerEvents(PointerEvents::None)
+    };
+    let init_all_exp: bool = expanded_calls_sig
+        .try_with_ref_untracked(|set: &BTreeSet<String>| {
+            !all_call_ids.is_empty()
+                && all_call_ids
+                    .iter()
+                    .all(|cid: &String| set.contains(cid.as_str()))
+        })
+        .unwrap_or(false);
+    let expand_all_lbl_sig: Signal<String> = Signal::new(
+        if init_all_exp {
+            t(loc, I18N_KEY_CHAT_CALL_COLLAPSE_ALL)
+        } else {
+            t(loc, I18N_KEY_CHAT_CALL_EXPAND_ALL)
+        }
+        .to_string(),
+    );
+    let ghost_btn_idle: SurfaceColors =
+        pal.interaction_colors(InteractionRole::GhostSurface, false, false, false);
+    let ghost_btn_hov: SurfaceColors =
+        pal.interaction_colors(InteractionRole::GhostSurface, false, true, false);
+    let exp_btn_style: Style = style! {
+        Width::Size(Length::FitContent)
+        Height::Size(Length::Number(22.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Flex::JustifyContent(JustifyContent::Center)
+        Space::Padding(Edges::new(0.0, 7.0, 0.0, 7.0))
+        Paint::Background(ghost_btn_idle.get_bg())
+        Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
+        Paint::Radius(Length::Number(RADIUS_PILL))
+        Interact::Cursor(CursorIcon::Pointer)
+        Interact::StopEvent(Toggle::On)
+        Flex::Shrink(FlexFactor::None)
+    };
+    let exp_btn_hover: PaintStyle = style! {
+        Paint::Background(ghost_btn_hov.get_bg())
+        Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
+        Paint::Radius(Length::Number(RADIUS_PILL))
+    }
+    .get_paint();
+    let exp_txt_style: Style = style! {
+        Text::Size(Length::Number(10.5))
+        Text::Weight(FontWeight::Medium)
+        Text::Color(pal.get_muted_foreground())
+        Text::Overflow(TextOverflow::Clip)
+        Interact::PointerEvents(PointerEvents::None)
+    };
+    let all_ids_click: Vec<String> = all_call_ids.clone();
+    let all_ids_watch: Vec<String> = all_call_ids;
+    let gid_exp_all: String = group_id.to_string();
+    let st_exp_all: AgentClientState = state.clone();
+    let exp_all_a11y: String = t(loc, I18N_KEY_CHAT_CALL_EXPAND_ALL).to_string();
+    let mut exp_all_text_node: NodeId = NodeId::default();
+    let exp_all_btn: NodeId = view! {
+        row {
+            style: exp_btn_style
+            role: A11yRole::Button
+            a11y_label: exp_all_a11y
+            on_click: move |_: &Event| {
+                let currently_all: bool = st_exp_all
+                    .get_expanded_call_ids()
+                    .try_with_ref_untracked(|set: &BTreeSet<String>| {
+                        !all_ids_click.is_empty()
+                            && all_ids_click
+                                .iter()
+                                .all(|cid: &String| set.contains(cid.as_str()))
+                    })
+                    .unwrap_or(false);
+                let target_expanded: bool = !currently_all;
+                if target_expanded {
+                    let grp_open: bool = st_exp_all
+                        .get_expanded_call_group_ids()
+                        .try_with_ref_untracked(|set: &BTreeSet<String>| {
+                            set.contains(gid_exp_all.as_str())
+                        })
+                        .unwrap_or(false);
+                    if !grp_open {
+                        st_exp_all.toggle_call_group_expanded(&gid_exp_all);
+                    }
+                }
+                st_exp_all.set_call_records_expanded_batch(&all_ids_click, target_expanded);
+            }
+            text {
+                node_ref: exp_all_text_node
+                style: exp_txt_style
+                { expand_all_lbl_sig.get_untracked() }
+            }
+        }
     };
     let chev_style: Style = style! {
         Width::Size(Length::Number(12.0))
@@ -1701,17 +2366,26 @@ fn mount_call_burst_drawer(
     let on_toggle = move |_: &Event| {
         st_toggle.toggle_call_group_expanded(&gid_toggle);
     };
+    let hdr_idle: SurfaceColors =
+        pal.interaction_colors(InteractionRole::GhostSurface, false, false, false);
+    let hdr_hov: SurfaceColors =
+        pal.interaction_colors(InteractionRole::GhostSurface, false, true, false);
     let header_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Row)
         Flex::AlignItems(AlignItems::Center)
         Space::Gap(Length::Number(8.0))
-        Space::Padding(Edges::new(7.0, 10.0, 7.0, 10.0))
-        Paint::Background(COLOR_TRANSPARENT)
+        Space::Padding(Edges::new(8.0, 10.0, 8.0, 10.0))
+        Paint::Background(hdr_idle.get_bg())
         Paint::Radius(Length::Number(shell_radius))
         Interact::Cursor(CursorIcon::Pointer)
         Flex::Shrink(FlexFactor::None)
     };
+    let header_hover: PaintStyle = style! {
+        Paint::Background(hdr_hov.get_bg())
+        Paint::Radius(Length::Number(shell_radius))
+    }
+    .get_paint();
     let mut chev_node: NodeId = NodeId::default();
     let header_row: NodeId = view! {
         row {
@@ -1719,21 +2393,20 @@ fn mount_call_burst_drawer(
             role: A11yRole::Button
             a11y_label: a11y_label
             on_click: on_toggle
-            row {
-                style: lead_badge_style
-                canvas {
-                    style: lead_glyph_style
-                    painter: paint_lead_glyph
-                }
+            canvas {
+                style: lead_icon_style
+                painter: paint_lead
             }
             text {
                 style: summary_style
                 { summary_text }
             }
+            { status_badge }
             text {
-                style: status_pill_style
-                { status_pill_text }
+                style: dur_style
+                { dur_text.clone() }
             }
+            { exp_all_btn }
             canvas {
                 node_ref: chev_node
                 style: chev_style
@@ -1741,11 +2414,6 @@ fn mount_call_burst_drawer(
             }
         }
     };
-    let header_hover: PaintStyle = style! {
-        Paint::Background(pal.get_muted())
-        Paint::Radius(Length::Number(shell_radius))
-    }
-    .get_paint();
     let st_body: AgentClientState = state.clone();
     let footer_dur: String = dur_text;
     let footer_src_count: usize = distinct_sources.len();
@@ -1755,81 +2423,28 @@ fn mount_call_burst_drawer(
         }
         let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
         let lp: ThemePalette = live_tok.get_palette();
-        let lg: ThemeGeometry = live_tok.get_geometry();
         let body_loc: AppLocale = st_body.active_locale_untracked();
-        let rec_len: usize = owned_records.len();
-        let mut branch_rows: Vec<NodeId> = Vec::with_capacity(rec_len);
-        for (idx, rec) in owned_records.iter().enumerate() {
-            let is_last: bool = idx + 1 == rec_len;
-            let is_active: bool = matches!(
-                rec.get_status(),
-                AgentCallStatus::Running | AgentCallStatus::AwaitingApproval
-            );
-            let gutter_style: Style = style! {
-                Width::Size(Length::Number(CHAT_CALL_TREE_GUTTER_W_PX))
-                Height::Min(Length::Number(30.0))
-                Flex::Shrink(FlexFactor::None)
-                Interact::PointerEvents(PointerEvents::None)
-            };
-            let paint_gutter = move |bounds: Rect, dl: &mut DisplayList| {
-                let cur_pal: ThemePalette =
-                    UiThemeState::live_tokens_untracked(tokens).get_palette();
-                draw_tree_connector_gutter(is_last, is_active, bounds, dl, cur_pal);
-            };
-            let branch_card: NodeId = mount_call_record_branch(rec, &st_body, live_tok, true);
-            let branch_wrap_style: Style = style! {
-                Flex::Grow(FlexFactor::One)
-                Flex::Shrink(FlexFactor::One)
-                Width::Min(Length::Number(0.0))
-                Flex::Direction(FlexDirection::Column)
-                Space::Padding(Edges::new(1.0, 0.0, if is_last { 1.0 } else { 3.0 }, 0.0))
-            };
-            let tree_row_style: Style = style! {
-                Width::Size(Length::Percent(100.0))
-                Flex::Direction(FlexDirection::Row)
-                Flex::AlignItems(AlignItems::Stretch)
-                Space::Gap(Length::Number(0.0))
-                Flex::Shrink(FlexFactor::None)
-            };
-            let row_node: NodeId = view! {
-                row {
-                    style: tree_row_style
-                    canvas {
-                        style: gutter_style
-                        painter: paint_gutter
-                    }
-                    column {
-                        style: branch_wrap_style
-                        { branch_card }
-                    }
-                }
-            };
-            branch_rows.push(row_node);
-        }
-        let inset_card_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Flex::Direction(FlexDirection::Column)
-            Space::Gap(Length::Number(0.0))
-            Space::Padding(Edges::new(6.0, 8.0, 6.0, 6.0))
-            Paint::Background(lp.get_card())
-            Paint::Border(Border::new(lg.get_border_width(), lp.get_border()))
-            Paint::Radius(Length::Number(lg.get_radius_md()))
-            Flex::Shrink(FlexFactor::None)
-        };
-        let inset_card: NodeId = view! {
-            column {
-                style: inset_card_style
-                for row_node in branch_rows {
-                    { row_node }
-                }
+        let mut out_nodes: Vec<NodeId> = Vec::with_capacity(owned_records.len() * 2 + 2);
+        out_nodes.push(view! {
+            EuvDivider {
+                tokens: live_tok
             }
-        };
-        let footer_div_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Height::Size(Length::Number(1.0))
-            Paint::Background(lp.get_border())
-            Flex::Shrink(FlexFactor::None)
-        };
+        });
+        for (idx, rec) in owned_records.iter().enumerate() {
+            if idx > 0 {
+                out_nodes.push(view! {
+                    EuvDivider {
+                        tokens: live_tok
+                    }
+                });
+            }
+            out_nodes.push(mount_call_record_branch(rec, &st_body, live_tok, true));
+        }
+        out_nodes.push(view! {
+            EuvDivider {
+                tokens: live_tok
+            }
+        });
         let calls_unit: &str = t(body_loc, I18N_KEY_CHAT_RUN_DETAILS_CALLS_SUFFIX);
         let footer_summary: String = if footer_src_count > 1 {
             format!(
@@ -1850,41 +2465,26 @@ fn mount_call_burst_drawer(
             Flex::Direction(FlexDirection::Row)
             Flex::AlignItems(AlignItems::Center)
             Flex::JustifyContent(JustifyContent::SpaceBetween)
-            Space::Padding(Edges::new(5.0, 4.0, 1.0, 4.0))
+            Space::Padding(Edges::new(5.0, 10.0, 6.0, 10.0))
             Flex::Shrink(FlexFactor::None)
         };
-        let footer_col_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Flex::Direction(FlexDirection::Column)
-            Space::Gap(Length::Number(2.0))
-            Space::Padding(Edges::new(4.0, 0.0, 0.0, 0.0))
-            Flex::Shrink(FlexFactor::None)
-        };
-        let footer_col: NodeId = view! {
-            column {
-                style: footer_col_style
-                view {
-                    style: footer_div_style
-                }
-                row {
-                    style: footer_row_style
-                    a11y_label: CHAT_CALL_TREE_FOOTER_A11Y
-                    text {
-                        style: footer_text_style
-                        { footer_summary }
-                    }
+        out_nodes.push(view! {
+            row {
+                style: footer_row_style
+                a11y_label: CHAT_CALL_TREE_FOOTER_A11Y
+                text {
+                    style: footer_text_style
+                    { footer_summary }
                 }
             }
-        };
-        let out_nodes: Vec<NodeId> = vec![inset_card, footer_col];
+        });
         mark_chat_nodes_theme_owned(&out_nodes);
         out_nodes
     };
     let body_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Column)
-        Space::Gap(Length::Number(4.0))
-        Space::Padding(Edges::new(2.0, 8.0, 8.0, 8.0))
+        Space::Gap(Length::Number(0.0))
         Flex::Shrink(FlexFactor::None)
         if init_expanded { Layout::Display(Display::Flex) } else { Layout::Display(Display::None) }
     };
@@ -1898,9 +2498,10 @@ fn mount_call_burst_drawer(
         Width::Size(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Column)
         Space::Gap(Length::Number(0.0))
-        Paint::Background(shell_bg)
+        Paint::Background(pal.get_card())
         Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
         Paint::Radius(Length::Number(shell_radius))
+        Layout::Overflow(Overflow::Hidden)
         Flex::Shrink(FlexFactor::None)
     };
     let card_node: NodeId = view! {
@@ -1911,7 +2512,8 @@ fn mount_call_burst_drawer(
         }
     };
     let ctx: Context = Context::current();
-    let h_scene: SceneHandle = ctx.get_scene().clone();
+    let h_scene: WeakSceneHandle = ctx.get_scene().downgrade();
+    let st_lbl_watch: AgentClientState = state.clone();
     let (drawer_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         let _: Effect = Effect::new(move || {
             let now_exp: bool = expanded_groups_sig
@@ -1919,31 +2521,69 @@ fn mount_call_burst_drawer(
                 .unwrap_or(false);
             let _: bool = group_expanded_sig.set_if_changed(now_exp);
         });
+        let h_scene_lbl: WeakSceneHandle = h_scene.clone();
+        let _: Effect = Effect::new(move || {
+            let all_open: bool = expanded_calls_sig
+                .with(|set: &BTreeSet<String>| {
+                    !all_ids_watch.is_empty()
+                        && all_ids_watch
+                            .iter()
+                            .all(|cid: &String| set.contains(cid.as_str()))
+                })
+                .unwrap_or(false);
+            let watch_loc: AppLocale = st_lbl_watch.active_locale_untracked();
+            let next_lbl: String = if all_open {
+                t(watch_loc, I18N_KEY_CHAT_CALL_COLLAPSE_ALL)
+            } else {
+                t(watch_loc, I18N_KEY_CHAT_CALL_EXPAND_ALL)
+            }
+            .to_string();
+            if expand_all_lbl_sig.set_if_changed(next_lbl.clone())
+                && let Some(strong) = h_scene_lbl.upgrade()
+            {
+                strong.with_write(
+                    |tree: &mut SceneTree| {
+                        if let Some(node) = tree.get_node_mut(exp_all_text_node) {
+                            let _: &mut SceneNode = node.set_kind(NodeKind::Text(next_lbl));
+                            tree.mark_dirty(exp_all_text_node, DIRTY_LAYOUT | DIRTY_PAINT);
+                        }
+                    },
+                    (),
+                );
+            }
+        });
         Effect::new(move || {
             let is_exp: bool = group_expanded_sig.get();
             let disp: Display = if is_exp { Display::Flex } else { Display::None };
-            h_scene.with_write(
-                |tree: &mut SceneTree| {
-                    if let Some(node) = tree.get_node_mut(body_col) {
-                        let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
-                        if layout.get_display() != disp {
-                            let _: &mut LayoutStyle = layout.set_display(disp);
-                            let dirty_sub: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                            let dirty_all: u16 = dirty_sub | DIRTY_PAINT;
-                            tree.mark_dirty(body_col, dirty_all);
-                            tree.mark_dirty(card_node, dirty_all);
+            if let Some(strong) = h_scene.upgrade() {
+                strong.with_write(
+                    |tree: &mut SceneTree| {
+                        if let Some(node) = tree.get_node_mut(body_col) {
+                            let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
+                            if layout.get_display() != disp {
+                                let _: &mut LayoutStyle = layout.set_display(disp);
+                                let dirty_sub: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                                let dirty_all: u16 = dirty_sub | DIRTY_PAINT;
+                                tree.mark_dirty(body_col, dirty_all);
+                                tree.mark_dirty(card_node, dirty_all);
+                            }
                         }
-                    }
-                    tree.mark_dirty(chev_node, DIRTY_PAINT);
-                },
-                (),
-            );
+                        tree.mark_dirty(chev_node, DIRTY_PAINT);
+                    },
+                    (),
+                );
+            }
         })
     });
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
             if let Some(node) = tree.get_node_mut(header_row) {
+                let _: &mut InteractionState = node.get_mut_interaction().set_focusable(true);
                 let _: &mut SceneNode = node.set_hover_style(Some(header_hover));
+            }
+            if let Some(node) = tree.get_node_mut(exp_all_btn) {
+                let _: &mut InteractionState = node.get_mut_interaction().set_focusable(true);
+                let _: &mut SceneNode = node.set_hover_style(Some(exp_btn_hover));
             }
             tree.attach_scope(card_node, drawer_scope);
         },
@@ -4357,29 +4997,6 @@ fn format_call_record_output_for_display(
     (pretty_output, lang)
 }
 
-/// Evaluates whether an [`AgentCallCategory`] matches the active [`ChatTraceFilter`].
-///
-/// # Arguments
-///
-/// - `AgentCallCategory` - Category of the execution trace record.
-/// - `ChatTraceFilter` - Active filter chip selection.
-///
-/// # Returns
-///
-/// - `bool` - `true` when the record should be displayed under `filter`.
-#[must_use]
-fn matches_trace_filter(category: AgentCallCategory, filter: ChatTraceFilter) -> bool {
-    match filter {
-        ChatTraceFilter::All => true,
-        ChatTraceFilter::Mcp => category == AgentCallCategory::McpCall,
-        ChatTraceFilter::Tools => matches!(
-            category,
-            AgentCallCategory::ToolCall | AgentCallCategory::ClientControl
-        ),
-        ChatTraceFilter::Skills => category == AgentCallCategory::SkillLoad,
-    }
-}
-
 /// Resolves `(dot_color, badge_bg, badge_fg)` theme colors for an [`AgentCallStatus`] indicator.
 ///
 /// # Arguments
@@ -4585,18 +5202,858 @@ fn mount_call_record_card(
     mount_call_record_branch(record, state, tokens, false)
 }
 
-/// Mounts a call execution row either as a standalone bordered card (`in_tree == false`) or as a borderless tree branch inside an expanded multi-call execution burst (`in_tree == true`).
+/// Mounts the structured expanded inspector panel for a single tool/MCP/skill call record inside an [`EuvErrorBoundary`], featuring Formatted/Raw `EuvSegmented`, Preview/Full height toggle, Open File action, Copy All action, `EuvDiffViewer` for `edit_file`, filename-aware `EuvCodeBlock` for file reads/writes, exit-code badge + stdout/stderr blocks for `run_command`, and `EuvJsonTree` for structured JSON payloads.
+///
+/// # Arguments
+///
+/// - `&AgentCallRecord` - Execution trace record to inspect.
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `ThemeTokens` - Active live design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted error-boundary-isolated structured call inspector handle.
+#[must_use]
+fn mount_structured_call_inspector(
+    record: &AgentCallRecord,
+    state: &AgentClientState,
+    tokens: ThemeTokens,
+) -> NodeId {
+    let owned_record: AgentCallRecord = record.clone();
+    let st_inner: AgentClientState = state.clone();
+    let boundary_name: String = format!("{CHAT_CALL_INSPECTOR_BOUNDARY_PREFIX}{}", record.get_id());
+    let eb_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Flex::Shrink(FlexFactor::None)
+    };
+    let mut boundary: EuvErrorBoundary = EuvErrorBoundary::new(boundary_name, tokens)
+        .content(move || -> NodeId {
+            let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
+            let lp: ThemePalette = live_tok.get_palette();
+            let detail_loc: AppLocale = st_inner.active_locale_untracked();
+            let view_mode_sig: Signal<usize> = Signal::new(0);
+            let full_height_sig: Signal<bool> = Signal::new(false);
+            let cat_display: &str =
+                I18nLabels::agent_call_category_display(detail_loc, owned_record.get_category());
+            let compact_target: String = collapse_single_line_summary(
+                &owned_record.display_target(),
+                CHAT_CALL_HEADER_DETAIL_MAX_CHARS,
+            );
+            let meta_caption: String = if owned_record.get_timestamp().trim().is_empty() {
+                format!(
+                    "{cat_display}{CHAT_CALL_TARGET_SEP}{}{CHAT_CALL_TARGET_SEP}{compact_target}",
+                    owned_record.get_source_label()
+                )
+            } else {
+                format!(
+                    "{cat_display}{CHAT_CALL_TARGET_SEP}{}{CHAT_CALL_TARGET_SEP}{compact_target}{CHAT_CALL_TARGET_SEP}{}",
+                    owned_record.get_source_label(),
+                    owned_record.get_timestamp()
+                )
+            };
+            let meta_style: Style = style! {
+                Width::Size(Length::Percent(100.0))
+                Width::Min(Length::Number(0.0))
+                Text::Size(Length::Number(11.0))
+                Text::Color(lp.get_muted_foreground())
+                Layout::Overflow(Overflow::Hidden)
+                Text::Overflow(TextOverflow::Ellipsis)
+                Text::SelectMode(TextSelectMode::SelectAndCopy)
+            };
+            let seg_options: Vec<String> = vec![
+                t(detail_loc, I18N_KEY_CHAT_CALL_VIEW_FORMATTED).to_string(),
+                t(detail_loc, I18N_KEY_CHAT_CALL_VIEW_RAW).to_string(),
+            ];
+            let seg_node: NodeId = view! {
+                EuvSegmented {
+                    options: seg_options
+                    selected: view_mode_sig
+                    tokens: live_tok
+                }
+            };
+            let file_path_opt: Option<String> = extract_call_file_path(&owned_record);
+            let action_row_style: Style = style! {
+                Width::Size(Length::Percent(100.0))
+                Flex::Direction(FlexDirection::Row)
+                Flex::Wrap(FlexWrap::Wrap)
+                Flex::AlignItems(AlignItems::Center)
+                Space::Gap(Length::Number(6.0))
+                Flex::Shrink(FlexFactor::None)
+            };
+            let height_lbl_init: String =
+                t(detail_loc, I18N_KEY_CHAT_CALL_HEIGHT_FULL).to_string();
+            let height_btn: NodeId = mount_inspector_mini_chip(
+                None,
+                &height_lbl_init,
+                &height_lbl_init,
+                false,
+                live_tok,
+                move |_: &Event| {
+                    let next_full: bool = !full_height_sig.get_untracked();
+                    let _: bool = full_height_sig.set(next_full);
+                },
+            );
+            let open_file_btn_opt: Option<NodeId> = file_path_opt.as_ref().map(|fpath: &String| {
+                let st_open: AgentClientState = st_inner.clone();
+                let open_path: String = fpath.clone();
+                let open_title: String = Path::new(fpath)
+                    .file_name()
+                    .and_then(|n: &OsStr| n.to_str())
+                    .unwrap_or(fpath.as_str())
+                    .to_string();
+                let open_lbl: &str = t(detail_loc, I18N_KEY_CHAT_CALL_OPEN_FILE);
+                mount_inspector_mini_chip(
+                    None,
+                    open_lbl,
+                    open_lbl,
+                    false,
+                    live_tok,
+                    move |_: &Event| {
+                        st_open.open_local_file_preview(&open_path, &open_title);
+                    },
+                )
+            });
+            let copy_all_payload: String = format!(
+                "{}\n\n{}\n{}\n\n{}\n{}",
+                owned_record.display_target(),
+                t(detail_loc, I18N_KEY_COMMON_INPUT),
+                owned_record.get_arguments_json().trim(),
+                t(detail_loc, I18N_KEY_INSPECTOR_OUTPUT_LABEL),
+                owned_record.get_output_text().trim(),
+            );
+            let st_copy_all: AgentClientState = st_inner.clone();
+            let copy_all_lbl: &str = t(detail_loc, I18N_KEY_CHAT_CALL_COPY_ALL);
+            let copy_all_btn: NodeId = mount_inspector_mini_chip(
+                Some(ICON_KEY_COPY),
+                copy_all_lbl,
+                copy_all_lbl,
+                false,
+                live_tok,
+                move |_: &Event| {
+                    let copy_loc: AppLocale = st_copy_all.active_locale_untracked();
+                    handle_chat_copy_snippet(
+                        &st_copy_all,
+                        &copy_all_payload,
+                        t(copy_loc, I18N_KEY_CHAT_LOG_COPIED_CALL),
+                    );
+                },
+            );
+            let rec_body: AgentCallRecord = owned_record.clone();
+            let st_body: AgentClientState = st_inner.clone();
+            let fpath_body: Option<String> = file_path_opt;
+            let build_payload_body = move || -> Vec<NodeId> {
+                let is_raw: bool = view_mode_sig.get() == 1;
+                let is_full: bool = full_height_sig.get();
+                let b_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
+                let bp: ThemePalette = b_tok.get_palette();
+                let b_loc: AppLocale = st_body.active_locale_untracked();
+                let out_max_h: f32 = if is_full {
+                    CHAT_CALL_FULL_MAX_HEIGHT_PX
+                } else {
+                    CHAT_CALL_OUTPUT_MAX_HEIGHT_PX
+                };
+                let in_max_h: f32 = if is_full {
+                    CHAT_CALL_FULL_MAX_HEIGHT_PX
+                } else {
+                    CHAT_CALL_INPUT_MAX_HEIGHT_PX
+                };
+                let out_heading: &str = if rec_body.get_status() == AgentCallStatus::Failed {
+                    t(b_loc, I18N_KEY_INSPECTOR_ERROR_LABEL)
+                } else {
+                    t(b_loc, I18N_KEY_INSPECTOR_OUTPUT_LABEL)
+                };
+                let sec_lbl_style: Style = style! {
+                    Text::Size(Length::Number(11.0))
+                    Text::Weight(FontWeight::SemiBold)
+                    Text::Color(bp.get_muted_foreground())
+                };
+                let sec_lbl_out_style: Style = style! {
+                    Text::Size(Length::Number(11.0))
+                    Text::Weight(FontWeight::SemiBold)
+                    Text::Color(if rec_body.get_status() == AgentCallStatus::Failed {
+                        bp.get_destructive()
+                    } else {
+                        bp.get_muted_foreground()
+                    })
+                };
+                let section_row_style: Style = style! {
+                    Width::Size(Length::Percent(100.0))
+                    Flex::Direction(FlexDirection::Row)
+                    Flex::AlignItems(AlignItems::Center)
+                    Flex::JustifyContent(JustifyContent::SpaceBetween)
+                    Space::Gap(Length::Number(SPACE_SM))
+                };
+                let mut nodes: Vec<NodeId> = Vec::with_capacity(6);
+                let raw_args: &str = rec_body.get_arguments_json().trim();
+                let has_non_empty_args: bool = !is_empty_json_payload(raw_args);
+                let raw_out: &str = rec_body.get_output_text().trim();
+                if is_raw {
+                    if has_non_empty_args {
+                        let (pretty_args, args_is_json): (String, bool) =
+                            pretty_format_trace_payload_typed(raw_args, CHAT_CALL_EMPTY_JSON_OBJ, true);
+                        let in_lang: &str = if args_is_json {
+                            CHAT_CODE_LANG_JSON
+                        } else {
+                            CHAT_CODE_LANG_TEXT
+                        };
+                        let st_ci: AgentClientState = st_body.clone();
+                        nodes.push(view! {
+                            row {
+                                style: section_row_style
+                                text {
+                                    style: sec_lbl_style
+                                    { t(b_loc, I18N_KEY_COMMON_INPUT) }
+                                }
+                                text {
+                                    style: sec_lbl_style
+                                    { in_lang.to_ascii_uppercase() }
+                                }
+                            }
+                        });
+                        nodes.push(view! {
+                            EuvCodeBlock {
+                                code: pretty_args
+                                tokens: b_tok
+                                language: in_lang
+                                size_mode: EuvCodeBlockSizeMode::Fixed
+                                max_height: in_max_h
+                                collapsed_by_default: false
+                                text_select: TextSelectMode::SelectAndCopy
+                                on_copy: move |raw_code: &str| {
+                                    let copy_loc: AppLocale = st_ci.active_locale_untracked();
+                                    handle_chat_copy_snippet(
+                                        &st_ci,
+                                        raw_code,
+                                        t(copy_loc, I18N_KEY_CHAT_LOG_COPIED_CALL),
+                                    );
+                                }
+                            }
+                        });
+                    }
+                    let (pretty_out, out_is_json): (String, bool) =
+                        pretty_format_trace_payload_typed(
+                            raw_out,
+                            t(b_loc, I18N_KEY_INSPECTOR_OUTPUT_PENDING),
+                            false,
+                        );
+                    let out_lang: &str = if out_is_json {
+                        CHAT_CODE_LANG_JSON
+                    } else {
+                        CHAT_CODE_LANG_TEXT
+                    };
+                    let st_co: AgentClientState = st_body.clone();
+                    nodes.push(view! {
+                        row {
+                            style: section_row_style
+                            text {
+                                style: sec_lbl_out_style
+                                { out_heading }
+                            }
+                            text {
+                                style: sec_lbl_style
+                                { out_lang.to_ascii_uppercase() }
+                            }
+                        }
+                    });
+                    nodes.push(view! {
+                        EuvCodeBlock {
+                            code: pretty_out
+                            tokens: b_tok
+                            language: out_lang
+                            size_mode: EuvCodeBlockSizeMode::Fixed
+                            max_height: out_max_h
+                            collapsed_by_default: false
+                            text_select: TextSelectMode::SelectAndCopy
+                            on_copy: move |raw_code: &str| {
+                                let copy_loc: AppLocale = st_co.active_locale_untracked();
+                                handle_chat_copy_snippet(
+                                    &st_co,
+                                    raw_code,
+                                    t(copy_loc, I18N_KEY_CHAT_LOG_COPIED_CALL),
+                                );
+                            }
+                        }
+                    });
+                    return nodes;
+                }
+                let lower_name: String = rec_body.get_name().to_ascii_lowercase();
+                if lower_name == TOOL_EDIT_FILE
+                    && let Some((old_text, new_text, added, removed)) =
+                        extract_edit_diff_pair(&rec_body)
+                {
+                    let fpath: String = fpath_body.clone().unwrap_or_default();
+                    let diff_lang: EuvCodeLanguage = EuvCodeLanguage::from_filename(&fpath);
+                    let old_title: String = if fpath.is_empty() {
+                        t(b_loc, I18N_KEY_COMMON_BEFORE).to_string()
+                    } else {
+                        format!("{} ({fpath})", t(b_loc, I18N_KEY_COMMON_BEFORE))
+                    };
+                    let new_title: String = format!(
+                        "{} (+{added} -{removed})",
+                        t(b_loc, I18N_KEY_COMMON_AFTER)
+                    );
+                    let diff_style: Style = style! {
+                        Width::Size(Length::Percent(100.0))
+                        Flex::Shrink(FlexFactor::None)
+                    };
+                    nodes.push(view! {
+                        EuvDiffViewer {
+                            old_text: old_text
+                            new_text: new_text
+                            tokens: b_tok
+                            old_title: old_title
+                            new_title: new_title
+                            language: diff_lang
+                            mode: DiffViewMode::Unified
+                            max_height: out_max_h
+                            text_select: TextSelectMode::SelectAndCopy
+                            style: diff_style
+                        }
+                    });
+                    nodes.push(view! {
+                        row {
+                            style: section_row_style
+                            text {
+                                style: sec_lbl_out_style
+                                { out_heading }
+                            }
+                        }
+                    });
+                    if !raw_out.is_empty() {
+                        let (pretty_out, out_lang): (String, &'static str) =
+                            format_call_record_output_for_display(&rec_body, b_loc);
+                        let st_co: AgentClientState = st_body.clone();
+                        nodes.push(view! {
+                            EuvCodeBlock {
+                                code: pretty_out
+                                tokens: b_tok
+                                language: out_lang
+                                size_mode: EuvCodeBlockSizeMode::Fixed
+                                max_height: in_max_h
+                                collapsed_by_default: false
+                                text_select: TextSelectMode::SelectAndCopy
+                                on_copy: move |raw_code: &str| {
+                                    let copy_loc: AppLocale = st_co.active_locale_untracked();
+                                    handle_chat_copy_snippet(
+                                        &st_co,
+                                        raw_code,
+                                        t(copy_loc, I18N_KEY_CHAT_LOG_COPIED_CALL),
+                                    );
+                                }
+                            }
+                        });
+                    }
+                    return nodes;
+                }
+                if lower_name == TOOL_RUN_COMMAND {
+                    let args_obj: Option<Map<String, Value>> = parse_call_args_object(&rec_body);
+                    let cmd_str: String = args_obj
+                        .as_ref()
+                        .and_then(|o: &Map<String, Value>| call_arg_str(o, &[JKEY_COMMAND]))
+                        .unwrap_or("")
+                        .to_string();
+                    let parsed_out: Option<Map<String, Value>> = from_str::<Value>(raw_out)
+                        .ok()
+                        .and_then(|v: Value| v.as_object().cloned());
+                    let exit_code_opt: Option<i64> = parsed_out
+                        .as_ref()
+                        .and_then(|o: &Map<String, Value>| o.get(JKEY_EXIT_CODE))
+                        .and_then(|v: &Value| v.as_i64());
+                    let cwd_opt: Option<String> = parsed_out
+                        .as_ref()
+                        .and_then(|o: &Map<String, Value>| call_arg_str(o, &[JKEY_CWD]))
+                        .map(str::to_string)
+                        .or_else(|| {
+                            args_obj
+                                .as_ref()
+                                .and_then(|o: &Map<String, Value>| call_arg_str(o, &[JKEY_CWD]))
+                                .map(str::to_string)
+                        });
+                    if !cmd_str.is_empty() || exit_code_opt.is_some() {
+                        let cmd_bar_style: Style = style! {
+                            Width::Size(Length::Percent(100.0))
+                            Flex::Direction(FlexDirection::Row)
+                            Flex::Wrap(FlexWrap::Wrap)
+                            Flex::AlignItems(AlignItems::Center)
+                            Flex::JustifyContent(JustifyContent::SpaceBetween)
+                            Space::Gap(Length::Number(6.0))
+                            Space::Padding(Edges::new(6.0, 8.0, 6.0, 8.0))
+                            Paint::Background(bp.get_muted())
+                            Paint::Radius(Length::Number(b_tok.get_geometry().get_radius_sm()))
+                        };
+                        let cmd_txt_style: Style = style! {
+                            Text::Family(FontFamily::Monospace)
+                            Text::Size(Length::Number(11.5))
+                            Text::Weight(FontWeight::Medium)
+                            Text::Color(bp.get_foreground())
+                            Flex::Grow(FlexFactor::One)
+                            Flex::Shrink(FlexFactor::One)
+                            Width::Min(Length::Number(0.0))
+                            Text::Overflow(TextOverflow::Wrap)
+                            Text::SelectMode(TextSelectMode::SelectAndCopy)
+                        };
+                        let cmd_display: String = if cmd_str.starts_with('$') {
+                            cmd_str
+                        } else {
+                            format!("$ {cmd_str}")
+                        };
+                        let exit_badge_opt: Option<NodeId> = exit_code_opt.map(|code: i64| {
+                            let tone: EuvTone = if code == 0 {
+                                EuvTone::Success
+                            } else {
+                                EuvTone::Destructive
+                            };
+                            view! {
+                                EuvBadge {
+                                    label: format!("{CHAT_CALL_EXIT_BADGE_PREFIX}{code}")
+                                    tone: tone
+                                    tokens: b_tok
+                                }
+                            }
+                        });
+                        nodes.push(view! {
+                            row {
+                                style: cmd_bar_style
+                                text {
+                                    style: cmd_txt_style
+                                    { cmd_display }
+                                }
+                                if let Some(badge_node) = exit_badge_opt {
+                                    { badge_node }
+                                }
+                            }
+                        });
+                    }
+                    if let Some(cwd) = cwd_opt {
+                        let cwd_style: Style = style! {
+                            Text::Family(FontFamily::Monospace)
+                            Text::Size(Length::Number(10.5))
+                            Text::Color(bp.get_muted_foreground())
+                            Text::Overflow(TextOverflow::Ellipsis)
+                        };
+                        nodes.push(view! {
+                            text {
+                                style: cwd_style
+                                { cwd }
+                            }
+                        });
+                    }
+                    nodes.push(view! {
+                        row {
+                            style: section_row_style
+                            text {
+                                style: sec_lbl_out_style
+                                { out_heading }
+                            }
+                        }
+                    });
+                    if let Some(obj) = parsed_out
+                        && obj.contains_key(JKEY_STDOUT)
+                    {
+                        let stdout_str: &str = obj
+                            .get(JKEY_STDOUT)
+                            .and_then(|v: &Value| v.as_str())
+                            .unwrap_or("");
+                        let stderr_str: &str = obj
+                            .get(JKEY_STDERR)
+                            .and_then(|v: &Value| v.as_str())
+                            .unwrap_or("");
+                        let has_stdout: bool = !stdout_str.trim().is_empty();
+                        let has_stderr: bool = !stderr_str.trim().is_empty();
+                        if has_stdout {
+                            let st_co: AgentClientState = st_body.clone();
+                            nodes.push(view! {
+                                text {
+                                    style: sec_lbl_style
+                                    { t(b_loc, I18N_KEY_CHAT_STDOUT_LABEL) }
+                                }
+                            });
+                            nodes.push(view! {
+                                EuvCodeBlock {
+                                    code: stdout_str.to_string()
+                                    tokens: b_tok
+                                    language: CHAT_CODE_LANG_TEXT
+                                    size_mode: EuvCodeBlockSizeMode::Fixed
+                                    max_height: out_max_h
+                                    collapsed_by_default: false
+                                    text_select: TextSelectMode::SelectAndCopy
+                                    on_copy: move |raw_code: &str| {
+                                        let copy_loc: AppLocale = st_co.active_locale_untracked();
+                                        handle_chat_copy_snippet(
+                                            &st_co,
+                                            raw_code,
+                                            t(copy_loc, I18N_KEY_CHAT_LOG_COPIED_CALL),
+                                        );
+                                    }
+                                }
+                            });
+                        }
+                        if has_stderr {
+                            let st_ce: AgentClientState = st_body.clone();
+                            let err_lbl_style: Style = style! {
+                                Text::Size(Length::Number(11.0))
+                                Text::Weight(FontWeight::SemiBold)
+                                Text::Color(bp.get_destructive())
+                            };
+                            nodes.push(view! {
+                                text {
+                                    style: err_lbl_style
+                                    { t(b_loc, I18N_KEY_CHAT_STDERR_LABEL) }
+                                }
+                            });
+                            nodes.push(view! {
+                                EuvCodeBlock {
+                                    code: stderr_str.to_string()
+                                    tokens: b_tok
+                                    language: CHAT_CODE_LANG_TEXT
+                                    size_mode: EuvCodeBlockSizeMode::Fixed
+                                    max_height: out_max_h
+                                    collapsed_by_default: false
+                                    text_select: TextSelectMode::SelectAndCopy
+                                    on_copy: move |raw_code: &str| {
+                                        let copy_loc: AppLocale = st_ce.active_locale_untracked();
+                                        handle_chat_copy_snippet(
+                                            &st_ce,
+                                            raw_code,
+                                            t(copy_loc, I18N_KEY_CHAT_LOG_COPIED_CALL),
+                                        );
+                                    }
+                                }
+                            });
+                        }
+                        if !has_stdout && !has_stderr {
+                            nodes.push(view! {
+                                text {
+                                    style: sec_lbl_style
+                                    { t(b_loc, I18N_KEY_COMMON_NO_OUTPUT) }
+                                }
+                            });
+                        }
+                    } else {
+                        let (pretty_out, out_lang): (String, &'static str) =
+                            format_call_record_output_for_display(&rec_body, b_loc);
+                        let st_co: AgentClientState = st_body.clone();
+                        nodes.push(view! {
+                            EuvCodeBlock {
+                                code: pretty_out
+                                tokens: b_tok
+                                language: out_lang
+                                size_mode: EuvCodeBlockSizeMode::Fixed
+                                max_height: out_max_h
+                                collapsed_by_default: false
+                                text_select: TextSelectMode::SelectAndCopy
+                                on_copy: move |raw_code: &str| {
+                                    let copy_loc: AppLocale = st_co.active_locale_untracked();
+                                    handle_chat_copy_snippet(
+                                        &st_co,
+                                        raw_code,
+                                        t(copy_loc, I18N_KEY_CHAT_LOG_COPIED_CALL),
+                                    );
+                                }
+                            }
+                        });
+                    }
+                    return nodes;
+                }
+                if (lower_name == TOOL_READ_FILE || lower_name == TOOL_WRITE_FILE)
+                    && let Some(ref fpath) = fpath_body
+                {
+                    let file_lang: EuvCodeLanguage = EuvCodeLanguage::from_filename(fpath);
+                    if lower_name == TOOL_WRITE_FILE
+                        && let Some(obj) = parse_call_args_object(&rec_body)
+                        && let Some(content_str) = obj
+                            .get(CHAT_CALL_ARG_KEY_CONTENT)
+                            .and_then(|v: &Value| v.as_str())
+                    {
+                        let st_ci: AgentClientState = st_body.clone();
+                        nodes.push(view! {
+                            row {
+                                style: section_row_style
+                                text {
+                                    style: sec_lbl_style
+                                    { t(b_loc, I18N_KEY_COMMON_INPUT) }
+                                }
+                            }
+                        });
+                        nodes.push(view! {
+                            EuvCodeBlock {
+                                code: content_str.to_string()
+                                tokens: b_tok
+                                language: file_lang.clone()
+                                filename: fpath.clone()
+                                size_mode: EuvCodeBlockSizeMode::Fixed
+                                max_height: out_max_h
+                                collapsed_by_default: false
+                                text_select: TextSelectMode::SelectAndCopy
+                                on_copy: move |raw_code: &str| {
+                                    let copy_loc: AppLocale = st_ci.active_locale_untracked();
+                                    handle_chat_copy_snippet(
+                                        &st_ci,
+                                        raw_code,
+                                        t(copy_loc, I18N_KEY_CHAT_LOG_COPIED_CALL),
+                                    );
+                                }
+                            }
+                        });
+                    } else if lower_name == TOOL_READ_FILE && has_non_empty_args {
+                        let (pretty_in, args_is_json): (String, bool) =
+                            pretty_format_trace_payload_typed(
+                                raw_args,
+                                CHAT_CALL_EMPTY_JSON_OBJ,
+                                true,
+                            );
+                        let in_lang: &'static str = if args_is_json {
+                            CHAT_CODE_LANG_JSON
+                        } else {
+                            CHAT_CODE_LANG_TEXT
+                        };
+                        let st_ci: AgentClientState = st_body.clone();
+                        nodes.push(view! {
+                            row {
+                                style: section_row_style
+                                text {
+                                    style: sec_lbl_style
+                                    { t(b_loc, I18N_KEY_COMMON_INPUT) }
+                                }
+                            }
+                        });
+                        nodes.push(view! {
+                            EuvCodeBlock {
+                                code: pretty_in
+                                tokens: b_tok
+                                language: in_lang
+                                size_mode: EuvCodeBlockSizeMode::Fixed
+                                max_height: in_max_h
+                                collapsed_by_default: false
+                                text_select: TextSelectMode::SelectAndCopy
+                                on_copy: move |raw_code: &str| {
+                                    let copy_loc: AppLocale = st_ci.active_locale_untracked();
+                                    handle_chat_copy_snippet(
+                                        &st_ci,
+                                        raw_code,
+                                        t(copy_loc, I18N_KEY_CHAT_LOG_COPIED_CALL),
+                                    );
+                                }
+                            }
+                        });
+                    }
+                    let extracted_out: String = from_str::<Value>(raw_out)
+                        .ok()
+                        .and_then(|v: Value| {
+                            v.as_object()
+                                .and_then(|o: &Map<String, Value>| {
+                                    o.get(CHAT_CALL_ARG_KEY_CONTENT)
+                                        .and_then(|c: &Value| c.as_str())
+                                })
+                                .map(str::to_string)
+                        })
+                        .unwrap_or_else(|| {
+                            if raw_out.is_empty() {
+                                t(b_loc, I18N_KEY_INSPECTOR_OUTPUT_PENDING).to_string()
+                            } else {
+                                raw_out.to_string()
+                            }
+                        });
+                    let st_co: AgentClientState = st_body.clone();
+                    nodes.push(view! {
+                        row {
+                            style: section_row_style
+                            text {
+                                style: sec_lbl_out_style
+                                { out_heading }
+                            }
+                        }
+                    });
+                    nodes.push(view! {
+                        EuvCodeBlock {
+                            code: extracted_out
+                            tokens: b_tok
+                            language: if lower_name == TOOL_READ_FILE {
+                                file_lang
+                            } else {
+                                EuvCodeLanguage::from(CHAT_CODE_LANG_TEXT)
+                            }
+                            filename: fpath.clone()
+                            size_mode: EuvCodeBlockSizeMode::Fixed
+                            max_height: out_max_h
+                            collapsed_by_default: false
+                            text_select: TextSelectMode::SelectAndCopy
+                            on_copy: move |raw_code: &str| {
+                                let copy_loc: AppLocale = st_co.active_locale_untracked();
+                                handle_chat_copy_snippet(
+                                    &st_co,
+                                    raw_code,
+                                    t(copy_loc, I18N_KEY_CHAT_LOG_COPIED_CALL),
+                                );
+                            }
+                        }
+                    });
+                    return nodes;
+                }
+                if has_non_empty_args {
+                    let (pretty_args, args_is_json): (String, bool) =
+                        pretty_format_trace_payload_typed(
+                            raw_args,
+                            CHAT_CALL_EMPTY_JSON_OBJ,
+                            true,
+                        );
+                    let st_ci: AgentClientState = st_body.clone();
+                    if args_is_json {
+                        nodes.push(view! {
+                            EuvJsonTree {
+                                source: pretty_args
+                                tokens: b_tok
+                                title: t(b_loc, I18N_KEY_COMMON_INPUT).to_string()
+                                default_expand_depth: 2
+                                show_search: false
+                                on_copy: move |raw_code: &str| {
+                                    let copy_loc: AppLocale = st_ci.active_locale_untracked();
+                                    handle_chat_copy_snippet(
+                                        &st_ci,
+                                        raw_code,
+                                        t(copy_loc, I18N_KEY_CHAT_LOG_COPIED_CALL),
+                                    );
+                                }
+                            }
+                        });
+                    } else {
+                        nodes.push(view! {
+                            row {
+                                style: section_row_style
+                                text {
+                                    style: sec_lbl_style
+                                    { t(b_loc, I18N_KEY_COMMON_INPUT) }
+                                }
+                            }
+                        });
+                        nodes.push(view! {
+                            EuvCodeBlock {
+                                code: pretty_args
+                                tokens: b_tok
+                                language: CHAT_CODE_LANG_TEXT
+                                size_mode: EuvCodeBlockSizeMode::Fixed
+                                max_height: in_max_h
+                                collapsed_by_default: false
+                                text_select: TextSelectMode::SelectAndCopy
+                                on_copy: move |raw_code: &str| {
+                                    let copy_loc: AppLocale = st_ci.active_locale_untracked();
+                                    handle_chat_copy_snippet(
+                                        &st_ci,
+                                        raw_code,
+                                        t(copy_loc, I18N_KEY_CHAT_LOG_COPIED_CALL),
+                                    );
+                                }
+                            }
+                        });
+                    }
+                }
+                let (pretty_output, out_lang): (String, &'static str) =
+                    format_call_record_output_for_display(&rec_body, b_loc);
+                let out_is_json: bool = out_lang == CHAT_CODE_LANG_JSON;
+                let st_co: AgentClientState = st_body.clone();
+                nodes.push(view! {
+                    row {
+                        style: section_row_style
+                        text {
+                            style: sec_lbl_out_style
+                            { out_heading }
+                        }
+                    }
+                });
+                if out_is_json && !is_empty_json_payload(raw_out) {
+                    nodes.push(view! {
+                        EuvJsonTree {
+                            source: pretty_output
+                            tokens: b_tok
+                            title: out_heading.to_string()
+                            default_expand_depth: 2
+                            show_search: false
+                            on_copy: move |raw_code: &str| {
+                                let copy_loc: AppLocale = st_co.active_locale_untracked();
+                                handle_chat_copy_snippet(
+                                    &st_co,
+                                    raw_code,
+                                    t(copy_loc, I18N_KEY_CHAT_LOG_COPIED_CALL),
+                                );
+                            }
+                        }
+                    });
+                } else {
+                    nodes.push(view! {
+                        EuvCodeBlock {
+                            code: pretty_output
+                            tokens: b_tok
+                            language: out_lang
+                            size_mode: EuvCodeBlockSizeMode::Fixed
+                            max_height: out_max_h
+                            collapsed_by_default: false
+                            text_select: TextSelectMode::SelectAndCopy
+                            on_copy: move |raw_code: &str| {
+                                let copy_loc: AppLocale = st_co.active_locale_untracked();
+                                handle_chat_copy_snippet(
+                                    &st_co,
+                                    raw_code,
+                                    t(copy_loc, I18N_KEY_CHAT_LOG_COPIED_CALL),
+                                );
+                            }
+                        }
+                    });
+                }
+                nodes
+            };
+            let payload_host_style: Style = style! {
+                Width::Size(Length::Percent(100.0))
+                Flex::Direction(FlexDirection::Column)
+                Space::Gap(Length::Number(6.0))
+                Flex::Shrink(FlexFactor::None)
+            };
+            let detail_col_style: Style = style! {
+                Width::Size(Length::Percent(100.0))
+                Flex::Direction(FlexDirection::Column)
+                Space::Gap(Length::Number(6.0))
+                Space::Padding(Edges::new(6.0, 10.0, 10.0, 10.0))
+                Flex::Shrink(FlexFactor::None)
+            };
+            view! {
+                column {
+                    style: detail_col_style
+                    text {
+                        style: meta_style
+                        { meta_caption }
+                    }
+                    { seg_node }
+                    row {
+                        style: action_row_style
+                        { height_btn }
+                        if let Some(open_btn) = open_file_btn_opt {
+                            { open_btn }
+                        }
+                        { copy_all_btn }
+                    }
+                    column {
+                        style: payload_host_style
+                        bind_children: build_payload_body
+                    }
+                }
+            }
+        });
+    let _: &mut EuvErrorBoundary = boundary.set_style(Some(eb_style));
+    boundary.mount()
+}
+
+/// Mounts a call execution row either as a standalone flat-elevation bordered card (`in_tree == false`) or as a borderless hairline-separated row inside a multi-call execution burst card (`in_tree == true`).
 ///
 /// # Arguments
 ///
 /// - `&AgentCallRecord` - Execution trace record to render.
 /// - `&AgentClientState` - Shared reactive client state.
 /// - `ThemeTokens` - Active live design tokens.
-/// - `bool` - `true` when mounted as a borderless branch inside an inset execution-tree container.
+/// - `bool` - `true` when mounted as a borderless row inside a multi-call burst card.
 ///
 /// # Returns
 ///
-/// - `NodeId` - Mounted call record card or branch node handle.
+/// - `NodeId` - Mounted call record card or row node handle.
 #[must_use]
 fn mount_call_record_branch(
     record: &AgentCallRecord,
@@ -4613,11 +6070,7 @@ fn mount_call_record_branch(
         .unwrap_or(false);
     let card_expanded_sig: Signal<bool> = Signal::new(init_expanded);
     let call_status: AgentCallStatus = record.get_status();
-    let card_radius: f32 = if in_tree {
-        geo.get_radius_sm()
-    } else {
-        geo.get_radius_md()
-    };
+    let card_radius: f32 = if in_tree { 0.0 } else { geo.get_radius_md() };
     let status_icon_style: Style = style! {
         Width::Size(Length::Number(CHAT_CALL_STATUS_ICON_PX))
         Height::Size(Length::Number(CHAT_CALL_STATUS_ICON_PX))
@@ -4639,7 +6092,8 @@ fn mount_call_record_branch(
         let cur_pal: ThemePalette = UiThemeState::live_tokens_untracked(tokens).get_palette();
         draw_call_category_micro_icon(&icon_record, bounds, dl, cur_pal.get_muted_foreground());
     };
-    let (verb_text, detail_text): (String, String) = split_call_verb_and_detail(record);
+    let (verb_text, detail_text): (String, String) =
+        split_call_verb_and_detail_localized(record, card_loc);
     let has_detail: bool = !detail_text.is_empty();
     let verb_style: Style = style! {
         Text::Family(FontFamily::Monospace)
@@ -4647,8 +6101,13 @@ fn mount_call_record_branch(
         Text::Weight(FontWeight::SemiBold)
         Text::Color(pal.get_foreground())
         Flex::Grow(if has_detail { FlexFactor::None } else { FlexFactor::One })
-        Flex::Shrink(if has_detail { FlexFactor::None } else { FlexFactor::One })
+        Flex::Shrink(FlexFactor::One)
         Width::Min(Length::Number(0.0))
+        Width::Max(if has_detail {
+            Length::Percent(CHAT_CALL_VERB_MAX_WIDTH_PCT)
+        } else {
+            Length::Percent(100.0)
+        })
         Layout::Overflow(Overflow::Hidden)
         Text::Overflow(TextOverflow::Ellipsis)
         Interact::PointerEvents(PointerEvents::None)
@@ -4676,6 +6135,66 @@ fn mount_call_record_branch(
         Flex::Shrink(FlexFactor::None)
         Interact::PointerEvents(PointerEvents::None)
     };
+    let ghost_idle: SurfaceColors =
+        pal.interaction_colors(InteractionRole::GhostSurface, false, false, false);
+    let ghost_hov: SurfaceColors =
+        pal.interaction_colors(InteractionRole::GhostSurface, false, true, false);
+    let copy_btn_style: Style = style! {
+        Width::Size(Length::Number(CHAT_CALL_QUICK_COPY_BTN_PX))
+        Height::Size(Length::Number(CHAT_CALL_QUICK_COPY_BTN_PX))
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Flex::JustifyContent(JustifyContent::Center)
+        Paint::Background(ghost_idle.get_bg())
+        Paint::Radius(Length::Number(geo.get_radius_sm()))
+        Interact::Cursor(CursorIcon::Pointer)
+        Interact::StopEvent(Toggle::On)
+        Flex::Shrink(FlexFactor::None)
+    };
+    let copy_btn_hover: PaintStyle = style! {
+        Paint::Background(ghost_hov.get_bg())
+        Paint::Radius(Length::Number(geo.get_radius_sm()))
+    }
+    .get_paint();
+    let copy_icon_style: Style = style! {
+        Width::Size(Length::Number(11.0))
+        Height::Size(Length::Number(11.0))
+        Flex::Shrink(FlexFactor::None)
+        Interact::PointerEvents(PointerEvents::None)
+    };
+    let paint_copy_ic = move |bounds: Rect, dl: &mut DisplayList| {
+        let col: Color = UiThemeState::live_tokens_untracked(tokens)
+            .get_palette()
+            .get_muted_foreground();
+        draw_exquisite_icon_by_key(ICON_KEY_COPY, bounds, dl, col);
+    };
+    let quick_copy_payload: String = if !record.get_output_text().trim().is_empty() {
+        record.get_output_text().trim().to_string()
+    } else if !record.get_arguments_json().trim().is_empty() {
+        record.get_arguments_json().trim().to_string()
+    } else {
+        format_call_record_display_target(record)
+    };
+    let st_quick_copy: AgentClientState = state.clone();
+    let copy_btn: NodeId = view! {
+        row {
+            style: copy_btn_style
+            role: A11yRole::Button
+            a11y_label: t(card_loc, I18N_KEY_CHAT_CALL_A11Y_COPY_QUICK).to_string()
+            on_click: move |_: &Event| {
+                let copy_loc: AppLocale = st_quick_copy.active_locale_untracked();
+                handle_chat_copy_snippet(
+                    &st_quick_copy,
+                    &quick_copy_payload,
+                    t(copy_loc, I18N_KEY_CHAT_LOG_COPIED_CALL),
+                );
+            }
+            canvas {
+                style: copy_icon_style
+                painter: paint_copy_ic
+            }
+        }
+    };
     let chev_style: Style = style! {
         Width::Size(Length::Number(12.0))
         Height::Size(Length::Number(12.0))
@@ -4698,7 +6217,10 @@ fn mount_call_record_branch(
         I18nLabels::agent_call_category_badge(card_loc, record.get_category()).to_string();
     let st_text: String =
         I18nLabels::agent_call_status_badge(card_loc, record.get_status()).to_string();
-    let toggle_a11y: String = format!("{cat_text} {target_label} {st_text}");
+    let toggle_a11y: String = format!(
+        "{cat_text} {} {verb_text} {detail_text} {target_label} {st_text}",
+        record.get_name()
+    );
     let rec_id_toggle: String = record.get_id().clone();
     let rec_id_watch: String = record.get_id().clone();
     let st_toggle: AgentClientState = state.clone();
@@ -4706,7 +6228,7 @@ fn mount_call_record_branch(
         st_toggle.toggle_call_record_expanded(&rec_id_toggle);
     };
     let header_pad: Edges = if in_tree {
-        Edges::new(5.0, 8.0, 5.0, 6.0)
+        Edges::new(6.0, 10.0, 6.0, 10.0)
     } else {
         Edges::new(7.0, 10.0, 7.0, 10.0)
     };
@@ -4717,7 +6239,7 @@ fn mount_call_record_branch(
         Flex::AlignItems(AlignItems::Center)
         Space::Gap(Length::Number(7.0))
         Space::Padding(header_pad)
-        Paint::Background(COLOR_TRANSPARENT)
+        Paint::Background(ghost_idle.get_bg())
         Paint::Radius(Length::Number(card_radius))
         Interact::Cursor(CursorIcon::Pointer)
         Flex::Shrink(FlexFactor::None)
@@ -4758,6 +6280,7 @@ fn mount_call_record_branch(
                 style: latency_style
                 { latency_text }
             }
+            { copy_btn }
             canvas {
                 node_ref: chev_node
                 style: chev_style
@@ -4766,22 +6289,27 @@ fn mount_call_record_branch(
         }
     };
     let header_hover: PaintStyle = style! {
-        Paint::Background(pal.get_muted())
+        Paint::Background(ghost_hov.get_bg())
         Paint::Radius(Length::Number(card_radius))
     }
     .get_paint();
     let outcome_preview_opt: Option<NodeId> =
         extract_call_record_outcome_preview(record).map(|preview_line: String| {
-            let outcome_fg: Color = if call_status == AgentCallStatus::Failed {
-                pal.readable_foreground_with(pal.get_destructive(), pal.get_card())
-            } else {
-                pal.readable_foreground_with(pal.get_success(), pal.get_card())
+            let outcome_fg: Color = match call_status {
+                AgentCallStatus::Failed => {
+                    pal.readable_foreground_with(pal.get_destructive(), pal.get_card())
+                }
+                AgentCallStatus::AwaitingApproval => {
+                    pal.readable_foreground_with(pal.get_warning(), pal.get_card())
+                }
+                _ => pal.get_muted_foreground(),
             };
-            let preview_left_pad: f32 = if in_tree { 27.0 } else { 31.0 };
+            let title_start_pad: f32 =
+                10.0 + CHAT_CALL_STATUS_ICON_PX + 7.0 + CHAT_CALL_CATEGORY_ICON_PX + 7.0;
             let preview_wrap_style: Style = style! {
                 Width::Size(Length::Percent(100.0))
                 Flex::Direction(FlexDirection::Row)
-                Space::Padding(Edges::new(0.0, 10.0, 5.0, preview_left_pad))
+                Space::Padding(Edges::new(0.0, 10.0, 6.0, title_start_pad))
                 Flex::Shrink(FlexFactor::None)
             };
             let preview_text_style: Style = style! {
@@ -4811,151 +6339,8 @@ fn mount_call_record_branch(
             return Vec::new();
         }
         let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
-        let lp: ThemePalette = live_tok.get_palette();
-        let detail_loc: AppLocale = st_detail.active_locale();
-        let (pretty_args, args_is_json): (String, bool) =
-            pretty_format_trace_payload_typed(owned_record.get_arguments_json(), "{}", true);
-        let (pretty_output, out_lang): (String, &'static str) =
-            format_call_record_output_for_display(&owned_record, detail_loc);
-        let in_lang: &str = if args_is_json {
-            CHAT_CODE_LANG_JSON
-        } else {
-            CHAT_CODE_LANG_TEXT
-        };
-        let out_heading: &str = if owned_record.get_status() == AgentCallStatus::Failed {
-            t(detail_loc, I18N_KEY_INSPECTOR_ERROR_LABEL)
-        } else {
-            t(detail_loc, I18N_KEY_INSPECTOR_OUTPUT_LABEL)
-        };
-        let cat_display: &str =
-            I18nLabels::agent_call_category_display(detail_loc, owned_record.get_category());
-        let compact_target: String = collapse_single_line_summary(
-            &owned_record.display_target(),
-            CHAT_CALL_HEADER_DETAIL_MAX_CHARS,
-        );
-        let meta_caption: String = if owned_record.get_timestamp().trim().is_empty() {
-            format!(
-                "{cat_display}{CHAT_CALL_TARGET_SEP}{}{CHAT_CALL_TARGET_SEP}{compact_target}",
-                owned_record.get_source_label()
-            )
-        } else {
-            format!(
-                "{cat_display}{CHAT_CALL_TARGET_SEP}{}{CHAT_CALL_TARGET_SEP}{compact_target}{CHAT_CALL_TARGET_SEP}{}",
-                owned_record.get_source_label(),
-                owned_record.get_timestamp()
-            )
-        };
-        let meta_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Width::Min(Length::Number(0.0))
-            Text::Size(Length::Number(11.0))
-            Text::Color(lp.get_muted_foreground())
-            Layout::Overflow(Overflow::Hidden)
-            Text::Overflow(TextOverflow::Ellipsis)
-            Text::SelectMode(TextSelectMode::SelectAndCopy)
-        };
-        let sec_lbl_style: Style = style! {
-            Text::Size(Length::Number(11.0))
-            Text::Weight(FontWeight::SemiBold)
-            Text::Color(lp.get_muted_foreground())
-        };
-        let sec_lbl_style_out: Style = style! {
-            Text::Size(Length::Number(11.0))
-            Text::Weight(FontWeight::SemiBold)
-            Text::Color(if owned_record.get_status() == AgentCallStatus::Failed {
-                lp.get_destructive()
-                } else {
-                    lp.get_muted_foreground()
-            })
-        };
-        let section_row_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Flex::AlignItems(AlignItems::Center)
-            Flex::JustifyContent(JustifyContent::SpaceBetween)
-            Space::Gap(Length::Number(SPACE_SM))
-        };
-        let input_format: String = in_lang.to_ascii_uppercase();
-        let output_format: String = out_lang.to_ascii_uppercase();
-        let st_copy_in: AgentClientState = st_detail.clone();
-        let input_code_block: NodeId = view! {
-            EuvCodeBlock {
-                code: pretty_args
-                tokens: live_tok
-                language: in_lang
-                size_mode: EuvCodeBlockSizeMode::Fixed
-                max_height: CHAT_CALL_INPUT_MAX_HEIGHT_PX
-                collapsed_by_default: false
-                text_select: TextSelectMode::SelectAndCopy
-                on_copy: move |raw_code: &str| {
-                    let copy_loc: AppLocale = st_copy_in.active_locale_untracked();
-                    handle_chat_copy_snippet(
-                        &st_copy_in,
-                        raw_code,
-                        t(copy_loc, I18N_KEY_CHAT_LOG_COPIED_CALL),
-                    );
-                }
-            }
-        };
-        let st_copy_out: AgentClientState = st_detail.clone();
-        let output_code_block: NodeId = view! {
-            EuvCodeBlock {
-                code: pretty_output
-                tokens: live_tok
-                language: out_lang
-                size_mode: EuvCodeBlockSizeMode::Fixed
-                max_height: CHAT_CALL_OUTPUT_MAX_HEIGHT_PX
-                collapsed_by_default: false
-                text_select: TextSelectMode::SelectAndCopy
-                on_copy: move |raw_code: &str| {
-                    let copy_loc: AppLocale = st_copy_out.active_locale_untracked();
-                    handle_chat_copy_snippet(
-                        &st_copy_out,
-                        raw_code,
-                        t(copy_loc, I18N_KEY_CHAT_LOG_COPIED_CALL),
-                    );
-                }
-            }
-        };
-        let detail_col_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Flex::Direction(FlexDirection::Column)
-            Space::Gap(Length::Number(6.0))
-            Space::Padding(Edges::new(4.0, 10.0, 10.0, if in_tree { 6.0 } else { 10.0 }))
-            Flex::Shrink(FlexFactor::None)
-        };
-        let detail_node: NodeId = view! {
-            column {
-                style: detail_col_style
-                text {
-                    style: meta_style
-                    { meta_caption }
-                }
-                row {
-                    style: section_row_style
-                    text {
-                        style: sec_lbl_style
-                        { t(detail_loc, I18N_KEY_COMMON_INPUT) }
-                    }
-                    text {
-                        style: sec_lbl_style
-                        { input_format }
-                    }
-                }
-                { input_code_block }
-                row {
-                    style: section_row_style
-                    text {
-                        style: sec_lbl_style_out
-                        { out_heading }
-                    }
-                    text {
-                        style: sec_lbl_style
-                        { output_format }
-                    }
-                }
-                { output_code_block }
-            }
-        };
+        let detail_node: NodeId =
+            mount_structured_call_inspector(&owned_record, &st_detail, live_tok);
         mark_chat_nodes_theme_owned(&[detail_node]);
         vec![detail_node]
     };
@@ -4971,38 +6356,71 @@ fn mount_call_record_branch(
             bind_children: build_call_detail
         }
     };
+    let semantic_rail_color_opt: Option<Color> = match call_status {
+        AgentCallStatus::Running => Some(pal.get_primary()),
+        AgentCallStatus::AwaitingApproval => Some(pal.get_warning()),
+        AgentCallStatus::Failed => Some(pal.get_destructive()),
+        AgentCallStatus::Succeeded | AgentCallStatus::Cancelled => None,
+    };
+    let content_col_style: Style = style! {
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Width::Min(Length::Number(0.0))
+        Flex::Direction(FlexDirection::Column)
+        Space::Gap(Length::Number(0.0))
+    };
     let card_style: Style = if in_tree {
         style! {
             Width::Size(Length::Percent(100.0))
-            Flex::Direction(FlexDirection::Column)
+            Flex::Direction(FlexDirection::Row)
+            Flex::AlignItems(AlignItems::Stretch)
             Space::Gap(Length::Number(0.0))
             Paint::Background(COLOR_TRANSPARENT)
-            Paint::Radius(Length::Number(card_radius))
             Flex::Shrink(FlexFactor::None)
         }
     } else {
         style! {
             Width::Size(Length::Percent(100.0))
-            Flex::Direction(FlexDirection::Column)
+            Flex::Direction(FlexDirection::Row)
+            Flex::AlignItems(AlignItems::Stretch)
             Space::Gap(Length::Number(0.0))
             Paint::Background(pal.get_card())
             Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
             Paint::Radius(Length::Number(card_radius))
+            Layout::Overflow(Overflow::Hidden)
             Flex::Shrink(FlexFactor::None)
         }
     };
-    let card_node: NodeId = view! {
-        column {
-            style: card_style
-            { header_row }
-            if let Some(preview_node) = outcome_preview_opt {
-                { preview_node }
+    let rail_node_opt: Option<NodeId> = semantic_rail_color_opt.map(|rail_col: Color| {
+        let rail_style: Style = style! {
+            Width::Size(Length::Number(CHAT_CALL_STATUS_RAIL_W_PX))
+            Paint::Background(rail_col)
+            Flex::Shrink(FlexFactor::None)
+        };
+        view! {
+            view {
+                style: rail_style
             }
-            { detail_host }
+        }
+    });
+    let card_node: NodeId = view! {
+        row {
+            style: card_style
+            if let Some(rail_node) = rail_node_opt {
+                { rail_node }
+            }
+            column {
+                style: content_col_style
+                { header_row }
+                if let Some(preview_node) = outcome_preview_opt {
+                    { preview_node }
+                }
+                { detail_host }
+            }
         }
     };
     let ctx: Context = Context::current();
-    let h_scene: SceneHandle = ctx.get_scene().clone();
+    let h_scene: WeakSceneHandle = ctx.get_scene().downgrade();
     let (card_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         let _: Effect = Effect::new(move || {
             let now_exp: bool = expanded_calls_sig
@@ -5013,28 +6431,35 @@ fn mount_call_record_branch(
         Effect::new(move || {
             let is_exp: bool = card_expanded_sig.get();
             let disp: Display = if is_exp { Display::Flex } else { Display::None };
-            h_scene.with_write(
-                |tree: &mut SceneTree| {
-                    if let Some(node) = tree.get_node_mut(detail_host) {
-                        let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
-                        if layout.get_display() != disp {
-                            let _: &mut LayoutStyle = layout.set_display(disp);
-                            let dirty_sub: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                            let dirty_all: u16 = dirty_sub | DIRTY_PAINT;
-                            tree.mark_dirty(detail_host, dirty_all);
-                            tree.mark_dirty(card_node, dirty_all);
+            if let Some(strong) = h_scene.upgrade() {
+                strong.with_write(
+                    |tree: &mut SceneTree| {
+                        if let Some(node) = tree.get_node_mut(detail_host) {
+                            let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
+                            if layout.get_display() != disp {
+                                let _: &mut LayoutStyle = layout.set_display(disp);
+                                let dirty_sub: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                                let dirty_all: u16 = dirty_sub | DIRTY_PAINT;
+                                tree.mark_dirty(detail_host, dirty_all);
+                                tree.mark_dirty(card_node, dirty_all);
+                            }
                         }
-                    }
-                    tree.mark_dirty(chev_node, DIRTY_PAINT);
-                },
-                (),
-            );
+                        tree.mark_dirty(chev_node, DIRTY_PAINT);
+                    },
+                    (),
+                );
+            }
         })
     });
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
             if let Some(node) = tree.get_node_mut(header_row) {
+                let _: &mut InteractionState = node.get_mut_interaction().set_focusable(true);
                 let _: &mut SceneNode = node.set_hover_style(Some(header_hover));
+            }
+            if let Some(node) = tree.get_node_mut(copy_btn) {
+                let _: &mut InteractionState = node.get_mut_interaction().set_focusable(true);
+                let _: &mut SceneNode = node.set_hover_style(Some(copy_btn_hover));
             }
             tree.attach_scope(card_node, card_scope);
         },
@@ -6099,7 +7524,7 @@ fn mount_primary_chat_message_bubble(
     state: &AgentClientState,
     tokens: ThemeTokens,
 ) -> NodeId {
-    let clean_markdown: String = SwarmBoardEngine::strip_sentinel_markers(markdown);
+    let clean_markdown: String = sanitize_chat_message_for_display(markdown, false);
     let content_sig: Signal<String> = Signal::new(clean_markdown.clone());
     let is_streaming_sig: Signal<bool> = Signal::new(msg.get_is_streaming());
     let usage_str: String = if show_msg_tokens {
@@ -6175,10 +7600,9 @@ fn mount_primary_chat_message_bubble(
         let raw_spoken_payload: String = if msg.get_content().trim().is_empty() {
             clean_markdown.clone()
         } else {
-            SwarmBoardEngine::strip_sentinel_markers(msg.get_content().as_str())
+            sanitize_chat_message_for_display(msg.get_content().as_str(), false)
         };
-        let allow_regenerate: bool =
-            msg.get_role() == ChatRole::Assistant && !is_subagent_dispatched_message(msg);
+        let allow_regenerate: bool = state.is_message_regenerable_in_active_thread(msg);
         Some(mount_chat_message_action_bar(
             mounted_msg,
             msg.get_role(),
@@ -6322,7 +7746,7 @@ fn hash_streaming_prefix(text: &str) -> u64 {
 /// - `(String, Vec<DynamicUiBlock>)` - Clean prose Markdown and compiled progressive dynamic UI blocks.
 #[must_use]
 pub(crate) fn split_streaming_markdown_and_openui(raw: &str) -> (String, Vec<DynamicUiBlock>) {
-    let clean_raw: String = SwarmBoardEngine::strip_sentinel_markers_streaming(raw);
+    let clean_raw: String = sanitize_chat_message_for_display(raw, true);
     if !markdown_contains_openui_fence(clean_raw.as_str()) {
         return (clean_raw, Vec::new());
     }
@@ -6365,7 +7789,7 @@ pub(crate) fn split_streaming_markdown_and_openui_cached(
     raw: &str,
     cache: &mut StreamingOpenUiParseCache,
 ) -> (String, Vec<DynamicUiBlock>) {
-    let clean_raw: String = SwarmBoardEngine::strip_sentinel_markers_streaming(raw);
+    let clean_raw: String = sanitize_chat_message_for_display(raw, true);
     if !markdown_contains_openui_fence(clean_raw.as_str()) {
         if cache.get_has_closed_ui() {
             *cache = StreamingOpenUiParseCache::default();
@@ -6443,6 +7867,7 @@ pub(crate) fn split_streaming_markdown_and_openui_cached(
 ///
 /// - `Signal<String>` - Raw streaming Markdown text signal.
 /// - `bool` - `true` when the host is mounted directly below an `EuvChatMessage` and needs avatar-column horizontal gutters.
+/// - `Option<NodeId>` - Optional top-level fullscreen parking host that preserves active fullscreen portals when streaming OpenUI children rebuild.
 /// - `&AgentClientState` - Shared reactive client state.
 /// - `ThemeTokens` - Active live design tokens.
 ///
@@ -6453,6 +7878,7 @@ pub(crate) fn split_streaming_markdown_and_openui_cached(
 fn mount_streaming_openui_host(
     raw_sig: Signal<String>,
     apply_avatar_gutter: bool,
+    fs_parking_host: Option<NodeId>,
     state: &AgentClientState,
     tokens: ThemeTokens,
 ) -> (Signal<String>, NodeId) {
@@ -6486,12 +7912,16 @@ fn mount_streaming_openui_host(
         }
     };
     let st_dyn: AgentClientState = state.clone();
-    let mut ctx: Context = Context::current();
+    let ctx: Context = Context::current();
     let scene_vis: SceneHandle = ctx.get_scene().clone();
+    let ctx_bind: Context = ctx.clone();
     let openui_parse_cache: Rc<RefCell<StreamingOpenUiParseCache>> =
         Rc::new(RefCell::new(StreamingOpenUiParseCache::default()));
+    let mounted_cache: Rc<RefCell<Vec<(DynamicUiBlock, NodeId)>>> =
+        Rc::new(RefCell::new(Vec::new()));
+    let mounted_cache_bind: Rc<RefCell<Vec<(DynamicUiBlock, NodeId)>>> = Rc::clone(&mounted_cache);
     let (sync_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
-        Effect::new(move || {
+        let _: Effect = Effect::new(move || {
             let (next_prose, next_blocks): (String, Vec<DynamicUiBlock>) =
                 raw_sig.with_ref(|cur: &String| match openui_parse_cache.try_borrow_mut() {
                     Ok(mut cache) => {
@@ -6501,65 +7931,84 @@ fn mount_streaming_openui_host(
                 });
             let _: bool = prose_sig.set_if_changed(next_prose);
             let _: bool = blocks_sig.set_if_changed(next_blocks);
-        })
-    });
-    let mounted_cache: Rc<RefCell<Vec<(DynamicUiBlock, NodeId)>>> =
-        Rc::new(RefCell::new(Vec::new()));
-    let mounted_cache_bind: Rc<RefCell<Vec<(DynamicUiBlock, NodeId)>>> = Rc::clone(&mounted_cache);
-    ctx.bind_children(host_node, move || -> Vec<NodeId> {
-        let cur_blocks: Vec<DynamicUiBlock> = blocks_sig.get();
-        let next_disp: Display = if cur_blocks.is_empty() {
-            Display::None
-        } else {
-            Display::Flex
-        };
-        scene_vis.with_write(
-            |tree: &mut SceneTree| {
-                if let Some(node) = tree.get_node_mut(host_node) {
-                    let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
-                    if layout.get_display() != next_disp {
-                        let _: &mut LayoutStyle = layout.set_display(next_disp);
-                        tree.mark_dirty(host_node, DIRTY_LAYOUT | DIRTY_PAINT);
-                    }
-                }
-            },
-            (),
-        );
-        if cur_blocks.is_empty() {
-            if let Ok(mut cache) = mounted_cache_bind.try_borrow_mut() {
-                cache.clear();
-            }
-            return Vec::new();
-        }
-        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
-        let prev_entries: Vec<(DynamicUiBlock, NodeId)> = mounted_cache_bind
-            .try_borrow_mut()
-            .map(|mut cache: RefMut<'_, Vec<(DynamicUiBlock, NodeId)>>| take(&mut *cache))
-            .unwrap_or_default();
-        let mut next_entries: Vec<(DynamicUiBlock, NodeId)> = Vec::with_capacity(cur_blocks.len());
-        let mut nodes: Vec<NodeId> = Vec::with_capacity(cur_blocks.len());
-        for (idx, blk) in cur_blocks.into_iter().enumerate() {
-            let reused: Option<NodeId> = match prev_entries.get(idx) {
-                Some((prev_blk, prev_node)) if *prev_blk == blk => Some(*prev_node),
-                _ => None,
+        });
+        Effect::new(move || {
+            let cur_blocks: Vec<DynamicUiBlock> = blocks_sig.get();
+            let next_disp: Display = if cur_blocks.is_empty() {
+                Display::None
+            } else {
+                Display::Flex
             };
-            let node_id: NodeId = match reused {
-                Some(existing) => existing,
-                None => view! {
-                    DynamicUiBlockView {
-                        block: blk.clone()
-                        state: st_dyn.clone()
-                        tokens: live_tok
+            if cur_blocks.is_empty() {
+                if let Some(park_host) = fs_parking_host {
+                    park_fullscreen_subtrees_from_host(&scene_vis, host_node, park_host, &[]);
+                }
+                if let Ok(mut cache) = mounted_cache_bind.try_borrow_mut() {
+                    cache.clear();
+                }
+                scene_vis.replace_children_safe(host_node, Vec::new());
+                scene_vis.with_write(
+                    |tree: &mut SceneTree| {
+                        if let Some(node) = tree.get_node_mut(host_node) {
+                            let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
+                            if layout.get_display() != next_disp {
+                                let _: &mut LayoutStyle = layout.set_display(next_disp);
+                                tree.mark_dirty(host_node, DIRTY_LAYOUT | DIRTY_PAINT);
+                            }
+                        }
+                    },
+                    (),
+                );
+                return;
+            }
+            let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
+            let prev_entries: Vec<(DynamicUiBlock, NodeId)> = mounted_cache_bind
+                .try_borrow_mut()
+                .map(|mut cache: RefMut<'_, Vec<(DynamicUiBlock, NodeId)>>| take(&mut *cache))
+                .unwrap_or_default();
+            let mut next_entries: Vec<(DynamicUiBlock, NodeId)> =
+                Vec::with_capacity(cur_blocks.len());
+            let mut nodes: Vec<NodeId> = Vec::with_capacity(cur_blocks.len());
+            Context::with(ctx_bind.clone(), || {
+                for (idx, blk) in cur_blocks.into_iter().enumerate() {
+                    let reused: Option<NodeId> = match prev_entries.get(idx) {
+                        Some((prev_blk, prev_node)) if *prev_blk == blk => Some(*prev_node),
+                        _ => None,
+                    };
+                    let node_id: NodeId = match reused {
+                        Some(existing) => existing,
+                        None => view! {
+                            DynamicUiBlockView {
+                                block: blk.clone()
+                                state: st_dyn.clone()
+                                tokens: live_tok
+                            }
+                        },
+                    };
+                    next_entries.push((blk, node_id));
+                    nodes.push(node_id);
+                }
+            });
+            if let Ok(mut cache) = mounted_cache_bind.try_borrow_mut() {
+                *cache = next_entries;
+            }
+            if let Some(park_host) = fs_parking_host {
+                park_fullscreen_subtrees_from_host(&scene_vis, host_node, park_host, &nodes);
+            }
+            scene_vis.replace_children_safe(host_node, nodes);
+            scene_vis.with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(node) = tree.get_node_mut(host_node) {
+                        let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
+                        if layout.get_display() != next_disp {
+                            let _: &mut LayoutStyle = layout.set_display(next_disp);
+                            tree.mark_dirty(host_node, DIRTY_LAYOUT | DIRTY_PAINT);
+                        }
                     }
                 },
-            };
-            next_entries.push((blk, node_id));
-            nodes.push(node_id);
-        }
-        if let Ok(mut cache) = mounted_cache_bind.try_borrow_mut() {
-            *cache = next_entries;
-        }
-        nodes
+                (),
+            );
+        })
     });
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
@@ -6576,6 +8025,7 @@ fn mount_streaming_openui_host(
 ///
 /// - `Signal<String>` - A `Signal<String>` parameter.
 /// - `Signal<bool>` - A `Signal<bool>` parameter.
+/// - `Option<NodeId>` - Optional top-level fullscreen parking host preserving active fullscreen portals.
 /// - `&AgentClientState` - Shared reference to a `AgentClientState`.
 /// - `ThemeTokens` - A `ThemeTokens` parameter.
 ///
@@ -6585,6 +8035,7 @@ fn mount_streaming_openui_host(
 fn mount_timeline_continuation_bubble_reactive(
     content_sig: Signal<String>,
     streaming_sig: Signal<bool>,
+    fs_parking_host: Option<NodeId>,
     state: &AgentClientState,
     tokens: ThemeTokens,
 ) -> NodeId {
@@ -6592,7 +8043,7 @@ fn mount_timeline_continuation_bubble_reactive(
     let geo: ThemeGeometry = tokens.get_geometry();
     let card_surf: SurfaceColors = pal.surface(SurfaceRole::Card);
     let (prose_sig, openui_host): (Signal<String>, NodeId) =
-        mount_streaming_openui_host(content_sig, false, state, tokens);
+        mount_streaming_openui_host(content_sig, false, fs_parking_host, state, tokens);
     let st_copy: AgentClientState = state.clone();
     let md_node: NodeId = view! {
         EuvStreamingMarkdown {
@@ -6723,7 +8174,7 @@ fn mount_timeline_continuation_bubble(
     let clean_md: String = SwarmBoardEngine::strip_sentinel_markers(markdown);
     let content_sig: Signal<String> = Signal::new(clean_md);
     let streaming_sig: Signal<bool> = Signal::new(is_streaming);
-    mount_timeline_continuation_bubble_reactive(content_sig, streaming_sig, state, tokens)
+    mount_timeline_continuation_bubble_reactive(content_sig, streaming_sig, None, state, tokens)
 }
 
 /// Normalizes an arbitrary peer, MCP server, or plugin name into a stable lowercase topology node slug.
@@ -7581,7 +9032,12 @@ pub(crate) fn build_session_call_topology_for_state(
                     for sub in state.list_subagent_tasks().into_iter().filter(
                         |task: &AsyncSubAgentTaskRecord| {
                             let tid: &str = task.get_thread_id().as_str();
-                            tid.is_empty() || tid == active_thread_id.as_str()
+                            let child_tid_opt: Option<&str> = task.try_get_child_thread_id();
+                            let parent_tid_opt: Option<&str> = task.try_get_parent_thread_id();
+                            tid.is_empty()
+                                || tid == active_thread_id.as_str()
+                                || child_tid_opt == Some(active_thread_id.as_str())
+                                || parent_tid_opt == Some(active_thread_id.as_str())
                         },
                     ) {
                         let raw_name: String = if sub.get_agent_name().trim().is_empty() {
@@ -8314,7 +9770,7 @@ fn paint_agent_call_topology_canvas(
 /// - `Memo<AgentCallTopologyGraph>` - Deduplicated reactive topology graph memo (`PartialEq`-guarded).
 /// - `Size` - Minimum logical canvas dimensions (`width`, `height`) in pixels.
 /// - `Option<Style>` - Optional scroll viewport container style (`Some` in fullscreen preview for 2D pan/scroll, `None` inline to avoid nested scroll regions).
-/// - `bool` - `true` when mounted fullscreen so the canvas stretches dynamically to fill viewport width and height.
+/// - `(bool, Option<Signal<bool>>)` - `(fill_viewport, active_gate)` where `fill_viewport` stretches the canvas in fullscreen and `active_gate` suspends background repaints when hidden.
 /// - `ThemeTokens` - Active live design tokens.
 ///
 /// # Returns
@@ -8327,9 +9783,10 @@ fn mount_live_topology_viewport(
     graph_memo: Memo<AgentCallTopologyGraph>,
     min_canvas_size: Size,
     scroll_style_opt: Option<Style>,
-    fill_viewport: bool,
+    viewport_cfg: (bool, Option<Signal<bool>>),
     tokens: ThemeTokens,
 ) -> (NodeId, NodeId) {
+    let (fill_viewport, active_gate): (bool, Option<Signal<bool>>) = viewport_cfg;
     let min_canvas_w: f32 = min_canvas_size.get_width();
     let min_canvas_h: f32 = min_canvas_size.get_height();
     let init_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
@@ -8522,6 +9979,11 @@ fn mount_live_topology_viewport(
         RefCell::new(ReactiveRuntime::untracked(|| graph_memo.get()));
     let (sync_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         Effect::new(move || {
+            if let Some(gate) = active_gate
+                && !gate.get()
+            {
+                return;
+            }
             let next_memo: AgentCallTopologyGraph = graph_memo.get();
             let next_sel: Option<String> = selected_topo_sig.get();
             let next_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
@@ -8790,7 +10252,7 @@ pub(crate) fn render_agent_call_topology_panel(
         graph_memo,
         Size::new(min_canvas_w, viewport_h),
         Some(inline_scroll_style),
-        false,
+        (false, None),
         tokens,
     );
     let selected_topo_sig: Signal<Option<String>> = state.get_selected_topology_node_id();
@@ -9058,8 +10520,6 @@ fn mount_chat_inspector_drawer_inner(
     is_compact: bool,
     tokens: ThemeTokens,
 ) -> NodeId {
-    let records: Vec<AgentCallRecord> = state.get_thread_call_records().get_untracked();
-    let filter: ChatTraceFilter = state.get_chat_trace_filter().get_untracked();
     let loc: AppLocale = state.active_locale_untracked();
     let pal: ThemePalette = tokens.get_palette();
     let geo: ThemeGeometry = tokens.get_geometry();
@@ -9459,25 +10919,7 @@ fn mount_chat_inspector_drawer_inner(
                 }
             }
         }
-        ChatInspectorTab::Calls => {
-            let filtered: Vec<&AgentCallRecord> = records
-                .iter()
-                .rev()
-                .filter(|rec: &&AgentCallRecord| matches_trace_filter(rec.get_category(), filter))
-                .collect();
-            if filtered.is_empty() {
-                body_items.push(view! {
-                    text {
-                        style: empty_style
-                        { t(loc, I18N_KEY_INSPECTOR_EMPTY_CALLS) }
-                    }
-                });
-            } else {
-                for rec in filtered.into_iter() {
-                    body_items.push(mount_call_record_card(rec, state, tokens));
-                }
-            }
-        }
+        ChatInspectorTab::Calls => {}
         ChatInspectorTab::Charter => {
             let charter: TaskCharter = state.get_task_charter().get_untracked();
             let metrics: CoordinationMetrics = state.get_coordination_metrics().get_untracked();
@@ -9903,70 +11345,246 @@ fn mount_chat_inspector_drawer_inner(
             }
         }
     }
-    let filter_row_opt: Option<NodeId> = if tab == ChatInspectorTab::Calls {
-        let filters: [(ChatTraceFilter, &str); 4] = [
-            (ChatTraceFilter::All, t(loc, I18N_KEY_INSPECTOR_FILTER_ALL)),
-            (ChatTraceFilter::Mcp, t(loc, I18N_KEY_INSPECTOR_FILTER_MCP)),
-            (
-                ChatTraceFilter::Tools,
-                t(loc, I18N_KEY_INSPECTOR_FILTER_TOOLS),
-            ),
-            (
-                ChatTraceFilter::Skills,
-                t(loc, I18N_KEY_INSPECTOR_FILTER_SKILLS),
-            ),
-        ];
-        let filter_row_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Flex::Direction(FlexDirection::Row)
-            Flex::Wrap(FlexWrap::Wrap)
-            Flex::AlignItems(AlignItems::Center)
-            Space::Gap(Length::Number(4.0))
-            Flex::Shrink(FlexFactor::None)
+    let mut calls_pinned_controls: Vec<NodeId> = Vec::new();
+    let mut calls_dynamic_body: Option<NodeId> = None;
+    let mut calls_scope_opt: Option<Scope> = None;
+    if tab == ChatInspectorTab::Calls {
+        let search_sig: Signal<String> = Signal::new(String::new());
+        let init_trace_filter: ChatTraceFilter = state.get_chat_trace_filter().get_untracked();
+        let init_filter_idx: usize = match init_trace_filter {
+            ChatTraceFilter::All => 0,
+            ChatTraceFilter::Tools => 1,
+            ChatTraceFilter::Mcp => 2,
+            ChatTraceFilter::Skills => 3,
         };
-        let f_row: NodeId = view! {
-            row {
-                style: filter_row_style
+        let filter_idx_sig: Signal<usize> = Signal::new(init_filter_idx);
+        let view_idx_sig: Signal<usize> = Signal::new(0);
+        let filter_options: Vec<String> = vec![
+            t(loc, I18N_KEY_INSPECTOR_FILTER_ALL).to_string(),
+            t(loc, I18N_KEY_INSPECTOR_FILTER_TOOLS).to_string(),
+            t(loc, I18N_KEY_INSPECTOR_FILTER_MCP).to_string(),
+            t(loc, I18N_KEY_INSPECTOR_FILTER_SKILLS).to_string(),
+            t(loc, I18N_KEY_INSPECTOR_FILTER_ERRORS).to_string(),
+        ];
+        let view_options: Vec<String> = vec![
+            t(loc, I18N_KEY_INSPECTOR_VIEW_LIST).to_string(),
+            t(loc, I18N_KEY_INSPECTOR_VIEW_WATERFALL).to_string(),
+        ];
+        let search_bar: NodeId = view! {
+            EuvSearchBar {
+                value: search_sig
+                placeholder: t(loc, I18N_KEY_INSPECTOR_SEARCH_CALLS).to_string()
+                tokens: tokens
             }
         };
-        let mut f_chips: Vec<NodeId> = Vec::with_capacity(4);
-        for (f_kind, f_lbl) in filters.into_iter() {
-            let st_f: AgentClientState = state.clone();
-            let f_chip: NodeId = mount_inspector_mini_chip(
-                None,
-                f_lbl,
-                f_lbl,
-                filter == f_kind,
-                tokens,
-                move |_: &Event| {
-                    st_f.select_chat_trace_filter(f_kind);
-                },
-            );
-            f_chips.push(f_chip);
-        }
-        let ctx_f: Context = Context::current();
-        ctx_f.get_scene().with_write(
-            |tree: &mut SceneTree| {
-                for chip in f_chips {
-                    if let Some(chip_node) = tree.get_node_mut(chip) {
-                        let _: &mut LayoutStyle = chip_node
-                            .get_mut_style()
-                            .get_mut_layout()
-                            .set_width(Length::Auto)
-                            .set_flex_grow(1.0)
-                            .set_flex_shrink(1.0)
-                            .set_flex_basis(Length::Number(0.0))
-                            .set_min_width(Length::Number(0.0));
+        let filter_seg: NodeId = view! {
+            EuvSegmented {
+                options: filter_options
+                selected: filter_idx_sig
+                tokens: tokens
+            }
+        };
+        let view_seg: NodeId = view! {
+            EuvSegmented {
+                options: view_options
+                selected: view_idx_sig
+                tokens: tokens
+            }
+        };
+        let st_exp_hdr: AgentClientState = state.clone();
+        let exp_hdr_lbl: &str = t(loc, I18N_KEY_CHAT_CALL_EXPAND_ALL);
+        let exp_hdr_btn: NodeId = view! {
+            EuvButton {
+                label: exp_hdr_lbl.to_string()
+                tokens: tokens
+                outline()
+                small()
+                on_click: move |_: &Event| {
+                    let merged: Vec<AgentCallRecord> = merge_live_and_persisted_calls(&st_exp_hdr);
+                    let visible_ids: Vec<String> = merged
+                        .iter()
+                        .map(|r: &AgentCallRecord| r.get_id().clone())
+                        .collect();
+                    if visible_ids.is_empty() {
+                        return;
                     }
-                    tree.append_child(f_row, chip);
+                    let all_open: bool = st_exp_hdr
+                        .get_expanded_call_ids()
+                        .try_with_ref_untracked(|set: &BTreeSet<String>| {
+                            visible_ids
+                                .iter()
+                                .all(|cid: &String| set.contains(cid.as_str()))
+                        })
+                        .unwrap_or(false);
+                    st_exp_hdr.set_call_records_expanded_batch(&visible_ids, !all_open);
                 }
-            },
-            (),
-        );
-        Some(f_row)
-    } else {
-        None
-    };
+            }
+        };
+        header_actions.push(exp_hdr_btn);
+        calls_pinned_controls.push(search_bar);
+        calls_pinned_controls.push(filter_seg);
+        calls_pinned_controls.push(view_seg);
+        let st_sync_filter: AgentClientState = state.clone();
+        let trace_filter_sig: Signal<ChatTraceFilter> = state.get_chat_trace_filter();
+        let (sync_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+            let _: Effect = Effect::new(move || {
+                let ext: ChatTraceFilter = trace_filter_sig.get();
+                let mapped: usize = match ext {
+                    ChatTraceFilter::All => 0,
+                    ChatTraceFilter::Tools => 1,
+                    ChatTraceFilter::Mcp => 2,
+                    ChatTraceFilter::Skills => 3,
+                };
+                if filter_idx_sig.get_untracked() != 4 {
+                    let _: bool = filter_idx_sig.set_if_changed(mapped);
+                }
+            });
+            Effect::new(move || {
+                let next_idx: usize = filter_idx_sig.get();
+                let maybe_trace: Option<ChatTraceFilter> = match next_idx {
+                    0 => Some(ChatTraceFilter::All),
+                    1 => Some(ChatTraceFilter::Tools),
+                    2 => Some(ChatTraceFilter::Mcp),
+                    3 => Some(ChatTraceFilter::Skills),
+                    _ => None,
+                };
+                if let Some(tf) = maybe_trace
+                    && st_sync_filter.get_chat_trace_filter().get_untracked() != tf
+                {
+                    st_sync_filter.select_chat_trace_filter(tf);
+                }
+            })
+        });
+        calls_scope_opt = Some(sync_scope);
+        let st_calls_body: AgentClientState = state.clone();
+        let persisted_sig: Signal<Vec<AgentCallRecord>> = state.get_thread_call_records();
+        let streaming_sig: Signal<Vec<AgentCallRecord>> = state.get_streaming_call_records();
+        let build_calls_body = move || -> Vec<NodeId> {
+            let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
+            let lp: ThemePalette = live_tok.get_palette();
+            let b_loc: AppLocale = st_calls_body.active_locale_untracked();
+            persisted_sig.track();
+            streaming_sig.track();
+            let cur_filter: ChatCallsInspectorFilter = match filter_idx_sig.get() {
+                1 => ChatCallsInspectorFilter::Tools,
+                2 => ChatCallsInspectorFilter::Mcp,
+                3 => ChatCallsInspectorFilter::Skills,
+                4 => ChatCallsInspectorFilter::Errors,
+                _ => ChatCallsInspectorFilter::All,
+            };
+            let is_waterfall: bool = view_idx_sig.get() == 1;
+            let q_lower: String = search_sig.get().trim().to_ascii_lowercase();
+            let merged: Vec<AgentCallRecord> = merge_live_and_persisted_calls(&st_calls_body);
+            let filtered: Vec<AgentCallRecord> = merged
+                .into_iter()
+                .filter(|rec: &AgentCallRecord| {
+                    let cat_ok: bool = match cur_filter {
+                        ChatCallsInspectorFilter::All => true,
+                        ChatCallsInspectorFilter::Tools => matches!(
+                            rec.get_category(),
+                            AgentCallCategory::ToolCall | AgentCallCategory::ClientControl
+                        ),
+                        ChatCallsInspectorFilter::Mcp => {
+                            rec.get_category() == AgentCallCategory::McpCall
+                        }
+                        ChatCallsInspectorFilter::Skills => {
+                            rec.get_category() == AgentCallCategory::SkillLoad
+                        }
+                        ChatCallsInspectorFilter::Errors => matches!(
+                            rec.get_status(),
+                            AgentCallStatus::Failed | AgentCallStatus::Cancelled
+                        ),
+                    };
+                    if !cat_ok {
+                        return false;
+                    }
+                    if q_lower.is_empty() {
+                        return true;
+                    }
+                    rec.get_name().to_ascii_lowercase().contains(&q_lower)
+                        || rec
+                            .get_source_label()
+                            .to_ascii_lowercase()
+                            .contains(&q_lower)
+                        || rec
+                            .get_arguments_json()
+                            .to_ascii_lowercase()
+                            .contains(&q_lower)
+                        || rec
+                            .get_output_text()
+                            .to_ascii_lowercase()
+                            .contains(&q_lower)
+                })
+                .collect();
+            if filtered.is_empty() {
+                let b_empty_style: Style = style! {
+                    Text::Size(Length::Number(12.0))
+                    Text::Color(lp.get_muted_foreground())
+                    Text::Overflow(TextOverflow::Wrap)
+                    Space::Padding(Edges::new(4.0, 2.0, 4.0, 2.0))
+                };
+                return vec![view! {
+                    text {
+                        style: b_empty_style
+                        { t(b_loc, I18N_KEY_INSPECTOR_EMPTY_CALLS) }
+                    }
+                }];
+            }
+            if is_waterfall {
+                let total_ms: f32 = filtered
+                    .iter()
+                    .map(|r: &AgentCallRecord| r.get_duration_ms().max(1) as f32)
+                    .sum::<f32>()
+                    .max(1.0);
+                let mut offset_acc: f32 = 0.0;
+                let mut spans: Vec<EuvTraceSpan> = Vec::with_capacity(filtered.len());
+                for rec in filtered.iter() {
+                    let dur_f: f32 = rec.get_duration_ms().max(1) as f32;
+                    let off_frac: f32 = (offset_acc / total_ms).clamp(0.0, 0.95);
+                    let w_frac: f32 = (dur_f / total_ms).clamp(0.05, 1.0 - off_frac);
+                    offset_acc += dur_f;
+                    let (verb, detail): (String, String) =
+                        split_call_verb_and_detail_localized(rec, b_loc);
+                    let span_label: String = if detail.is_empty() {
+                        verb
+                    } else {
+                        format!("{verb}{CHAT_CALL_TARGET_SEP}{detail}")
+                    };
+                    spans.push(EuvTraceSpan::new(
+                        span_label,
+                        rec.get_duration_ms() as f32,
+                        off_frac,
+                        w_frac,
+                        call_status_to_tone(rec.get_status()),
+                    ));
+                }
+                return vec![view! {
+                    EuvTrace {
+                        title: t(b_loc, I18N_KEY_INSPECTOR_WATERFALL_TITLE).to_string()
+                        spans: spans
+                        tokens: live_tok
+                    }
+                }];
+            }
+            let mut cards: Vec<NodeId> = Vec::with_capacity(filtered.len());
+            for rec in filtered.iter().rev() {
+                cards.push(mount_call_record_card(rec, &st_calls_body, live_tok));
+            }
+            cards
+        };
+        let calls_body_style: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Column)
+            Space::Gap(Length::Number(6.0))
+            Flex::Shrink(FlexFactor::None)
+        };
+        calls_dynamic_body = Some(view! {
+            column {
+                style: calls_body_style
+                bind_children: build_calls_body
+            }
+        });
+    }
     let scroll_inner_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Column)
@@ -9978,17 +11596,31 @@ fn mount_chat_inspector_drawer_inner(
             style: scroll_inner_style
         }
     };
-    let max_body_px: f32 = if tab == ChatInspectorTab::Topology {
+    let vp_h_now: f32 = Context::current()
+        .get_viewport_size()
+        .get_untracked()
+        .get_height()
+        .max(480.0);
+    let popover_budget_h: f32 = AgentSafeSync::clamp_f32(vp_h_now * 0.52, 180.0, 460.0) - 8.0;
+    let chrome_reserve_h: f32 = if tab == ChatInspectorTab::Calls {
+        178.0
+    } else {
+        66.0
+    };
+    let base_body_px: f32 = if tab == ChatInspectorTab::Topology {
         if is_compact { 268.0 } else { 336.0 }
     } else if is_compact {
         CHAT_INSPECTOR_MAX_BODY_COMPACT_PX
     } else {
         CHAT_INSPECTOR_MAX_BODY_PX
     };
+    let max_body_px: f32 = base_body_px.min((popover_budget_h - chrome_reserve_h).max(110.0));
     let drawer_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Width::Min(Length::Number(0.0))
         Width::Max(Length::Percent(100.0))
+        Height::Min(Length::Number(0.0))
+        Height::Max(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Column)
         Space::Gap(Length::Number(SPACE_XS))
         Space::Padding(Edges::all(10.0))
@@ -10023,31 +11655,24 @@ fn mount_chat_inspector_drawer_inner(
             }
         }
     };
-    let scroll_node: NodeId = if tab == ChatInspectorTab::Topology {
-        let topo_host_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Flex::Direction(FlexDirection::Column)
-            Layout::Overflow(Overflow::Hidden)
-        };
-        view! {
-            column {
-                style: topo_host_style
-                { scroll_inner }
-            }
-        }
+    let scroll_pad_r: f32 = if tab == ChatInspectorTab::Topology {
+        0.0
     } else {
-        let scroll_box_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Height::Max(Length::Number(max_body_px))
-            Flex::Direction(FlexDirection::Column)
-            Space::Padding(Edges::new(0.0, DESKTOP_SCROLLBAR_GUTTER_PX, 0.0, 0.0))
-            Layout::Overflow(Overflow::Scroll)
-        };
-        view! {
-            scroll {
-                style: scroll_box_style
-                { scroll_inner }
-            }
+        DESKTOP_SCROLLBAR_GUTTER_PX
+    };
+    let scroll_box_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Height::Min(Length::Number(0.0))
+        Height::Max(Length::Number(max_body_px))
+        Flex::Direction(FlexDirection::Column)
+        Flex::Shrink(FlexFactor::One)
+        Space::Padding(Edges::new(0.0, scroll_pad_r, 0.0, 0.0))
+        Layout::Overflow(Overflow::Scroll)
+    };
+    let scroll_node: NodeId = view! {
+        scroll {
+            style: scroll_box_style
+            { scroll_inner }
         }
     };
     let ctx: Context = Context::current();
@@ -10060,17 +11685,61 @@ fn mount_chat_inspector_drawer_inner(
                 tree.append_child(hdr_actions_row, action_node);
             }
             tree.append_child(hdr_actions_row, close_btn);
-            if let Some(f_row) = filter_row_opt {
-                tree.append_child(drawer_node, f_row);
+            for ctrl in calls_pinned_controls {
+                tree.append_child(drawer_node, ctrl);
             }
-            for item in body_items {
-                tree.append_child(scroll_inner, item);
+            if let Some(dyn_body) = calls_dynamic_body {
+                tree.append_child(scroll_inner, dyn_body);
+            } else {
+                for item in body_items {
+                    tree.append_child(scroll_inner, item);
+                }
+            }
+            if let Some(calls_scope) = calls_scope_opt {
+                tree.attach_scope(drawer_node, calls_scope);
             }
             tree.append_child(drawer_node, scroll_node);
         },
         (),
     );
     drawer_node
+}
+
+/// Merges persisted `thread_call_records` and live `streaming_call_records` in chronological order, deduplicating by record ID with live records taking precedence.
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+///
+/// # Returns
+///
+/// - `Vec<AgentCallRecord>` - Deduplicated chronological execution records for the active thread.
+#[must_use]
+fn merge_live_and_persisted_calls(state: &AgentClientState) -> Vec<AgentCallRecord> {
+    let persisted: Vec<AgentCallRecord> = state.get_thread_call_records().get_untracked();
+    let live: Vec<AgentCallRecord> = state.get_streaming_call_records().get_untracked();
+    let mut merged: Vec<AgentCallRecord> = Vec::with_capacity(persisted.len() + live.len());
+    let mut id_to_idx: HashMap<String, usize> =
+        HashMap::with_capacity(persisted.len() + live.len());
+    for rec in persisted.into_iter() {
+        let cid: String = rec.get_id().clone();
+        if let Some(&pos) = id_to_idx.get(&cid) {
+            merged[pos] = rec;
+        } else {
+            let _: Option<usize> = id_to_idx.insert(cid, merged.len());
+            merged.push(rec);
+        }
+    }
+    for rec in live.into_iter() {
+        let cid: String = rec.get_id().clone();
+        if let Some(&pos) = id_to_idx.get(&cid) {
+            merged[pos] = rec;
+        } else {
+            let _: Option<usize> = id_to_idx.insert(cid, merged.len());
+            merged.push(rec);
+        }
+    }
+    merged
 }
 
 /// Mounts a sleek compact `28px` `RADIUS_PILL` indicator badge in the Chat inspector strip showing that messages and tool executions for the active thread are running remotely on a paired PC.
@@ -10632,12 +12301,107 @@ fn mount_composer_plus_menu(
     }
 }
 
-/// Mounts one selectable profile row inside the floating composer model-picker popover.
+/// Formats a context window capacity into a compact localized badge label (`128K ctx`, `1.0M ctx`).
 ///
 /// # Arguments
 ///
-/// - `&ModelProviderProfile` - Configured model profile displayed by this row.
+/// - `AppLocale` - Active UI locale.
+/// - `u32` - Context window capacity in tokens (`0` falls back to [`DEFAULT_MODEL_CONTEXT_WINDOW`]).
+///
+/// # Returns
+///
+/// - `String` - Compact context window badge text.
+#[must_use]
+fn format_picker_ctx_window(loc: AppLocale, window_tokens: u32) -> String {
+    let effective: u32 = if window_tokens > 0 {
+        window_tokens
+    } else {
+        DEFAULT_MODEL_CONTEXT_WINDOW
+    };
+    if effective >= 1_000_000 {
+        let millions: f64 = f64::from(effective) / 1_000_000.0;
+        let formatted: String = format!("{millions:.1}");
+        t_replace(
+            loc,
+            I18N_KEY_MODELS_CTX_M,
+            &[(I18N_PH_VAL, formatted.as_str())],
+        )
+    } else if effective >= 1_000 {
+        let formatted: String = (effective / 1_000).to_string();
+        t_replace(
+            loc,
+            I18N_KEY_MODELS_CTX_K,
+            &[(I18N_PH_VAL, formatted.as_str())],
+        )
+    } else {
+        let formatted: String = effective.to_string();
+        t_replace(
+            loc,
+            I18N_KEY_MODELS_CTX_N,
+            &[(I18N_PH_VAL, formatted.as_str())],
+        )
+    }
+}
+
+/// Mounts a compact categorized section heading with a trailing item count pill inside the floating model picker.
+///
+/// # Arguments
+///
+/// - `String` - Localized section title text.
+/// - `usize` - Matching model count displayed in the trailing pill.
+/// - `ThemeTokens` - Active live design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted category header row handle.
+#[must_use]
+fn mount_model_picker_section_header(title: String, count: usize, tokens: ThemeTokens) -> NodeId {
+    let pal: ThemePalette = tokens.get_palette();
+    let header_row_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Flex::JustifyContent(JustifyContent::SpaceBetween)
+        Space::Gap(Length::Number(SPACE_XS))
+        Space::Padding(Edges::new(6.0, 8.0, 3.0, 8.0))
+        Flex::Shrink(FlexFactor::None)
+    };
+    let header_lbl_style: Style = style! {
+        Text::Size(Length::Number(11.0))
+        Text::Weight(FontWeight::SemiBold)
+        Text::Color(pal.get_muted_foreground())
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Width::Min(Length::Number(0.0))
+        Layout::Overflow(Overflow::Hidden)
+        Text::Overflow(TextOverflow::Ellipsis)
+    };
+    let count_badge: NodeId = view! {
+        EuvBadge {
+            label: count.to_string()
+            tone: EuvTone::Neutral
+            tokens: tokens
+        }
+    };
+    view! {
+        row {
+            style: header_row_style
+            text {
+                style: header_lbl_style
+                { title }
+            }
+            { count_badge }
+        }
+    }
+}
+
+/// Mounts one selectable local profile row inside the floating composer model-picker popover.
+///
+/// # Arguments
+///
+/// - `&ModelProviderProfile` - Configured local model profile displayed by this row.
 /// - `bool` - Whether this profile is currently active.
+/// - `Option<&str>` - Optional trailing badge label (for example `"Ephemeral"` when forwarding to a remote PC).
 /// - `f32` - Row height in logical pixels.
 /// - `AppLocale` - Active UI locale for localized active badge accessibility text.
 /// - `ThemeTokens` - Active live design tokens.
@@ -10650,6 +12414,7 @@ fn mount_composer_plus_menu(
 fn mount_composer_model_picker_row(
     profile: &ModelProviderProfile,
     is_active: bool,
+    trailing_badge: Option<&str>,
     row_h: f32,
     loc: AppLocale,
     tokens: ThemeTokens,
@@ -10708,10 +12473,11 @@ fn mount_composer_model_picker_row(
         raw_name.to_string()
     };
     let wire_lbl: &str = profile.get_wire_api().as_str();
+    let ctx_lbl: String = format_picker_ctx_window(loc, profile.get_context_window());
     let subtitle: String = if raw_model.is_empty() || raw_model == primary_label.as_str() {
-        wire_lbl.to_string()
+        format!("{wire_lbl} · {ctx_lbl}")
     } else {
-        format!("{raw_model} · {wire_lbl}")
+        format!("{raw_model} · {wire_lbl} · {ctx_lbl}")
     };
     let base_a11y: String = if raw_model.is_empty() || raw_model == primary_label.as_str() {
         primary_label.clone()
@@ -10763,27 +12529,63 @@ fn mount_composer_model_picker_row(
         Flex::Shrink(FlexFactor::None)
         Interact::Cursor(CursorIcon::Pointer)
     };
-    let item_node: NodeId = view! {
-        row {
-            style: row_style
-            role: A11yRole::Button
-            a11y_label: row_a11y
-            on_click: move |_: &Event| {
-                on_click();
+    let item_node: NodeId = if let Some(badge_txt) = trailing_badge {
+        let badge_node: NodeId = view! {
+            EuvBadge {
+                label: badge_txt.to_string()
+                tone: if is_active { EuvTone::Primary } else { EuvTone::Neutral }
+                tokens: tokens
             }
-            canvas {
-                style: ic_style
-                painter: paint_ic
-            }
-            column {
-                style: text_col_style
-                text {
-                    style: title_style
-                    { primary_label }
+        };
+        view! {
+            row {
+                style: row_style
+                role: A11yRole::Button
+                a11y_label: row_a11y
+                on_click: move |_: &Event| {
+                    on_click();
                 }
-                text {
-                    style: sub_style
-                    { subtitle }
+                canvas {
+                    style: ic_style
+                    painter: paint_ic
+                }
+                column {
+                    style: text_col_style
+                    text {
+                        style: title_style
+                        { primary_label }
+                    }
+                    text {
+                        style: sub_style
+                        { subtitle }
+                    }
+                }
+                { badge_node }
+            }
+        }
+    } else {
+        view! {
+            row {
+                style: row_style
+                role: A11yRole::Button
+                a11y_label: row_a11y
+                on_click: move |_: &Event| {
+                    on_click();
+                }
+                canvas {
+                    style: ic_style
+                    painter: paint_ic
+                }
+                column {
+                    style: text_col_style
+                    text {
+                        style: title_style
+                        { primary_label }
+                    }
+                    text {
+                        style: sub_style
+                        { subtitle }
+                    }
                 }
             }
         }
@@ -10797,7 +12599,200 @@ fn mount_composer_model_picker_row(
     item_node
 }
 
-/// Mounts the scrollable floating model-picker popover list above the chat composer with active checkmark indicators and a quick Settings footer action.
+/// Mounts one selectable sanitized remote host model row inside the floating composer model-picker popover.
+///
+/// # Arguments
+///
+/// - `&RemoteModelCatalogEntry` - Sanitized remote host model descriptor.
+/// - `bool` - Whether this remote model is currently selected for the active remote thread.
+/// - `f32` - Row height in logical pixels.
+/// - `AppLocale` - Active UI locale for localized host-active badge text.
+/// - `ThemeTokens` - Active live design tokens.
+/// - `Rc<dyn Fn()>` - Click callback binding this remote model to the active thread and dismissing the popover.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted remote model picker row handle.
+#[must_use]
+fn mount_composer_remote_model_picker_row(
+    entry: &RemoteModelCatalogEntry,
+    is_active: bool,
+    row_h: f32,
+    loc: AppLocale,
+    tokens: ThemeTokens,
+    on_click: Rc<dyn Fn()>,
+) -> NodeId {
+    let pal: ThemePalette = tokens.get_palette();
+    let geo: ThemeGeometry = tokens.get_geometry();
+    let active_tint: Color = pal.get_primary().with_alpha(30);
+    let active_surface: Color = ThemeTokens::blend_over(active_tint, pal.get_card());
+    let (row_bg, row_fg, row_hov): (Color, Color, Color) = if is_active {
+        (
+            active_tint,
+            pal.readable_foreground_with(pal.get_primary(), active_surface),
+            pal.get_primary().with_alpha(48),
+        )
+    } else {
+        (
+            COLOR_TRANSPARENT,
+            pal.readable_foreground_with(pal.get_foreground(), pal.get_card()),
+            pal.get_muted(),
+        )
+    };
+    let sub_surface_bg: Color = if is_active {
+        active_surface
+    } else {
+        pal.get_card()
+    };
+    let sub_fg: Color = pal.readable_foreground_with(pal.get_muted_foreground(), sub_surface_bg);
+    let icon_key: &'static str = if is_active {
+        ICON_KEY_CHECK
+    } else {
+        ICON_KEY_MODELS
+    };
+    let ic_style: Style = style! {
+        Width::Size(Length::Number(16.0))
+        Height::Size(Length::Number(16.0))
+        Flex::Shrink(FlexFactor::None)
+        Interact::PointerEvents(PointerEvents::None)
+    };
+    let paint_ic = move |bounds: Rect, dl: &mut DisplayList| {
+        let lp: ThemePalette = UiThemeState::live_tokens_untracked(tokens).get_palette();
+        let fg: Color = if is_active {
+            let live_surf: Color =
+                ThemeTokens::blend_over(lp.get_primary().with_alpha(30), lp.get_card());
+            lp.readable_foreground_with(lp.get_primary(), live_surf)
+        } else {
+            lp.get_muted_foreground()
+        };
+        draw_exquisite_icon_by_key(icon_key, bounds, dl, fg);
+    };
+    let raw_name: &str = entry.get_display_name().trim();
+    let raw_model: &str = entry.get_model_id().trim();
+    let primary_label: String = if raw_name.is_empty() {
+        raw_model.to_string()
+    } else {
+        raw_name.to_string()
+    };
+    let wire_lbl: &str = entry.get_wire_api().as_str();
+    let ctx_lbl: String = format_picker_ctx_window(loc, entry.get_context_window());
+    let subtitle: String = if raw_model.is_empty() || raw_model == primary_label.as_str() {
+        format!("{wire_lbl} · {ctx_lbl}")
+    } else {
+        format!("{raw_model} · {wire_lbl} · {ctx_lbl}")
+    };
+    let row_a11y: String = format!("{primary_label} · {subtitle}");
+    let text_col_style: Style = style! {
+        Flex::Direction(FlexDirection::Column)
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Width::Min(Length::Number(0.0))
+        Space::Gap(Length::Number(1.0))
+        Layout::Overflow(Overflow::Hidden)
+        Interact::PointerEvents(PointerEvents::None)
+    };
+    let title_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Text::Size(Length::Number(13.0))
+        Text::Weight(if is_active { FontWeight::SemiBold } else { FontWeight::Medium })
+        Text::Color(row_fg)
+        Layout::Overflow(Overflow::Hidden)
+        Text::Overflow(TextOverflow::Ellipsis)
+        Interact::PointerEvents(PointerEvents::None)
+    };
+    let sub_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Text::Size(Length::Number(11.0))
+        Text::Weight(FontWeight::Normal)
+        Text::Color(sub_fg)
+        Layout::Overflow(Overflow::Hidden)
+        Text::Overflow(TextOverflow::Ellipsis)
+        Interact::PointerEvents(PointerEvents::None)
+    };
+    let row_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Height::Size(Length::Number(row_h))
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Space::Gap(Length::Number(10.0))
+        Space::Padding(Edges::new(4.0, 10.0, 4.0, 10.0))
+        Paint::Background(if is_active { row_bg } else { COLOR_TRANSPARENT })
+        Paint::Radius(Length::Number(geo.get_radius_sm()))
+        Layout::Overflow(Overflow::Hidden)
+        Flex::Shrink(FlexFactor::None)
+        Interact::Cursor(CursorIcon::Pointer)
+    };
+    let item_node: NodeId = if entry.get_is_active() {
+        let host_badge: NodeId = view! {
+            EuvBadge {
+                label: t(loc, I18N_KEY_MODEL_PICKER_BADGE_HOST_ACTIVE).to_string()
+                tone: if is_active { EuvTone::Primary } else { EuvTone::Neutral }
+                tokens: tokens
+            }
+        };
+        view! {
+            row {
+                style: row_style
+                role: A11yRole::Button
+                a11y_label: row_a11y
+                on_click: move |_: &Event| {
+                    on_click();
+                }
+                canvas {
+                    style: ic_style
+                    painter: paint_ic
+                }
+                column {
+                    style: text_col_style
+                    text {
+                        style: title_style
+                        { primary_label }
+                    }
+                    text {
+                        style: sub_style
+                        { subtitle }
+                    }
+                }
+                { host_badge }
+            }
+        }
+    } else {
+        view! {
+            row {
+                style: row_style
+                role: A11yRole::Button
+                a11y_label: row_a11y
+                on_click: move |_: &Event| {
+                    on_click();
+                }
+                canvas {
+                    style: ic_style
+                    painter: paint_ic
+                }
+                column {
+                    style: text_col_style
+                    text {
+                        style: title_style
+                        { primary_label }
+                    }
+                    text {
+                        style: sub_style
+                        { subtitle }
+                    }
+                }
+            }
+        }
+    };
+    let hov_paint: PaintStyle = style! {
+        Paint::Background(row_hov)
+        Paint::Radius(Length::Number(geo.get_radius_sm()))
+    }
+    .get_paint();
+    attach_chat_hover_paint(item_node, hov_paint);
+    item_node
+}
+
+/// Mounts the scrollable floating model-picker popover list above the chat composer with instant search, categorized Remote vs Local Ephemeral Forward sections, refresh sync controls, and a privacy assurance footer.
 ///
 /// # Arguments
 ///
@@ -10819,12 +12814,10 @@ fn mount_composer_model_picker_menu(
     let pal: ThemePalette = tokens.get_palette();
     let geo: ThemeGeometry = tokens.get_geometry();
     let loc: AppLocale = state.active_locale_untracked();
-    let store: ModelConfigStore = state.get_model_store().get_untracked();
-    let thread_active_id: String = state.get_active_thread_model_profile_id().get_untracked();
-    let active_id: &str = if !thread_active_id.is_empty() {
-        thread_active_id.as_str()
-    } else {
-        store.get_active_profile_id().as_str()
+    let active_target: ThreadExecutionTarget = state.get_active_thread_target().get_untracked();
+    let remote_peer_opt: Option<(String, String)> = match active_target {
+        ThreadExecutionTarget::RemotePc { pc_id, pc_name } => Some((pc_id, pc_name)),
+        ThreadExecutionTarget::Local => None,
     };
     let row_h: f32 = if is_compact {
         CHAT_MODEL_PICKER_ROW_MOBILE_PX
@@ -10841,40 +12834,399 @@ fn mount_composer_model_picker_menu(
     } else {
         CHAT_PLUS_MENU_ROW_DESKTOP_PX
     };
-    let mut rows: Vec<NodeId> = Vec::with_capacity(store.get_profiles().len().max(1));
-    if store.get_profiles().is_empty() {
+    let border_w: f32 = geo.get_border_width();
+    let divider_h: f32 = border_w.max(1.0);
+    let extra_privacy_h: f32 = if remote_peer_opt.is_some() {
+        CHAT_MODEL_PICKER_PRIVACY_RESERVE_PX
+    } else {
+        0.0
+    };
+    let footer_reserve_h: f32 = border_w * 2.0
+        + divider_h * 2.0
+        + footer_row_h
+        + CHAT_MODEL_PICKER_HEADER_RESERVE_PX
+        + extra_privacy_h
+        + 8.0;
+    let list_max_h: f32 = (cap_h - footer_reserve_h).max(110.0);
+    let search_sig: Signal<String> = state.get_model_picker_search_query();
+    let search_input_style: Style = style! {
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Width::Min(Length::Number(0.0))
+    };
+    let search_input: NodeId = view! {
+        EuvInput {
+            value: search_sig
+            placeholder: t(loc, I18N_KEY_MODEL_PICKER_SEARCH_PLACEHOLDER).to_string()
+            tokens: tokens
+            style: search_input_style
+        }
+    };
+    let header_bar_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Space::Gap(Length::Number(SPACE_XS))
+        Space::Padding(Edges::new(6.0, 8.0, 6.0, 8.0))
+        Flex::Shrink(FlexFactor::None)
+    };
+    let top_header: NodeId = if let Some((ref pc_id, _)) = remote_peer_opt {
+        let st_refresh: AgentClientState = state.clone();
+        let refresh_pc_id: String = pc_id.clone();
+        let refresh_btn_style: Style = style! {
+            Width::Size(Length::FitContent)
+            Flex::Shrink(FlexFactor::None)
+        };
+        let refresh_btn: NodeId = view! {
+            EuvButton {
+                label: t(loc, I18N_KEY_MODEL_PICKER_REFRESH).to_string()
+                tokens: tokens
+                outline()
+                small()
+                style: refresh_btn_style
+                on_click: move |_: &Event| {
+                    st_refresh.refresh_remote_models_for_peer(&refresh_pc_id, true);
+                }
+            }
+        };
+        let loading_sig: Signal<bool> = state.get_remote_model_catalog_loading();
+        let err_sig: Signal<String> = state.get_remote_model_catalog_error();
+        let entries_sig: Signal<Vec<RemoteModelCatalogEntry>> =
+            state.get_remote_model_catalog_entries();
+        let build_sync_pill = move || -> Vec<NodeId> {
+            let is_loading: bool = loading_sig.get();
+            let err_text: String = err_sig.get();
+            let has_entries: bool = !entries_sig.with_ref(Vec::is_empty);
+            let (pill_label, pill_tone): (String, EuvTone) = if is_loading {
+                (
+                    t(loc, I18N_KEY_MODEL_PICKER_SYNCING).to_string(),
+                    EuvTone::Neutral,
+                )
+            } else if !err_text.trim().is_empty() {
+                (
+                    t(loc, I18N_KEY_CHAT_REMOTE_OFFLINE).to_string(),
+                    EuvTone::Destructive,
+                )
+            } else if has_entries {
+                (
+                    t(loc, I18N_KEY_MODEL_PICKER_SYNCED).to_string(),
+                    EuvTone::Primary,
+                )
+            } else {
+                return Vec::new();
+            };
+            vec![view! {
+                EuvBadge {
+                    label: pill_label
+                    tone: pill_tone
+                    tokens: tokens
+                }
+            }]
+        };
+        let sync_pill_host_style: Style = style! {
+            Flex::Direction(FlexDirection::Row)
+            Flex::AlignItems(AlignItems::Center)
+            Flex::Shrink(FlexFactor::None)
+        };
+        view! {
+            row {
+                style: header_bar_style
+                { search_input }
+                { refresh_btn }
+                row {
+                    style: sync_pill_host_style
+                    bind_children: build_sync_pill
+                }
+            }
+        }
+    } else {
+        view! {
+            row {
+                style: header_bar_style
+                { search_input }
+            }
+        }
+    };
+    let st_list: AgentClientState = state.clone();
+    let remote_peer_for_list: Option<(String, String)> = remote_peer_opt.clone();
+    let build_picker_rows = move || -> Vec<NodeId> {
+        let query_raw: String = search_sig.get();
+        let query: String = query_raw.trim().to_ascii_lowercase();
+        let store: ModelConfigStore = st_list.get_model_store().get();
+        let thread_active_id: String = st_list.get_active_thread_model_profile_id().get();
+        let active_local_id: &str = if !thread_active_id.is_empty() {
+            thread_active_id.as_str()
+        } else {
+            store.get_active_profile_id().as_str()
+        };
         let empty_st: Style = style! {
             Width::Size(Length::Percent(100.0))
-            Space::Padding(Edges::new(10.0, 12.0, 10.0, 12.0))
+            Space::Padding(Edges::new(8.0, 10.0, 8.0, 10.0))
             Text::Size(Length::Number(12.0))
             Text::Color(pal.get_muted_foreground())
-            Layout::Overflow(Overflow::Hidden)
-            Text::Overflow(TextOverflow::Ellipsis)
         };
-        rows.push(view! {
-            text {
-                style: empty_st
-                { t(loc, I18N_KEY_MODELS_EMPTY_TITLE) }
-            }
-        });
-    } else {
-        for profile in store.get_profiles().iter() {
-            let is_active: bool = profile.get_id().as_str() == active_id;
-            let pid: String = profile.get_id().clone();
-            let st_pick: AgentClientState = state.clone();
-            rows.push(mount_composer_model_picker_row(
-                profile,
-                is_active,
-                row_h,
+        let filtered_local: Vec<&ModelProviderProfile> = store
+            .get_profiles()
+            .iter()
+            .filter(|p: &&ModelProviderProfile| {
+                query.is_empty()
+                    || p.get_name().to_ascii_lowercase().contains(&query)
+                    || p.get_model_id().to_ascii_lowercase().contains(&query)
+                    || p.get_id().to_ascii_lowercase().contains(&query)
+                    || p.get_wire_api()
+                        .as_str()
+                        .to_ascii_lowercase()
+                        .contains(&query)
+            })
+            .collect();
+        if let Some((ref pc_id, ref pc_name)) = remote_peer_for_list {
+            let model_source: ThreadModelSource = st_list.get_active_thread_model_source().get();
+            let remote_entries: Vec<RemoteModelCatalogEntry> =
+                st_list.get_remote_model_catalog_entries().get();
+            let is_loading: bool = st_list.get_remote_model_catalog_loading().get();
+            let filtered_remote: Vec<&RemoteModelCatalogEntry> = remote_entries
+                .iter()
+                .filter(|e: &&RemoteModelCatalogEntry| {
+                    query.is_empty()
+                        || e.get_display_name().to_ascii_lowercase().contains(&query)
+                        || e.get_model_id().to_ascii_lowercase().contains(&query)
+                        || e.get_profile_id().to_ascii_lowercase().contains(&query)
+                        || e.get_wire_api()
+                            .as_str()
+                            .to_ascii_lowercase()
+                            .contains(&query)
+                })
+                .collect();
+            let mut rows: Vec<NodeId> =
+                Vec::with_capacity(filtered_remote.len() + filtered_local.len() + 4);
+            let remote_cat_title: String = t_replace(
                 loc,
+                I18N_KEY_MODEL_PICKER_CAT_REMOTE,
+                &[(I18N_PH_NAME, pc_name.as_str())],
+            );
+            rows.push(mount_model_picker_section_header(
+                remote_cat_title,
+                filtered_remote.len(),
                 tokens,
-                Rc::new(move || {
-                    let _: bool = picker_open_sig.set_if_changed(false);
-                    let _: bool = st_pick.select_thread_model_profile(&pid);
-                }),
             ));
+            if remote_entries.is_empty() && !is_loading {
+                let empty_box_style: Style = style! {
+                    Width::Size(Length::Percent(100.0))
+                    Flex::Direction(FlexDirection::Column)
+                    Flex::AlignItems(AlignItems::Start)
+                    Space::Gap(Length::Number(SPACE_XS))
+                    Space::Padding(Edges::new(8.0, 10.0, 8.0, 10.0))
+                    Paint::Background(pal.get_muted().with_alpha(90))
+                    Paint::Radius(Length::Number(geo.get_radius_sm()))
+                    Flex::Shrink(FlexFactor::None)
+                };
+                let st_retry: AgentClientState = st_list.clone();
+                let retry_pc: String = pc_id.clone();
+                let retry_btn: NodeId = view! {
+                    EuvButton {
+                        label: t(loc, I18N_KEY_MODEL_PICKER_REFRESH).to_string()
+                        tokens: tokens
+                        outline()
+                        small()
+                        on_click: move |_: &Event| {
+                            st_retry.refresh_remote_models_for_peer(&retry_pc, true);
+                        }
+                    }
+                };
+                rows.push(view! {
+                    column {
+                        style: empty_box_style
+                        text {
+                            style: empty_st
+                            { t(loc, I18N_KEY_MODEL_PICKER_REMOTE_EMPTY) }
+                        }
+                        { retry_btn }
+                    }
+                });
+            } else if filtered_remote.is_empty() && !is_loading {
+                rows.push(view! {
+                    text {
+                        style: empty_st
+                        { t(loc, I18N_KEY_MODEL_PICKER_NO_MATCH) }
+                    }
+                });
+            } else {
+                for entry in filtered_remote.into_iter() {
+                    let is_selected_remote: bool = match &model_source {
+                        ThreadModelSource::Remote {
+                            pc_id: src_pc,
+                            profile_id,
+                        } if src_pc.as_str() == pc_id.as_str() => {
+                            if profile_id.trim().is_empty() {
+                                entry.get_is_active()
+                            } else {
+                                entry.get_profile_id().as_str() == profile_id.as_str()
+                            }
+                        }
+                        _ => false,
+                    };
+                    let target_pc: String = pc_id.clone();
+                    let target_pid: String = entry.get_profile_id().clone();
+                    let st_pick_remote: AgentClientState = st_list.clone();
+                    rows.push(mount_composer_remote_model_picker_row(
+                        entry,
+                        is_selected_remote,
+                        row_h,
+                        loc,
+                        tokens,
+                        Rc::new(move || {
+                            let _: bool = picker_open_sig.set_if_changed(false);
+                            let _: bool =
+                                st_pick_remote.select_thread_remote_model(&target_pc, &target_pid);
+                        }),
+                    ));
+                }
+            }
+            let local_cat_title: String =
+                t(loc, I18N_KEY_MODEL_PICKER_CAT_LOCAL_EPHEMERAL).to_string();
+            rows.push(mount_model_picker_section_header(
+                local_cat_title,
+                filtered_local.len(),
+                tokens,
+            ));
+            if store.get_profiles().is_empty() {
+                rows.push(view! {
+                    text {
+                        style: empty_st
+                        { t(loc, I18N_KEY_MODELS_EMPTY_TITLE) }
+                    }
+                });
+            } else if filtered_local.is_empty() {
+                rows.push(view! {
+                    text {
+                        style: empty_st
+                        { t(loc, I18N_KEY_MODEL_PICKER_NO_MATCH) }
+                    }
+                });
+            } else {
+                let is_local_source: bool = matches!(model_source, ThreadModelSource::Local);
+                let ephemeral_badge: &str = t(loc, I18N_KEY_MODEL_PICKER_BADGE_EPHEMERAL);
+                for profile in filtered_local.into_iter() {
+                    let is_active: bool =
+                        is_local_source && profile.get_id().as_str() == active_local_id;
+                    let pid: String = profile.get_id().clone();
+                    let st_pick: AgentClientState = st_list.clone();
+                    rows.push(mount_composer_model_picker_row(
+                        profile,
+                        is_active,
+                        Some(ephemeral_badge),
+                        row_h,
+                        loc,
+                        tokens,
+                        Rc::new(move || {
+                            let _: bool = picker_open_sig.set_if_changed(false);
+                            let _: bool = st_pick.select_thread_model_profile(&pid);
+                        }),
+                    ));
+                }
+            }
+            return rows;
         }
-    }
+        let mut rows: Vec<NodeId> = Vec::with_capacity(filtered_local.len().max(1));
+        if store.get_profiles().is_empty() {
+            rows.push(view! {
+                text {
+                    style: empty_st
+                    { t(loc, I18N_KEY_MODELS_EMPTY_TITLE) }
+                }
+            });
+        } else if filtered_local.is_empty() {
+            rows.push(view! {
+                text {
+                    style: empty_st
+                    { t(loc, I18N_KEY_MODEL_PICKER_NO_MATCH) }
+                }
+            });
+        } else {
+            for profile in filtered_local.into_iter() {
+                let is_active: bool = profile.get_id().as_str() == active_local_id;
+                let pid: String = profile.get_id().clone();
+                let st_pick: AgentClientState = st_list.clone();
+                rows.push(mount_composer_model_picker_row(
+                    profile,
+                    is_active,
+                    None,
+                    row_h,
+                    loc,
+                    tokens,
+                    Rc::new(move || {
+                        let _: bool = picker_open_sig.set_if_changed(false);
+                        let _: bool = st_pick.select_thread_model_profile(&pid);
+                    }),
+                ));
+            }
+        }
+        rows
+    };
+    let st_privacy: AgentClientState = state.clone();
+    let is_remote_picker: bool = remote_peer_opt.is_some();
+    let build_privacy_footer = move || -> Vec<NodeId> {
+        if !is_remote_picker {
+            return Vec::new();
+        }
+        let source: ThreadModelSource = st_privacy.get_active_thread_model_source().get();
+        let active_lease: Option<(String, String)> = st_privacy.get_active_ephemeral_lease().get();
+        if !matches!(source, ThreadModelSource::Local) && active_lease.is_none() {
+            return Vec::new();
+        }
+        let note_bg: Color =
+            ThemeTokens::blend_over(pal.get_primary().with_alpha(20), pal.get_card());
+        let note_fg: Color = pal.readable_foreground_with(pal.get_foreground(), note_bg);
+        let strip_style: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Column)
+            Space::Gap(Length::Number(SPACE_XS))
+            Space::Padding(Edges::new(6.0, 8.0, 6.0, 8.0))
+            Paint::Background(note_bg)
+            Paint::Border(Border::new(border_w, pal.get_primary().with_alpha(80)))
+            Paint::Radius(Length::Number(geo.get_radius_sm()))
+            Flex::Shrink(FlexFactor::None)
+        };
+        let note_txt_style: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Text::Size(Length::Number(11.0))
+            Text::Color(note_fg)
+        };
+        if active_lease.is_some() {
+            let st_revoke: AgentClientState = st_privacy.clone();
+            let revoke_btn: NodeId = view! {
+                EuvButton {
+                    label: t(loc, I18N_KEY_MODEL_PICKER_REVOKE_LEASE).to_string()
+                    tokens: tokens
+                    destructive()
+                    small()
+                    on_click: move |_: &Event| {
+                        st_revoke.revoke_active_ephemeral_lease();
+                    }
+                }
+            };
+            vec![view! {
+                column {
+                    style: strip_style
+                    text {
+                        style: note_txt_style
+                        { t(loc, I18N_KEY_MODEL_PICKER_PRIVACY_NOTE) }
+                    }
+                    { revoke_btn }
+                }
+            }]
+        } else {
+            vec![view! {
+                column {
+                    style: strip_style
+                    text {
+                        style: note_txt_style
+                        { t(loc, I18N_KEY_MODEL_PICKER_PRIVACY_NOTE) }
+                    }
+                }
+            }]
+        }
+    };
     let st_add: AgentClientState = state.clone();
     let add_row: NodeId = mount_composer_plus_menu_row(
         ICON_KEY_PLUS,
@@ -10888,10 +13240,6 @@ fn mount_composer_model_picker_menu(
             st_add.open_models_settings();
         }),
     );
-    let border_w: f32 = geo.get_border_width();
-    let divider_h: f32 = border_w.max(1.0);
-    let footer_reserve_h: f32 = border_w * 2.0 + divider_h + footer_row_h + 6.0;
-    let list_max_h: f32 = (cap_h - footer_reserve_h).max(80.0);
     let tray_style: Style = style! {
         Width::Size(if is_compact {
             Length::Percent(100.0)
@@ -10933,12 +13281,19 @@ fn mount_composer_model_picker_menu(
     let footer_wrap_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Column)
-        Space::Padding(Edges::new(2.0, 4.0, 4.0, 4.0))
+        Space::Gap(Length::Number(4.0))
+        Space::Padding(Edges::new(4.0, 6.0, 4.0, 6.0))
+        Flex::Shrink(FlexFactor::None)
+    };
+    let privacy_host_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
         Flex::Shrink(FlexFactor::None)
     };
     let scroll_list: NodeId = view! {
         scroll {
             style: list_scroll_style
+            bind_children: build_picker_rows
         }
     };
     let tray: NodeId = view! {
@@ -10946,26 +13301,24 @@ fn mount_composer_model_picker_menu(
             style: tray_style
             role: A11yRole::Menu
             a11y_label: t(loc, I18N_KEY_MODELS_TITLE).to_string()
+            { top_header }
+            view {
+                style: divider_style
+            }
             { scroll_list }
             view {
                 style: divider_style
             }
             column {
                 style: footer_wrap_style
+                column {
+                    style: privacy_host_style
+                    bind_children: build_privacy_footer
+                }
                 { add_row }
             }
         }
     };
-    let ctx: Context = Context::current();
-    ctx.get_scene().with_write(
-        |tree: &mut SceneTree| {
-            for row_node in rows {
-                tree.append_child(scroll_list, row_node);
-            }
-            tree.set_scroll_offset(scroll_list, Point::new(0.0, 0.0));
-        },
-        (),
-    );
     tray
 }
 
@@ -11119,6 +13472,7 @@ fn compute_streaming_slot_structure(
                 (r.get_id().as_str(), (r.get_status(), stable_ms))
             })
             .collect();
+        let mut seen_call_ids: BTreeSet<&str> = BTreeSet::new();
         for (idx, seg) in timeline.iter().enumerate() {
             match seg {
                 ChatTimelineSegment::Text { markdown } => {
@@ -11133,6 +13487,7 @@ fn compute_streaming_slot_structure(
                 }
                 ChatTimelineSegment::Call { call_id } => {
                     if show_calls {
+                        let _: bool = seen_call_ids.insert(call_id.as_str());
                         let st_tag: String = call_status_map
                             .get(call_id.as_str())
                             .map(|(st, ms): &(AgentCallStatus, u64)| {
@@ -11153,6 +13508,9 @@ fn compute_streaming_slot_structure(
         }
         if show_calls {
             for rec in live_calls.iter() {
+                if !seen_call_ids.insert(rec.get_id().as_str()) {
+                    continue;
+                }
                 let stable_ms: u64 = if rec.get_status() == AgentCallStatus::Running {
                     0
                 } else {
@@ -11248,7 +13606,6 @@ pub(crate) fn render_chat_panel(
     let active_target_sig: Signal<ThreadExecutionTarget> = state.get_active_thread_target();
     let paired_pcs_sig: Signal<Vec<PairedPcProfile>> = state.get_paired_pcs();
     let inspector_tab_sig: Signal<Option<ChatInspectorTab>> = state.get_chat_inspector_tab();
-    let trace_filter_sig: Signal<ChatTraceFilter> = state.get_chat_trace_filter();
     let streaming_sig: Signal<bool> = state.get_composer_streaming();
     let stream_content_sig: Signal<String> = state.get_streaming_msg_content();
     let stream_reasoning_sig: Signal<String> = state.get_streaming_reasoning_content();
@@ -11285,7 +13642,7 @@ pub(crate) fn render_chat_panel(
         Layout::Display(Display::Flex)
         Layout::Overflow(Overflow::Hidden)
         Paint::Opacity(Opacity::Number(1.0))
-        Interact::PointerEvents(PointerEvents::None)
+        Interact::PointerEvents(PointerEvents::Auto)
     };
     let fs_parking_host: NodeId = view! {
         view {
@@ -11690,17 +14047,24 @@ pub(crate) fn render_chat_panel(
         let paired_pcs_snap: Vec<PairedPcProfile> = paired_pcs_sig.get();
         let peer_health_snap: BTreeMap<String, bool> = st_remote_bar.get_remote_peer_health().get();
         let reconn_set_snap: BTreeSet<String> = st_remote_bar.get_reconnecting_remote_pcs().get();
+        let model_source_snap: ThreadModelSource =
+            st_remote_bar.get_active_thread_model_source().get();
+        let remote_entries_snap: Vec<RemoteModelCatalogEntry> =
+            st_remote_bar.get_remote_model_catalog_entries().get();
+        let _local_store_snap: ModelConfigStore = st_remote_bar.get_model_store().get();
+        let _local_tid_model: String = st_remote_bar.get_active_thread_model_profile_id().get();
         let is_reconnecting: bool = reconn_set_snap.contains(pc_id.as_str());
         let is_offline: bool = peer_health_snap.get(pc_id.as_str()).copied() == Some(false);
         let cur_loc: AppLocale = locale_sig.get();
         let lp: ThemePalette = live_tok.get_palette();
         let lg: ThemeGeometry = live_tok.get_geometry();
-        let remote_model: String = paired_pcs_snap
-            .iter()
-            .find(|p: &&PairedPcProfile| p.get_id().as_str() == pc_id.as_str())
-            .map(|p: &PairedPcProfile| p.get_model_label().clone())
-            .filter(|m: &String| !m.trim().is_empty())
-            .unwrap_or_default();
+        let remote_model: String = st_remote_bar.format_remote_thread_model_label(
+            pc_id.as_str(),
+            cur_loc,
+            &model_source_snap,
+            &remote_entries_snap,
+            &paired_pcs_snap,
+        );
         let prefix_lbl: &str = t(cur_loc, I18N_KEY_CHAT_REMOTE_BAR_PREFIX);
         let isolated_lbl: &str = t(cur_loc, I18N_KEY_CHAT_REMOTE_BAR_ISOLATED);
         let return_lbl: String = t(cur_loc, I18N_KEY_CHAT_REMOTE_RETURN_LOCAL).to_string();
@@ -11915,16 +14279,7 @@ pub(crate) fn render_chat_panel(
                     AgentCallTopologyGraph::default(),
                 )
             }
-            ChatInspectorTab::Calls => {
-                let _filter: ChatTraceFilter = trace_filter_sig.get();
-                let _persisted_len: usize = call_records_sig
-                    .with(|recs: &Vec<AgentCallRecord>| recs.len())
-                    .unwrap_or(0);
-                let _live_len: usize = stream_calls_sig
-                    .with(|recs: &Vec<AgentCallRecord>| recs.len())
-                    .unwrap_or(0);
-                (Vec::new(), Vec::new(), AgentCallTopologyGraph::default())
-            }
+            ChatInspectorTab::Calls => (Vec::new(), Vec::new(), AgentCallTopologyGraph::default()),
             ChatInspectorTab::Charter => {
                 let _charter: TaskCharter = charter_sig.get();
                 let _metrics: CoordinationMetrics = coord_metrics_sig.get();
@@ -11958,10 +14313,12 @@ pub(crate) fn render_chat_panel(
         );
         let pop_card_style: Style = style! {
             Width::Size(Length::Percent(100.0))
+            Height::Min(Length::Number(0.0))
+            Height::Max(Length::Percent(100.0))
             Flex::Direction(FlexDirection::Column)
             Paint::Background(COLOR_TRANSPARENT)
             Paint::Radius(Length::Number(lg.get_radius_lg()))
-            Flex::Shrink(FlexFactor::None)
+            Flex::Shrink(FlexFactor::One)
         };
         let pop_card: NodeId = view! {
             column {
@@ -11980,7 +14337,7 @@ pub(crate) fn render_chat_panel(
         Height::Max(Length::Number(init_popover_max_h))
         Flex::Direction(FlexDirection::Column)
         Space::Padding(Edges::new(0.0, init_lane_pad, 4.0, init_lane_pad))
-        Layout::Overflow(Overflow::Scroll)
+        Layout::Overflow(Overflow::Hidden)
         Interact::StopScroll(Toggle::On)
         Flex::Shrink(FlexFactor::None)
         if init_popover_open { Layout::Display(Display::Flex) } else { Layout::Display(Display::None) }
@@ -11988,7 +14345,7 @@ pub(crate) fn render_chat_panel(
     };
     let chat_init_loc: AppLocale = state.active_locale_untracked();
     let inspector_popover_host: NodeId = view! {
-        scroll {
+        column {
             style: inspector_popover_style
             role: A11yRole::Group
             a11y_label: t(chat_init_loc, I18N_KEY_CHAT_A11Y_DETACHED_POPOVER).to_string()
@@ -12361,6 +14718,7 @@ pub(crate) fn render_chat_panel(
                                             mount_streaming_openui_host(
                                                 seg_content_sig,
                                                 true,
+                                                Some(fs_parking_host),
                                                 &st_live_copy,
                                                 live_tok,
                                             );
@@ -12402,6 +14760,7 @@ pub(crate) fn render_chat_panel(
                                         nodes.push(mount_timeline_continuation_bubble_reactive(
                                             seg_content_sig,
                                             seg_streaming_sig,
+                                            Some(fs_parking_host),
                                             &st_live_copy,
                                             live_tok,
                                         ));
@@ -12569,20 +14928,19 @@ pub(crate) fn render_chat_panel(
             }
         }
         let rendered_any_calls: bool = show_calls && !live_calls.is_empty();
-        let has_stream_text: bool = !SwarmBoardEngine::strip_sentinel_markers_streaming(
-            stream_content_sig.get_untracked().as_str(),
-        )
-        .trim()
-        .is_empty();
+        let has_stream_text: bool =
+            !sanitize_chat_message_for_display(stream_content_sig.get_untracked().as_str(), true)
+                .trim()
+                .is_empty();
         if has_stream_text {
-            let clean_stream_sig: Signal<String> =
-                Signal::new(SwarmBoardEngine::strip_sentinel_markers_streaming(
-                    stream_content_sig.get_untracked().as_str(),
-                ));
+            let clean_stream_sig: Signal<String> = Signal::new(sanitize_chat_message_for_display(
+                stream_content_sig.get_untracked().as_str(),
+                true,
+            ));
             let (clean_stream_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
                 Effect::new(move || {
                     let next_clean: String = stream_content_sig.with_ref(|raw: &String| {
-                        SwarmBoardEngine::strip_sentinel_markers_streaming(raw.as_str())
+                        sanitize_chat_message_for_display(raw.as_str(), true)
                     });
                     let _: bool = clean_stream_sig.set_if_changed(next_clean);
                 })
@@ -13174,7 +15532,7 @@ pub(crate) fn render_chat_panel(
             return Vec::new();
         }
         let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
-        let _store: ModelConfigStore = store_sig.get();
+        let _active_target: ThreadExecutionTarget = active_target_sig.get();
         let _loc: AppLocale = locale_sig.get();
         let menu_node: NodeId = mount_composer_model_picker_menu(
             &st_model_picker,
@@ -14299,6 +16657,11 @@ pub(crate) fn render_chat_panel(
         let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let _store: ModelConfigStore = store_sig.get();
         let _thread_model_id: String = st_composer.get_active_thread_model_profile_id().get();
+        let _target_snap: ThreadExecutionTarget = active_target_sig.get();
+        let _source_snap: ThreadModelSource = st_composer.get_active_thread_model_source().get();
+        let _remote_entries: Vec<RemoteModelCatalogEntry> =
+            st_composer.get_remote_model_catalog_entries().get();
+        let _paired_pcs: Vec<PairedPcProfile> = paired_pcs_sig.get();
         let labels: Vec<String> = st_composer.composer_model_labels();
         let init_idx: usize =
             st_composer.get_selected_model_idx().get_untracked() % labels.len().max(1);
@@ -14475,8 +16838,11 @@ pub(crate) fn render_chat_panel(
         if let Some(pill_id) = pill_opt {
             let st_pill: AgentClientState = st_composer.clone();
             ctx_comp.on_click(pill_id, move |_: &Event| {
+                let target_now: ThreadExecutionTarget =
+                    st_pill.get_active_thread_target().get_untracked();
+                let is_remote_now: bool = target_now.is_remote();
                 let live_store: ModelConfigStore = st_pill.get_model_store().get_untracked();
-                if live_store.get_profiles().is_empty() {
+                if !is_remote_now && live_store.get_profiles().is_empty() {
                     let _: bool = plus_menu_open_sig.set_if_changed(false);
                     let _: bool = model_picker_open_sig.set_if_changed(false);
                     st_pill.open_models_settings();
@@ -14485,6 +16851,12 @@ pub(crate) fn render_chat_panel(
                     if next_open {
                         let _: bool = plus_menu_open_sig.set_if_changed(false);
                         let _: bool = slash_dismissed_sig.set_if_changed(true);
+                        let _: bool = st_pill
+                            .get_model_picker_search_query()
+                            .set_if_changed(String::new());
+                        if let ThreadExecutionTarget::RemotePc { ref pc_id, .. } = target_now {
+                            st_pill.refresh_remote_models_for_peer(pc_id.as_str(), false);
+                        }
                     }
                     let _: bool = model_picker_open_sig.set_if_changed(next_open);
                 }
@@ -17028,11 +19400,16 @@ pub(crate) fn render_topology_fullscreen_modal(
     let init_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let lp: ThemePalette = init_tok.get_palette();
     let lg: ThemeGeometry = init_tok.get_geometry();
+    let is_open_sig: Signal<bool> = state.get_topology_fullscreen_open();
     let locale_sig: Signal<AppLocale> = state.get_active_locale();
     let selected_topo_sig: Signal<Option<String>> = state.get_selected_topology_node_id();
     let st_memo: AgentClientState = state.clone();
-    let graph_memo: Memo<AgentCallTopologyGraph> =
-        Memo::new(move || build_session_call_topology_for_state(&st_memo));
+    let graph_memo: Memo<AgentCallTopologyGraph> = Memo::new(move || {
+        if !is_open_sig.get() {
+            return AgentCallTopologyGraph::default();
+        }
+        build_session_call_topology_for_state(&st_memo)
+    });
     let initial_graph: AgentCallTopologyGraph = ReactiveRuntime::untracked(|| graph_memo.get());
     let title_host_style: Style = style! {
         Flex::Direction(FlexDirection::Row)
@@ -17043,6 +19420,9 @@ pub(crate) fn render_topology_fullscreen_modal(
         Layout::Overflow(Overflow::Hidden)
     };
     let build_title = move || -> Vec<NodeId> {
+        if !is_open_sig.get() {
+            return Vec::new();
+        }
         let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let loc: AppLocale = locale_sig.get();
         let title_str: &str = t(loc, I18N_KEY_CHAT_TOPOLOGY_CANVAS_A11Y);
@@ -17064,6 +19444,9 @@ pub(crate) fn render_topology_fullscreen_modal(
         }]
     };
     let build_summary_badge = move || -> Vec<NodeId> {
+        if !is_open_sig.get() {
+            return Vec::new();
+        }
         let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let loc: AppLocale = locale_sig.get();
         let graph: AgentCallTopologyGraph = graph_memo.get();
@@ -17095,6 +19478,9 @@ pub(crate) fn render_topology_fullscreen_modal(
     };
     let st_close: AgentClientState = state.clone();
     let build_close_btn = move || -> Vec<NodeId> {
+        if !is_open_sig.get() {
+            return Vec::new();
+        }
         let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let loc: AppLocale = locale_sig.get();
         let close_lbl: String = t(loc, I18N_KEY_TOPOLOGY_FULLSCREEN_CLOSE).to_string();
@@ -17160,11 +19546,14 @@ pub(crate) fn render_topology_fullscreen_modal(
         graph_memo,
         Size::new(fs_min_w, fs_min_h),
         Some(scroll_style),
-        true,
+        (true, Some(is_open_sig)),
         tokens,
     );
     let st_footer: AgentClientState = state.clone();
     let build_fs_footer = move || -> Vec<NodeId> {
+        if !is_open_sig.get() {
+            return Vec::new();
+        }
         let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let cur_pal: ThemePalette = live_tok.get_palette();
         let loc: AppLocale = locale_sig.get();

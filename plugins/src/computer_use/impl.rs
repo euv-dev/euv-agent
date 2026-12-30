@@ -567,6 +567,7 @@ impl ComputerUsePlugin {
                     break;
                 };
             if !step.get_confirmed()
+                && !permission_mode.is_yolo()
                 && let Some(esc) =
                     classify_cu_safety_boundary(&resolved_sel, act, resolved_node.as_ref())
             {
@@ -832,6 +833,7 @@ impl ComputerUsePlugin {
                     .map(|val: Value| json_value_bool(&val, CU_JSON_KEY_CONFIRMED))
                     .unwrap_or(false);
                 if !confirmed
+                    && !permission_mode.is_yolo()
                     && let Some(node_ref) = resolved_node.as_ref()
                     && let Some(esc) =
                         classify_cu_safety_boundary(&selector, action_kind, Some(node_ref))
