@@ -16,6 +16,8 @@ ROOT = Path(__file__).resolve().parents[2]
 HELPERS = runpy.run_path(str(ROOT / "scripts/android_cargo.py"))
 android_config = HELPERS["android_config"]
 widen_capacities = HELPERS["widen_capacities"]
+guard_type_body_consts = HELPERS["guard_type_body_consts"]
+guard_request_parser_consts = HELPERS["guard_request_parser_consts"]
 
 
 class AndroidCargoTests(unittest.TestCase):
@@ -43,6 +45,38 @@ class AndroidCargoTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "unrecognized"):
                 with android_config("armv7-linux-androideabi", sibling):
                     self.fail("unknown source was overridden")
+
+    def test_armv7_unused_const_guards_are_idempotent_and_reject_unknown_sources(self):
+        type_src = (
+            "/// Delta.\n"
+            "pub(crate) const URL_ENCODED_PLUS_SPACE_XOR: u8 = URL_ENCODED_PLUS ^ URL_ENCODED_SPACE;\n"
+        )
+        guarded_type = guard_type_body_consts(type_src)
+        self.assertIn(
+            '#[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]\n'
+            "pub(crate) const URL_ENCODED_PLUS_SPACE_XOR: u8 = URL_ENCODED_PLUS ^ URL_ENCODED_SPACE;",
+            guarded_type,
+        )
+        self.assertEqual(guard_type_body_consts(guarded_type), guarded_type)
+
+        req_src = "/// Digits.\npub(crate) const FAST_DECIMAL_MAX_DIGITS: usize = 18;\n"
+        guarded_req = guard_request_parser_consts(req_src)
+        self.assertIn(
+            '#[cfg(target_pointer_width = "64")]\n'
+            "pub(crate) const FAST_DECIMAL_MAX_DIGITS: usize = 18;",
+            guarded_req,
+        )
+        self.assertEqual(guard_request_parser_consts(guarded_req), guarded_req)
+
+        with tempfile.TemporaryDirectory() as temp:
+            sibling = Path(temp)
+            (sibling / "constant/src/common").mkdir(parents=True)
+            (sibling / "constant/src/common/const.rs").write_text("pub const GB_4: u64 = 4294967296;", encoding="utf-8")
+            (sibling / "type/src/body").mkdir(parents=True)
+            (sibling / "type/src/body/const.rs").write_text(type_src, encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "unrecognized"):
+                with android_config("armv7-linux-androideabi", sibling):
+                    self.fail("unknown http-type source was overridden")
 
     def test_cargo_resolves_the_real_dependency_and_reuses_deterministic_override(self):
         sibling = ROOT.parent / "hyperlane"
