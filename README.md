@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="https://devhub.vip/pages/docs/img/euv.png" alt="euv-agent logo" height="140">
+<img src="https://devhub.vip/pages/docs/img/euv.png" alt="Euv Agent logo" height="140">
 
-# euv-agent
+# Euv Agent
 
 **Cross-platform native AI Agent Client built on `euv` and `euv-ui`**
 
@@ -20,7 +20,7 @@ _Microkernel plugins · Multi-provider LLM tool calling · OS Accessibility Comp
 
 ## Overview
 
-`euv-agent` is a native cross-platform AI agent workbench built with Rust `2024`, `euv`, and `euv-ui` targeting macOS, Windows, Linux, iOS, Android, and WebAssembly. Its microkernel architecture cleanly separates zero-OS protocol contracts (including append-only `SessionEventLog` + non-destructive `SurfaceOp::Replace` context projections, hierarchical `AGENTS.md`/`CLAUDE.md` preload and `<system-reminder>` discovery, pressure-gated zero-LLM `ToolResultPruner`, prefix-KV-cache-preserving 8-section `<compacted-summary>` `ContextCompactor`, flat `todo_write`, `spawn_subagent`/`fork_subagent`/`subagent_report` isolation, hazard-aware hybrid parallel/serial DAG tool & MCP scheduling via `ToolExecutionScheduler` with lock-free parallel `PreparedExternalToolCall` MCP I/O, session snapshot/rollback records, archived transcript bundles, multi-command slash batching and fuzzy suggestions, zero-JSON progressive streaming OpenUI-Lang, and a unified fuel-bounded `DynamicScriptVm` for interactive `GameCanvas` widgets), 3-tier global/new-session/per-session workspace isolation, cross-platform fail-closed OS and policy sandboxing (`SandboxEngine`), atomic deduplicated snapshot and archived-transcript persistence (`SessionSnapshotStore`), compaction-boundary deferred prompt refresh (`FrozenPromptSnapshot`), persistent MCP `stdio` pooling (`McpStdioPool`) and expanded MCP server discovery, budgeted skill catalogs, modular local neural voice runtimes, 18 first-party toggleable plugins, native mobile camera QR pairing, a built-in GitHub Release updater, and an `EuvErrorBoundary`-guarded adaptive single-entry-point UI across 11 locales.
+Euv Agent is a native cross-platform AI agent workbench built with Rust `2024`, `euv`, and `euv-ui` targeting macOS, Windows, Linux, iOS, Android, and WebAssembly. Its microkernel architecture cleanly separates zero-OS protocol contracts (including append-only `SessionEventLog` + non-destructive `SurfaceOp::Replace` context projections, hierarchical `AGENTS.md`/`CLAUDE.md` preload and `<system-reminder>` discovery, pressure-gated zero-LLM `ToolResultPruner`, prefix-KV-cache-preserving 8-section `<compacted-summary>` `ContextCompactor`, flat `todo_write`, `spawn_subagent`/`fork_subagent`/`subagent_report` isolation, hazard-aware hybrid parallel/serial DAG tool & MCP scheduling via `ToolExecutionScheduler` with lock-free parallel `PreparedExternalToolCall` MCP I/O, session snapshot/rollback records, archived transcript bundles, multi-command slash batching and fuzzy suggestions, zero-JSON progressive streaming OpenUI-Lang, and a unified fuel-bounded `DynamicScriptVm` for interactive `GameCanvas` widgets), 3-tier global/new-session/per-session workspace isolation, cross-platform fail-closed OS and policy sandboxing (`SandboxEngine`), atomic deduplicated snapshot and archived-transcript persistence (`SessionSnapshotStore`), compaction-boundary deferred prompt refresh (`FrozenPromptSnapshot`), persistent MCP `stdio` pooling (`McpStdioPool`) and expanded MCP server discovery, budgeted skill catalogs, modular local neural voice runtimes, 18 first-party toggleable plugins, native mobile camera QR pairing, a built-in GitHub Release updater, and an `EuvErrorBoundary`-guarded adaptive single-entry-point UI across 11 locales.
 
 ```mermaid
 flowchart LR
@@ -36,7 +36,7 @@ flowchart LR
 
 ## Quick Start
 
-Build and launch `euv-agent` from a workspace clone alongside sibling `euv`:
+Build and launch Euv Agent from a workspace clone alongside sibling `euv`:
 
 ```sh
 cargo build --release -p euv-agent-app
