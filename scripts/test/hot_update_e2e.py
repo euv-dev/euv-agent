@@ -1126,8 +1126,8 @@ class MockGitHubReleaseServer:
                         entry = parent.assets.get(filename)
                 if entry is None:
                     body = b'{"error":"not_found"}'
-                    self._send_bytes(404, "application/json", body, head_only=head_only)
                     parent._record_request(self.command, raw_path, None, 404, 0, False)
+                    self._send_bytes(404, "application/json", body, head_only=head_only)
                     return
 
                 payload, content_type = entry
@@ -1141,6 +1141,7 @@ class MockGitHubReleaseServer:
                     "Cache-Control": "no-cache",
                 }
                 if etag_matches_if_none_match(if_none_match, etag):
+                    parent._record_request(self.command, raw_path, range_hdr, 304, 0, False)
                     self._send_bytes(
                         304,
                         content_type,
@@ -1148,7 +1149,6 @@ class MockGitHubReleaseServer:
                         extra_headers=common_headers,
                         head_only=True,
                     )
-                    parent._record_request(self.command, raw_path, range_hdr, 304, 0, False)
                     return
 
                 if not head_only:
@@ -1158,6 +1158,9 @@ class MockGitHubReleaseServer:
                         payload_len=total_len,
                     )
                     if drop_at is not None:
+                        parent._record_request(
+                            self.command, raw_path, range_hdr, 200, drop_at, True
+                        )
                         self.send_response(200)
                         self.send_header("Content-Type", content_type)
                         self.send_header("Content-Length", str(total_len))
@@ -1172,9 +1175,6 @@ class MockGitHubReleaseServer:
                             self.connection.shutdown(socket.SHUT_WR)
                         except OSError:
                             pass
-                        parent._record_request(
-                            self.command, raw_path, range_hdr, 200, drop_at, True
-                        )
                         return
 
                 parsed_range = parse_http_byte_range(range_hdr, total_len)
@@ -1182,6 +1182,7 @@ class MockGitHubReleaseServer:
                     err_body = b'{"error":"range_not_satisfiable"}'
                     hdrs = dict(common_headers)
                     hdrs["Content-Range"] = f"bytes */{total_len}"
+                    parent._record_request(self.command, raw_path, range_hdr, 416, 0, False)
                     self._send_bytes(
                         416,
                         "application/json",
@@ -1189,7 +1190,6 @@ class MockGitHubReleaseServer:
                         extra_headers=hdrs,
                         head_only=head_only,
                     )
-                    parent._record_request(self.command, raw_path, range_hdr, 416, 0, False)
                     return
 
                 if parsed_range.kind == "slice":
@@ -1197,13 +1197,6 @@ class MockGitHubReleaseServer:
                     hdrs = dict(common_headers)
                     hdrs["Content-Range"] = (
                         f"bytes {parsed_range.start}-{parsed_range.end}/{total_len}"
-                    )
-                    self._send_bytes(
-                        206,
-                        content_type,
-                        chunk,
-                        extra_headers=hdrs,
-                        head_only=head_only,
                     )
                     parent._record_request(
                         self.command,
@@ -1213,15 +1206,15 @@ class MockGitHubReleaseServer:
                         0 if head_only else len(chunk),
                         False,
                     )
+                    self._send_bytes(
+                        206,
+                        content_type,
+                        chunk,
+                        extra_headers=hdrs,
+                        head_only=head_only,
+                    )
                     return
 
-                self._send_bytes(
-                    200,
-                    content_type,
-                    payload,
-                    extra_headers=common_headers,
-                    head_only=head_only,
-                )
                 parent._record_request(
                     self.command,
                     raw_path,
@@ -1230,22 +1223,29 @@ class MockGitHubReleaseServer:
                     0 if head_only else total_len,
                     False,
                 )
+                self._send_bytes(
+                    200,
+                    content_type,
+                    payload,
+                    extra_headers=common_headers,
+                    head_only=head_only,
+                )
 
             def _dispatch(self, *, head_only: bool) -> None:
                 parsed = urlsplit(self.path)
                 raw_path = parsed.path
                 if raw_path == "/healthz":
                     body = json.dumps({"status": "ok", "running": True}).encode("utf-8")
-                    self._send_bytes(200, "application/json", body, head_only=head_only)
                     parent._record_request(self.command, raw_path, None, 200, len(body), False)
+                    self._send_bytes(200, "application/json", body, head_only=head_only)
                     return
 
                 if raw_path.startswith("/tampered/repos/") and raw_path.endswith("/releases"):
                     body = json.dumps([parent._build_release_object(use_tampered=True)]).encode(
                         "utf-8"
                     )
-                    self._send_bytes(200, "application/json", body, head_only=head_only)
                     parent._record_request(self.command, raw_path, None, 200, len(body), False)
+                    self._send_bytes(200, "application/json", body, head_only=head_only)
                     return
 
                 if raw_path.startswith("/repos/") and raw_path.endswith("/releases"):
@@ -1254,8 +1254,8 @@ class MockGitHubReleaseServer:
                     body = json.dumps([parent._build_release_object(use_tampered=tampered)]).encode(
                         "utf-8"
                     )
-                    self._send_bytes(200, "application/json", body, head_only=head_only)
                     parent._record_request(self.command, raw_path, None, 200, len(body), False)
+                    self._send_bytes(200, "application/json", body, head_only=head_only)
                     return
 
                 if raw_path.startswith("/repos/") and raw_path.endswith("/releases/latest"):
@@ -1264,8 +1264,8 @@ class MockGitHubReleaseServer:
                     body = json.dumps(parent._build_release_object(use_tampered=tampered)).encode(
                         "utf-8"
                     )
-                    self._send_bytes(200, "application/json", body, head_only=head_only)
                     parent._record_request(self.command, raw_path, None, 200, len(body), False)
+                    self._send_bytes(200, "application/json", body, head_only=head_only)
                     return
 
                 if raw_path.startswith("/assets/"):
@@ -1279,8 +1279,8 @@ class MockGitHubReleaseServer:
                     return
 
                 body = b'{"error":"not_found"}'
-                self._send_bytes(404, "application/json", body, head_only=head_only)
                 parent._record_request(self.command, raw_path, None, 404, 0, False)
+                self._send_bytes(404, "application/json", body, head_only=head_only)
 
             def do_GET(self) -> None:
                 self._dispatch(head_only=False)

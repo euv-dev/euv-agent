@@ -29,6 +29,8 @@ mod skills;
 mod snapshot_store;
 mod swarm_runner;
 mod sync_lock;
+#[cfg(not(target_arch = "wasm32"))]
+mod tls;
 mod tool_scheduler;
 mod vision_capture;
 mod voice;

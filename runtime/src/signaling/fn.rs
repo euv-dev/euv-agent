@@ -354,13 +354,8 @@ pub(crate) fn dial_ws_stream(ws_url: &str) -> Result<(SignalWsStream, Vec<u8>), 
     let _: io::Result<()> = tcp.set_read_timeout(Some(timeout_dur));
     let _: io::Result<()> = tcp.set_write_timeout(Some(timeout_dur));
     let mut stream: SignalWsStream = if parsed.is_tls {
-        let mut roots: RootCertStore = RootCertStore::empty();
-        roots.extend(TLS_SERVER_ROOTS.iter().cloned());
-        let tls_cfg: Arc<ClientConfig> = Arc::new(
-            ClientConfig::builder()
-                .with_root_certificates(roots)
-                .with_no_client_auth(),
-        );
+        let tls_cfg: Arc<ClientConfig> = shared_default_tls_config()
+            .map_err(|err: http_request::Error| format!("init signaling TLS failed: {err}"))?;
         let server_name: ServerName<'static> = ServerName::try_from(parsed.host.clone())
             .map_err(|_| ERR_WS_INVALID_URL.to_string())?;
         let conn: ClientConnection = ClientConnection::new(tls_cfg, server_name)

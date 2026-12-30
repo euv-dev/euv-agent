@@ -17,6 +17,12 @@ from typing import Iterator
 
 HYPERLANE = Path(__file__).resolve().parents[2] / "hyperlane"
 CAPACITIES_SHA256 = "bcf928c55514898851ad498d9a5aa4527061be7d1d811c4e6a390e314ab73332"
+TYPE_BODY_CONST_SHA256 = "f2f8a3c2901ff044d5107bcb19010cfa4d032a40e52eeed09e8086c7eb9af4d9"
+REQUEST_PARSER_CONST_SHA256 = "830f4b138ce4ed30bb489b56ed40ff9ded2a55a12a46397f6a25bb1ab645c8b3"
+_TYPE_SIMD_CFG = '#[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]'
+_TYPE_SIMD_CONST = "pub(crate) const URL_ENCODED_PLUS_SPACE_XOR: u8 = URL_ENCODED_PLUS ^ URL_ENCODED_SPACE;"
+_REQUEST_PTR64_CFG = '#[cfg(target_pointer_width = "64")]'
+_REQUEST_PTR64_CONST = "pub(crate) const FAST_DECIMAL_MAX_DIGITS: usize = 18;"
 
 
 def widen_capacities(source: str) -> str:
@@ -27,6 +33,37 @@ def widen_capacities(source: str) -> str:
         source,
         flags=re.MULTILINE,
     )
+
+
+def _guard_const_line(source: str, cfg_attr: str, const_line: str) -> str:
+    if f"{cfg_attr}\n{const_line}" in source:
+        return source
+    return re.sub(
+        rf"^{re.escape(const_line)}$",
+        f"{cfg_attr}\n{const_line}",
+        source,
+        count=1,
+        flags=re.MULTILINE,
+    )
+
+
+def guard_type_body_consts(source: str) -> str:
+    """Guard SIMD-only http-type body constants so 32-bit ARMv7 stays warning-free."""
+    return _guard_const_line(source, _TYPE_SIMD_CFG, _TYPE_SIMD_CONST)
+
+
+def guard_request_parser_consts(source: str) -> str:
+    """Guard 64-bit-only http-request parser constants so 32-bit ARMv7 stays warning-free."""
+    return _guard_const_line(source, _REQUEST_PTR64_CFG, _REQUEST_PTR64_CONST)
+
+
+def _rewrite_workspace_dependencies(deps_section: str, sibling: Path) -> str:
+    def replace_path(match: re.Match[str]) -> str:
+        rel = match.group(1)
+        resolved = (sibling / rel).resolve().as_posix()
+        return f'path = "{resolved}"'
+
+    return re.sub(r'path\s*=\s*"([^"]+)"', replace_path, deps_section)
 
 
 def _write_if_changed(path: Path, data: bytes) -> None:
@@ -89,32 +126,61 @@ def android_config(target: str, sibling: Path = HYPERLANE) -> Iterator[list[str]
     if target != "armv7-linux-androideabi":
         yield []
         return
-    crate = sibling / "constant"
-    relative = Path("src/common/const.rs")
-    source = (crate / relative).read_text(encoding="utf-8")
-    fixed = widen_capacities(source)
-    if fixed == source:
+    patch_specs = (
+        ("constant", Path("src/common/const.rs"), widen_capacities, CAPACITIES_SHA256, "http-constant", True),
+        ("type", Path("src/body/const.rs"), guard_type_body_consts, TYPE_BODY_CONST_SHA256, "http-type", False),
+        (
+            "request",
+            Path("src/request/parser/const.rs"),
+            guard_request_parser_consts,
+            REQUEST_PARSER_CONST_SHA256,
+            "http-request",
+            False,
+        ),
+    )
+    overrides: list[tuple[str, Path, bytes]] = []
+    for member, relative, transform, expected_sha, crate_label, required in patch_specs:
+        target_file = sibling / member / relative
+        if not required and not target_file.is_file():
+            continue
+        source = target_file.read_text(encoding="utf-8")
+        fixed = transform(source)
+        if fixed == source:
+            continue
+        if hashlib.sha256(source.encode()).hexdigest() != expected_sha:
+            raise ValueError(f"unrecognized {crate_label} source for ARMv7 override")
+        overrides.append((member, relative, fixed.encode("utf-8")))
+    if not overrides:
         yield []
         return
-    if hashlib.sha256(source.encode()).hexdigest() != CAPACITIES_SHA256:
-        raise ValueError("unrecognized http-constant source with 32-bit overflow")
     # Retain upstream's manifest, including the package version and edition.
     workspace = (sibling / "Cargo.toml").read_text(encoding="utf-8")
     package = re.search(r"^\[workspace\.package\].*?(?=^\[|\Z)", workspace, re.M | re.S)
     if not package:
         raise ValueError("missing Hyperlane workspace package metadata")
 
-    expected: dict[Path, bytes] = {
-        Path("Cargo.toml"): (
-            '[workspace]\nmembers = ["constant"]\nresolver = "3"\n' + package[0]
-        ).encode("utf-8"),
-        Path("constant/Cargo.toml"): (crate / "Cargo.toml").read_bytes(),
-    }
-    src_root = crate / "src"
-    for src_file in sorted(path for path in src_root.rglob("*") if path.is_file()):
-        rel_in_crate = src_file.relative_to(crate)
-        data = fixed.encode("utf-8") if rel_in_crate == relative else src_file.read_bytes()
-        expected[Path("constant") / rel_in_crate] = data
+    overridden_members = [member for member, _, _ in overrides]
+    workspace_toml = (
+        "[workspace]\n"
+        f"members = {json.dumps(overridden_members, ensure_ascii=False)}\n"
+        'resolver = "3"\n'
+        + package[0]
+    )
+    if any(member != "constant" for member in overridden_members):
+        deps = re.search(r"^\[workspace\.dependencies\].*?(?=^\[|\Z)", workspace, re.M | re.S)
+        if not deps:
+            raise ValueError("missing Hyperlane workspace dependencies metadata")
+        workspace_toml += "\n" + _rewrite_workspace_dependencies(deps[0], sibling)
+
+    expected: dict[Path, bytes] = {Path("Cargo.toml"): workspace_toml.encode("utf-8")}
+    for member, relative, fixed_bytes in overrides:
+        crate = sibling / member
+        expected[Path(member) / "Cargo.toml"] = (crate / "Cargo.toml").read_bytes()
+        src_root = crate / "src"
+        for src_file in sorted(path for path in src_root.rglob("*") if path.is_file()):
+            rel_in_crate = src_file.relative_to(crate)
+            data = fixed_bytes if rel_in_crate == relative else src_file.read_bytes()
+            expected[Path(member) / rel_in_crate] = data
 
     hasher = hashlib.sha256()
     for rel_path in sorted(expected):
@@ -129,8 +195,8 @@ def android_config(target: str, sibling: Path = HYPERLANE) -> Iterator[list[str]
     tmp_base = Path(os.environ.get("TMPDIR") or tempfile.gettempdir()).resolve()
     root = tmp_base / f"euv-agent-armv7-{digest}"
     _sync_files(root, expected)
-    local = root / "constant"
-    yield ["--config", "paths=" + json.dumps([str(local)], ensure_ascii=False)]
+    override_paths = [str(root / member) for member in overridden_members]
+    yield ["--config", "paths=" + json.dumps(override_paths, ensure_ascii=False)]
 
 
 if __name__ == "__main__":

@@ -6706,23 +6706,6 @@ pub(crate) fn has_http_proxy_env() -> bool {
     })
 }
 
-/// Returns the shared process-wide `rustls::ClientConfig` pinned to HTTP/1.1 ALPN.
-///
-/// # Returns
-///
-/// - `Arc<ClientConfig>` - Cached TLS client configuration with WebPKI root certificates.
-#[cfg(not(target_arch = "wasm32"))]
-fn shared_llm_tls_config() -> Arc<ClientConfig> {
-    Arc::clone(SHARED_LLM_TLS_CONFIG.get_or_init(|| {
-        let roots: RootCertStore = RootCertStore::from_iter(TLS_SERVER_ROOTS.iter().cloned());
-        let mut cfg: ClientConfig = ClientConfig::builder()
-            .with_root_certificates(roots)
-            .with_no_client_auth();
-        cfg.alpn_protocols = vec![b"http/1.1".to_vec()];
-        Arc::new(cfg)
-    }))
-}
-
 /// Returns `true` when `host` matches an entry in `NO_PROXY` / `no_proxy`.
 ///
 /// # Arguments
@@ -6861,11 +6844,14 @@ fn wrap_tcp_in_tls_stream(tcp: TcpStream, host: &str) -> Result<LiveHttpStream, 
         Ok(name) => name,
         Err(err) => return Err(format!("invalid TLS server name `{host}`: {err}")),
     };
-    let tls_conn: ClientConnection =
-        match ClientConnection::new(shared_llm_tls_config(), server_name) {
-            Ok(conn) => conn,
-            Err(err) => return Err(format!("TLS handshake initialization failed: {err}")),
-        };
+    let tls_cfg: Arc<ClientConfig> =
+        shared_http1_tls_config().map_err(|err: http_request::Error| {
+            format!("TLS handshake initialization failed: {err}")
+        })?;
+    let tls_conn: ClientConnection = match ClientConnection::new(tls_cfg, server_name) {
+        Ok(conn) => conn,
+        Err(err) => return Err(format!("TLS handshake initialization failed: {err}")),
+    };
     Ok(LiveHttpStream::Tls(Box::new(StreamOwned::new(
         tls_conn, tcp,
     ))))
