@@ -134,7 +134,7 @@ jobs:
             ln -sfn "libxkbcommon.so" "${XKB_LINK_DIR}/libxkbcommon.so.0"
             export RUSTFLAGS="${BASE_RUSTFLAGS:+${BASE_RUSTFLAGS} }-L native=${XKB_LINK_DIR} -C link-arg=-Wl,--allow-shlib-undefined"
             cargo zigbuild --release --target "${{ matrix.target }}.${EUV_LINUX_GLIBC}" -p euv-agent-app --bin euv-agent
-            RUSTFLAGS="${BASE_RUSTFLAGS}" cargo zigbuild --release --target "${{ matrix.target }}.${EUV_LINUX_GLIBC}" -p euv-agent-cli --bin euv-agent-cli
+            cargo zigbuild --release --target "${{ matrix.target }}.${EUV_LINUX_GLIBC}" -p euv-agent-cli --bin euv-agent-cli
           elif [ "${{ matrix.cli_target }}" = "windows" ]; then
             export RUSTFLAGS="${BASE_RUSTFLAGS:+${BASE_RUSTFLAGS} }-C target-feature=+crt-static"
             cargo build --release --target "${{ matrix.target }}" -p euv-agent-app --bin euv-agent
@@ -184,7 +184,7 @@ jobs:
           cp "${CLI_BIN}" "${OUT_DIR}/euv-agent-cli${{ matrix.ext }}"
           cp "${CLI_BIN}" "${CLI_STAGE_DIR}/euv-agent-cli${{ matrix.ext }}"
           cp cli/README.md "${CLI_STAGE_DIR}/README.md"
-          cp LICENSE "${CLI_STAGE_DIR}/LICENSE"
+          if [ -f LICENSE ]; then cp LICENSE "${CLI_STAGE_DIR}/LICENSE"; fi
           printf '%s' "$VERSION" > "${CLI_STAGE_DIR}/VERSION"
           if [ "${{ matrix.cli_target }}" = "windows" ]; then
             CLI_ARCHIVE_NAME="euv-agent-cli-${VERSION}-${{ matrix.platform }}.zip"
@@ -367,7 +367,7 @@ jobs:
             cp "${CLI_BIN}" "${OUT_DIR}/euv-agent-cli"
             cp "${CLI_BIN}" "${CLI_STAGE_DIR}/euv-agent-cli"
             cp cli/README.md "${CLI_STAGE_DIR}/README.md"
-            cp LICENSE "${CLI_STAGE_DIR}/LICENSE"
+            if [ -f LICENSE ]; then cp LICENSE "${CLI_STAGE_DIR}/LICENSE"; fi
             printf '%s' "$VERSION" > "${CLI_STAGE_DIR}/VERSION"
             tar -czf "${OUT_DIR}/${CLI_ARCHIVE_NAME}" -C "${CLI_STAGE_DIR}" .
             test -s "${OUT_DIR}/euv-agent-cli"

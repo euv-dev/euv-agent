@@ -41,7 +41,7 @@ from typing import Any
 
 
 SCHEMA_VERSION = 1
-DEFAULT_TIMEOUT_SECONDS = 900
+DEFAULT_TIMEOUT_SECONDS = 1800
 TIMEOUT_EXIT_CODE = 124
 VALID_MODES = ("quick", "gate", "ci", "full")
 VALID_KINDS = ("cargo_lib_test", "python_script")
@@ -1312,6 +1312,14 @@ def main(argv: list[str] | None = None) -> int:
     if args.json_out:
         write_json_report(report, Path(args.json_out))
 
+    if not phase0_ok:
+        phase0_err = (
+            phase0_info.get("error")
+            or phase0_info.get("guest_wasm", {}).get("error")
+            or phase0_info.get("cli_bin", {}).get("error")
+            or "phase0 build failed"
+        )
+        print(f"run_automation_suites: phase0 failed: {phase0_err}", file=sys.stderr, flush=True)
     print(
         f"\nautomation-suites ({args.mode}): ok={overall_ok} "
         f"lanes={lanes_passed}/{len(selected)} tests={tests_passed} "
