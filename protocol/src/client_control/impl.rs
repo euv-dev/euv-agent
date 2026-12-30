@@ -787,9 +787,10 @@ impl ClientControlAction {
                 let api_key: Option<String> = Self::opt_non_empty_str(&obj, CC_KEY_API_KEY);
                 let context_window: Option<u32> = Self::opt_usize(&obj, CC_KEY_CONTEXT_WINDOW)?
                     .map(|v: usize| v.min(u32::MAX as usize) as u32);
-                let max_tokens: Option<u32> = Self::opt_usize(&obj, CC_KEY_MAX_TOKENS)?
-                    .map(|v: usize| v.min(u32::MAX as usize) as u32);
-                let temperature: Option<f32> = Self::opt_f32(&obj, CC_KEY_TEMPERATURE)?;
+                let request_params: Option<BTreeMap<String, serde_json::Value>> =
+                    Self::opt_json_object_map(&obj, CC_KEY_REQUEST_PARAMS)?;
+                let custom_headers: Option<BTreeMap<String, String>> =
+                    Self::opt_string_map(&obj, CC_KEY_CUSTOM_HEADERS)?;
                 let set_active: bool = Self::opt_bool(&obj, CC_KEY_SET_ACTIVE)?.unwrap_or(true);
                 Ok(Self::UpsertModel {
                     profile_id,
@@ -799,8 +800,8 @@ impl ClientControlAction {
                     model_id,
                     api_key,
                     context_window,
-                    max_tokens,
-                    temperature,
+                    request_params,
+                    custom_headers,
                     set_active,
                 })
             }
@@ -1141,6 +1142,72 @@ impl ClientControlAction {
                 }
                 Ok(Some(f_val))
             }
+        }
+    }
+
+    /// Extracts an optional JSON object map of arbitrary key-value parameters from `obj`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Map<String, serde_json::Value>` - Parsed arguments object.
+    /// - `&str` - Field key name.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Option<BTreeMap<String, serde_json::Value>>, String>` - Parsed parameter map or type error.
+    fn opt_json_object_map(
+        obj: &Map<String, serde_json::Value>,
+        key: &str,
+    ) -> Result<Option<BTreeMap<String, serde_json::Value>>, String> {
+        match obj.get(key) {
+            None | Some(serde_json::Value::Null) => Ok(None),
+            Some(serde_json::Value::Object(entries)) => {
+                let mut out: BTreeMap<String, serde_json::Value> = BTreeMap::new();
+                for (k, v) in entries.iter() {
+                    let trimmed: &str = k.trim();
+                    if !trimmed.is_empty() {
+                        let _: Option<serde_json::Value> =
+                            out.insert(trimmed.to_string(), v.clone());
+                    }
+                }
+                Ok(Some(out))
+            }
+            Some(_) => Err(format!("field `{key}` must be a JSON object")),
+        }
+    }
+
+    /// Extracts an optional JSON object map of string key-value entries from `obj`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Map<String, serde_json::Value>` - Parsed arguments object.
+    /// - `&str` - Field key name.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Option<BTreeMap<String, String>>, String>` - Parsed string map or type error.
+    fn opt_string_map(
+        obj: &Map<String, serde_json::Value>,
+        key: &str,
+    ) -> Result<Option<BTreeMap<String, String>>, String> {
+        match obj.get(key) {
+            None | Some(serde_json::Value::Null) => Ok(None),
+            Some(serde_json::Value::Object(entries)) => {
+                let mut out: BTreeMap<String, String> = BTreeMap::new();
+                for (k, v) in entries.iter() {
+                    let trimmed_k: &str = k.trim();
+                    if trimmed_k.is_empty() {
+                        continue;
+                    }
+                    let Some(val_str) = v.as_str() else {
+                        return Err(format!("field `{key}.{trimmed_k}` must be a string"));
+                    };
+                    let _: Option<String> =
+                        out.insert(trimmed_k.to_string(), val_str.trim().to_string());
+                }
+                Ok(Some(out))
+            }
+            Some(_) => Err(format!("field `{key}` must be a JSON object of strings")),
         }
     }
 

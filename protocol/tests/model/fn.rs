@@ -140,3 +140,214 @@ fn thinking_blocks_reasoning_fields_and_stream_event_roundtrip_backward_compatib
         LlmStreamEvent::ReasoningDelta("thinking...".to_string())
     );
 }
+
+#[test]
+fn model_profile_generic_request_params_parse_format_merge_and_migrate_legacy_json() {
+    let openai_profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "openai".to_string(),
+        "OpenAI".to_string(),
+        ProviderWireApi::OpenAiChat,
+        "https://api.openai.com/v1".to_string(),
+        "{env:OPENAI_API_KEY}".to_string(),
+        "gpt-5".to_string(),
+    );
+    assert!(openai_profile.get_request_params().is_empty());
+    let anthropic_profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "anthropic".to_string(),
+        "Anthropic".to_string(),
+        ProviderWireApi::AnthropicMessages,
+        "https://api.anthropic.com".to_string(),
+        "{env:ANTHROPIC_API_KEY}".to_string(),
+        "claude-sonnet-4-5".to_string(),
+    );
+    assert_eq!(
+        anthropic_profile
+            .get_request_params()
+            .get(PARAM_KEY_MAX_TOKENS),
+        Some(&json!(DEFAULT_MODEL_MAX_TOKENS))
+    );
+    assert_eq!(
+        ModelProviderProfile::parse_param_value("64000"),
+        json!(64000)
+    );
+    assert_eq!(ModelProviderProfile::parse_param_value("0.25"), json!(0.25));
+    assert_eq!(ModelProviderProfile::parse_param_value("true"), json!(true));
+    assert_eq!(ModelProviderProfile::parse_param_value("null"), Value::Null);
+    assert_eq!(
+        ModelProviderProfile::parse_param_value(r#"{"type":"enabled","budget_tokens":4096}"#),
+        json!({"type": "enabled", "budget_tokens": 4096})
+    );
+    assert_eq!(
+        ModelProviderProfile::parse_param_value(r#"["END","STOP"]"#),
+        json!(["END", "STOP"])
+    );
+    assert_eq!(
+        ModelProviderProfile::parse_param_value("high"),
+        json!("high")
+    );
+    assert_eq!(
+        ModelProviderProfile::parse_param_value(r#""123""#),
+        json!("123")
+    );
+    assert_eq!(
+        ModelProviderProfile::format_param_value(&json!("high")),
+        "high"
+    );
+    assert_eq!(
+        ModelProviderProfile::format_param_value(&json!("123")),
+        r#""123""#
+    );
+    assert_eq!(
+        ModelProviderProfile::format_param_value(&json!(8192)),
+        "8192"
+    );
+    assert_eq!(
+        ModelProviderProfile::format_param_value(&json!(true)),
+        "true"
+    );
+    let round_trip_str: Value = ModelProviderProfile::parse_param_value(
+        &ModelProviderProfile::format_param_value(&json!("123")),
+    );
+    assert_eq!(round_trip_str, json!("123"));
+    let mut custom_profile: ModelProviderProfile = openai_profile.clone();
+    let mut params: BTreeMap<String, Value> = BTreeMap::new();
+    let _: Option<Value> = params.insert("max_completion_tokens".to_string(), json!(16384));
+    let _: Option<Value> = params.insert("reasoning.effort".to_string(), json!("high"));
+    let _: Option<Value> = params.insert("reasoning.summary".to_string(), json!("auto"));
+    let _: Option<Value> = params.insert("   ".to_string(), json!("ignored"));
+    let _: &mut ModelProviderProfile = custom_profile.set_request_params(params);
+    let mut payload: Value = json!({"model": "gpt-5", "messages": []});
+    custom_profile.apply_request_params(&mut payload);
+    assert_eq!(payload["max_completion_tokens"], json!(16384));
+    assert_eq!(payload["reasoning"]["effort"], json!("high"));
+    assert_eq!(payload["reasoning"]["summary"], json!("auto"));
+    assert!(payload.get("   ").is_none());
+    let legacy_openai_json: &str = r#"{
+        "id": "legacy-oai",
+        "name": "Legacy OpenAI",
+        "wire_api": "open_ai_chat",
+        "base_url": "https://api.openai.com/v1",
+        "api_key": "sk-test",
+        "model_id": "gpt-4o",
+        "context_window": 128000,
+        "max_tokens": 4096,
+        "temperature": 0.2,
+        "reasoning_effort": "high"
+    }"#;
+    let migrated_oai: ModelProviderProfile = from_str(legacy_openai_json).unwrap();
+    assert_eq!(
+        migrated_oai.get_request_params().get("max_tokens"),
+        Some(&json!(4096))
+    );
+    assert_eq!(
+        migrated_oai.get_request_params().get("temperature"),
+        Some(&json!(0.2))
+    );
+    assert_eq!(
+        migrated_oai.get_request_params().get("reasoning_effort"),
+        Some(&json!("high"))
+    );
+    let re_encoded: String = to_string(&migrated_oai).unwrap();
+    let re_val: Value = from_str(&re_encoded).unwrap();
+    assert!(re_val.get("max_tokens").is_none());
+    assert!(re_val.get("temperature").is_none());
+    assert!(re_val.get("reasoning_effort").is_none());
+    assert!(re_val.get("request_params").is_some());
+    let legacy_gemini_json: &str = r#"{
+        "id": "legacy-gem",
+        "name": "Legacy Gemini",
+        "wire_api": "gemini_generate_content",
+        "base_url": "https://generativelanguage.googleapis.com/v1beta",
+        "api_key": "gm-test",
+        "model_id": "gemini-2.5-pro",
+        "max_tokens": 8192,
+        "temperature": 0.5
+    }"#;
+    let migrated_gem: ModelProviderProfile = from_str(legacy_gemini_json).unwrap();
+    assert_eq!(
+        migrated_gem
+            .get_request_params()
+            .get("generationConfig.maxOutputTokens"),
+        Some(&json!(8192))
+    );
+    assert_eq!(
+        migrated_gem
+            .get_request_params()
+            .get("generationConfig.temperature"),
+        Some(&json!(0.5))
+    );
+    let legacy_responses_json: &str = r#"{
+        "id": "legacy-resp",
+        "name": "Legacy Responses",
+        "wire_api": "open_ai_responses",
+        "base_url": "https://api.openai.com/v1",
+        "api_key": "sk-test",
+        "model_id": "gpt-5-codex",
+        "max_tokens": 12000,
+        "reasoning_effort": "medium"
+    }"#;
+    let migrated_resp: ModelProviderProfile = from_str(legacy_responses_json).unwrap();
+    assert_eq!(
+        migrated_resp.get_request_params().get("max_output_tokens"),
+        Some(&json!(12000))
+    );
+    assert_eq!(
+        migrated_resp.get_request_params().get("reasoning.effort"),
+        Some(&json!("medium"))
+    );
+    let explicit_empty_json: &str = r#"{
+        "id": "explicit-empty",
+        "name": "Explicit Empty",
+        "wire_api": "open_ai_chat",
+        "base_url": "https://api.openai.com/v1",
+        "api_key": "sk-test",
+        "model_id": "gpt-5",
+        "max_tokens": 8192,
+        "request_params": {}
+    }"#;
+    let explicit_empty: ModelProviderProfile = from_str(explicit_empty_json).unwrap();
+    assert!(explicit_empty.get_request_params().is_empty());
+    assert_eq!(ModelProviderProfile::parse_param_value("   "), json!(""));
+    let padded_fmt: String = ModelProviderProfile::format_param_value(&json!("  hi  "));
+    assert_eq!(
+        ModelProviderProfile::parse_param_value(&padded_fmt),
+        json!("  hi  ")
+    );
+    let mut merge_prof: ModelProviderProfile = openai_profile.clone();
+    let _: Option<Value> = merge_prof
+        .get_mut_request_params()
+        .insert("a..b".to_string(), json!(1));
+    let _: Option<Value> = merge_prof
+        .get_mut_request_params()
+        .insert("scalar.child".to_string(), json!("promoted"));
+    let _: Option<Value> = merge_prof
+        .get_mut_request_params()
+        .insert("nested".to_string(), json!({"y": 2, "inner": {"b": true}}));
+    let mut merge_payload: Value =
+        json!({"scalar": 99, "nested": {"x": 1, "inner": {"a": true}}, "a..b": 0});
+    merge_prof.apply_request_params(&mut merge_payload);
+    assert_eq!(merge_payload["a..b"], json!(1));
+    assert_eq!(merge_payload["scalar"]["child"], json!("promoted"));
+    assert_eq!(merge_payload["nested"]["x"], json!(1));
+    assert_eq!(merge_payload["nested"]["y"], json!(2));
+    assert_eq!(merge_payload["nested"]["inner"]["a"], json!(true));
+    assert_eq!(merge_payload["nested"]["inner"]["b"], json!(true));
+    let mut non_obj_payload: Value = Value::Null;
+    merge_prof.apply_request_params(&mut non_obj_payload);
+    assert_eq!(non_obj_payload, Value::Null);
+    assert_eq!(openai_profile.configured_max_output_tokens(), 0);
+    assert_eq!(
+        anthropic_profile.configured_max_output_tokens(),
+        u64::from(DEFAULT_MODEL_MAX_TOKENS)
+    );
+    let mut nested_gem: ModelProviderProfile = openai_profile.clone();
+    let _: Option<Value> = nested_gem.get_mut_request_params().insert(
+        PARAM_KEY_GEMINI_GENERATION_CONFIG.to_string(),
+        json!({"maxOutputTokens": 4096}),
+    );
+    assert_eq!(nested_gem.configured_max_output_tokens(), 4096);
+    let _: Option<Value> = nested_gem
+        .get_mut_request_params()
+        .insert(PARAM_KEY_MAX_COMPLETION_TOKENS.to_string(), json!(12_000));
+    assert_eq!(nested_gem.configured_max_output_tokens(), 12_000);
+}

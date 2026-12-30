@@ -288,3 +288,9 @@ pub(crate) type SignalMeshSessionSlot = Rc<RefCell<Option<SignalMeshSession>>>;
 
 /// UI-thread shared slot holding the bound `DynamicUpdateHub` for CLI hot-update SSE push polling.
 pub(crate) type BoundDynamicHubSlot = Rc<RefCell<Option<DynamicUpdateHub>>>;
+
+/// UI-thread map tracking active host-bridged guest WASM LLM streams keyed by host `request_id`.
+pub(crate) type GuestActiveLlmStreamMap = Rc<RefCell<BTreeMap<u64, GuestActiveLlmStream>>>;
+
+/// UI-thread map tracking pending host-bridged guest WASM model probes keyed by host `request_id`.
+pub(crate) type GuestPendingHttpProbeMap = Rc<RefCell<BTreeMap<u64, GuestPendingHttpProbe>>>;

@@ -910,3 +910,798 @@ fn overlay_layer_wire_key_round_trips_all_variants_and_rejects_unknown() {
     assert_eq!(OverlayLayer::from_wire_key(""), None);
     assert_eq!(OverlayLayer::from_wire_key("unknown_overlay"), None);
 }
+
+#[test]
+fn guest_updater_sync_applies_live_cli_hot_update_status_and_preserves_mobile_route_panes() {
+    let _ui_guard: MutexGuard<'_, ()> = lock_ui_runtime();
+    ReactiveRuntime::reset();
+    let mut init: GuestHostInit = GuestHostInit::default();
+    let _: &mut GuestHostInit = init
+        .set_viewport_width(412.0)
+        .set_viewport_height(892.0)
+        .set_scale_factor(2.0)
+        .set_platform_name("android".to_string());
+    let mut guest: AgentGuestApp = AgentGuestApp::init(init.clone());
+    let mut hot_status: HotUpdateLiveStatus = HotUpdateLiveStatus::default();
+    let _: &mut HotUpdateLiveStatus = hot_status
+        .set_connected(true)
+        .set_sse_live(true)
+        .set_server_url("http://127.0.0.1:8788".to_string())
+        .set_active_release_seq(3);
+    let sync_state: GuestUpdaterSyncState =
+        GuestUpdaterSyncState::new(ReleaseUpdateSnapshot::default(), hot_status);
+    let payload: Vec<u8> = sync_state.encode_json().expect("encode sync state");
+    guest.handle_event(GuestHostEvent::Custom {
+        channel: GUEST_CHANNEL_UPDATER_SYNC.to_string(),
+        payload,
+    });
+    let st: &AgentClientState = guest.agent_state.as_ref().expect("mounted agent state");
+    let guest_hot_ui: String = st.get_hot_update_status().get_untracked();
+    assert!(
+        guest_hot_ui.contains("r3") || guest_hot_ui.contains("127.0.0.1:8788"),
+        "GUEST_CHANNEL_UPDATER_SYNC must apply hot_update_status into guest state, got: {guest_hot_ui}"
+    );
+    let custom_routes: Vec<RouteEntry> = vec![
+        RouteEntry::new(
+            VIEW_ID_CORE_CHAT.to_string(),
+            MobileWorkspacePane::History,
+            VIEW_ID_CORE_CHAT.to_string(),
+        ),
+        RouteEntry::new(
+            VIEW_ID_CORE_CHAT.to_string(),
+            MobileWorkspacePane::Tools,
+            VIEW_ID_CORE_CHAT.to_string(),
+        ),
+    ];
+    let _: bool = st.get_route_stack().set(custom_routes);
+    let _: bool = st.get_mobile_pane().set(MobileWorkspacePane::Tools);
+    let env: GuestSwapEnvelope = guest.snapshot_state();
+    drop(guest);
+    ReactiveRuntime::reset();
+    let mut guest2: AgentGuestApp = AgentGuestApp::init(init);
+    assert_eq!(guest2.restore_state(env), Ok(()));
+    let st2: &AgentClientState = guest2.agent_state.as_ref().expect("mounted agent state");
+    let restored_stack: Vec<RouteEntry> = st2.get_route_stack().get_untracked();
+    assert_eq!(restored_stack.len(), 2);
+    assert_eq!(
+        restored_stack[0].get_mobile_pane(),
+        MobileWorkspacePane::History
+    );
+    assert_eq!(
+        restored_stack[1].get_mobile_pane(),
+        MobileWorkspacePane::Tools
+    );
+    assert_eq!(
+        st2.get_mobile_pane().get_untracked(),
+        MobileWorkspacePane::Tools
+    );
+}
+
+#[test]
+fn guest_storage_kv_roundtrips_bundle_secrets_and_threads() {
+    let kv: KeyValueStore = KeyValueStore::in_memory("euv_agent");
+    let mut bundle: ClientConfigBundle = ClientConfigBundle::default();
+    let mut models: ModelConfigStore = ModelConfigStore::default();
+    let mut prof: ModelProviderProfile = ModelProviderProfile::default();
+    let _: &mut ModelProviderProfile = prof
+        .set_id("guest-openai".to_string())
+        .set_name("Guest OpenAI".to_string())
+        .set_base_url("https://api.example.invalid/v1".to_string())
+        .set_api_key("sk-guest-secret-token-99".to_string())
+        .set_model_id("gpt-5".to_string());
+    let _: Result<(), String> = models.upsert_profile(prof, true);
+    let _: &mut ClientConfigBundle = bundle.set_models(models);
+    let (redacted, vault): (ClientConfigBundle, SecretVaultStore) =
+        AgentClientState::save_guest_bundle_to_store(&kv, &bundle).expect("save guest bundle");
+    let stored_key_ref: String = redacted
+        .get_models()
+        .active_profile()
+        .expect("active profile")
+        .get_api_key()
+        .clone();
+    assert!(stored_key_ref.starts_with("{secret:"));
+    assert!(!vault.get_secrets().is_empty());
+    let resolved: String = AgentClientState::resolve_guest_secret_from_store(&kv, &stored_key_ref);
+    assert_eq!(resolved, "sk-guest-secret-token-99");
+    let (reloaded, _): (ClientConfigBundle, SecretVaultStore) =
+        AgentClientState::load_guest_bundle_from_store(&kv);
+    assert_eq!(
+        reloaded
+            .get_models()
+            .active_profile()
+            .expect("reloaded profile")
+            .get_model_id(),
+        "gpt-5"
+    );
+    let mut thread: AgentConversationThread = AgentConversationThread::default();
+    let _: &mut AgentConversationThread = thread
+        .set_id("thread-guest-1".to_string())
+        .set_title("Guest Chat".to_string())
+        .set_messages(vec![ChatMessageData::new(
+            "turn-1".to_string(),
+            ChatRole::User,
+            "You".to_string(),
+            "10:00".to_string(),
+            "Hello from guest WASM".to_string(),
+        )]);
+    let threads_bundle: PersistedThreadsBundle = PersistedThreadsBundle::new(
+        THREADS_BUNDLE_VERSION,
+        "thread-guest-1".to_string(),
+        vec![thread],
+    );
+    AgentClientState::save_guest_threads_to_store(&kv, &threads_bundle)
+        .expect("save guest threads");
+    let restored_threads: PersistedThreadsBundle =
+        AgentClientState::load_guest_threads_from_store(&kv).expect("load guest threads");
+    assert_eq!(restored_threads.get_active_thread_id(), "thread-guest-1");
+    assert_eq!(restored_threads.get_threads().len(), 1);
+    assert_eq!(
+        restored_threads.get_threads()[0].get_messages()[0].get_content(),
+        "Hello from guest WASM"
+    );
+}
+
+#[test]
+fn guest_http_bridge_streams_llm_sse_chunks_handles_errors_and_model_probes() {
+    let _ui_guard: MutexGuard<'_, ()> = lock_ui_runtime();
+    ReactiveRuntime::reset();
+    let mut init: GuestHostInit = GuestHostInit::default();
+    let _: &mut GuestHostInit = init
+        .set_viewport_width(1024.0)
+        .set_viewport_height(720.0)
+        .set_scale_factor(1.0);
+    let mut guest: AgentGuestApp = AgentGuestApp::init(init);
+    let mut openai_prof: ModelProviderProfile = ModelProviderProfile::default();
+    let _: &mut ModelProviderProfile = openai_prof
+        .set_id("oa-1".to_string())
+        .set_name("OpenAI".to_string())
+        .set_wire_api(ProviderWireApi::OpenAiChat)
+        .set_base_url("https://api.openai.com/v1".to_string())
+        .set_api_key("sk-test".to_string())
+        .set_model_id("gpt-5".to_string());
+    let (oa_url, oa_req_bytes): (String, Vec<u8>) = AgentClientState::build_guest_llm_http_request(
+        &openai_prof,
+        "sk-test",
+        &[LlmChatMessage::new(
+            LlmMessageRole::User,
+            "ping".to_string(),
+        )],
+        &[],
+    )
+    .expect("build openai guest http request");
+    assert!(oa_url.contains("/chat/completions"));
+    let oa_json: Value = from_str(from_utf8(&oa_req_bytes).unwrap()).unwrap();
+    assert_eq!(oa_json.get("method").and_then(Value::as_str), Some("POST"));
+    assert!(
+        oa_json
+            .get("body")
+            .and_then(Value::as_str)
+            .unwrap()
+            .contains("gpt-5")
+    );
+    let mut anthropic_prof: ModelProviderProfile = ModelProviderProfile::default();
+    let _: &mut ModelProviderProfile = anthropic_prof
+        .set_id("ant-1".to_string())
+        .set_name("Anthropic".to_string())
+        .set_wire_api(ProviderWireApi::AnthropicMessages)
+        .set_base_url("https://api.anthropic.com".to_string())
+        .set_api_key("sk-ant".to_string())
+        .set_model_id("claude-4".to_string());
+    let (ant_url, _): (String, Vec<u8>) = AgentClientState::build_guest_llm_http_request(
+        &anthropic_prof,
+        "sk-ant",
+        &[LlmChatMessage::new(
+            LlmMessageRole::User,
+            "hello".to_string(),
+        )],
+        &[],
+    )
+    .expect("build anthropic guest http request");
+    assert!(ant_url.contains("/messages"));
+    let (models_url, models_req_bytes): (String, Vec<u8>) =
+        AgentClientState::build_guest_models_http_request(&openai_prof)
+            .expect("build models guest request");
+    assert!(models_url.contains("/models"));
+    let models_json: Value = from_str(from_utf8(&models_req_bytes).unwrap()).unwrap();
+    assert_eq!(
+        models_json.get("method").and_then(Value::as_str),
+        Some("GET")
+    );
+    let active_tid: String = {
+        let st: &AgentClientState = guest.agent_state.as_ref().expect("mounted agent state");
+        let tid: String = st.get_active_thread_id().get_untracked();
+        st.register_guest_llm_stream(42, &tid, &openai_prof, oa_url.clone());
+        assert!(st.get_composer_streaming().get_untracked());
+        assert_eq!(st.get_active_llm_stream_handle().get_untracked(), 42);
+        tid
+    };
+    let chunk1: &[u8] = b"data: {\"choices\":[{\"delta\":{\"content\":\"Hello \"}}]}\n\n";
+    let chunk2: &[u8] =
+        b"data: {\"choices\":[{\"delta\":{\"content\":\"Guest!\"}}]}\n\ndata: [DONE]\n\n";
+    guest.handle_event(GuestHostEvent::HttpChunk {
+        request_id: 42,
+        status: 200,
+        headers_json: String::new(),
+        chunk: chunk1.to_vec(),
+        done: false,
+    });
+    {
+        let st: &AgentClientState = guest.agent_state.as_ref().expect("mounted agent state");
+        assert_eq!(st.get_streaming_msg_content().get_untracked(), "Hello ");
+    }
+    guest.handle_event(GuestHostEvent::HttpChunk {
+        request_id: 42,
+        status: 200,
+        headers_json: String::new(),
+        chunk: chunk2.to_vec(),
+        done: true,
+    });
+    {
+        let st: &AgentClientState = guest.agent_state.as_ref().expect("mounted agent state");
+        assert!(!st.get_composer_streaming().get_untracked());
+        assert_eq!(st.get_active_llm_stream_handle().get_untracked(), 0);
+        let msgs: Vec<ChatMessageData> = st.get_chat_messages().get_untracked();
+        assert_eq!(
+            msgs.last()
+                .map(|m: &ChatMessageData| m.get_content().as_str()),
+            Some("Hello Guest!")
+        );
+        st.register_guest_llm_stream(43, &active_tid, &openai_prof, oa_url);
+    }
+    guest.handle_event(GuestHostEvent::HttpError {
+        request_id: 43,
+        message: "upstream connection reset".to_string(),
+    });
+    {
+        let st: &AgentClientState = guest.agent_state.as_ref().expect("mounted agent state");
+        assert!(!st.get_composer_streaming().get_untracked());
+        let msgs: Vec<ChatMessageData> = st.get_chat_messages().get_untracked();
+        assert_eq!(
+            msgs.last()
+                .map(|m: &ChatMessageData| m.get_content().as_str()),
+            Some("upstream connection reset")
+        );
+        st.register_guest_http_probe(77, true, &openai_prof, models_url);
+    }
+    guest.handle_event(GuestHostEvent::HttpChunk {
+        request_id: 77,
+        status: 200,
+        headers_json: String::new(),
+        chunk: br#"{"data":[{"id":"gpt-5"},{"id":"gpt-5-mini"}]}"#.to_vec(),
+        done: true,
+    });
+    {
+        let st: &AgentClientState = guest.agent_state.as_ref().expect("mounted agent state");
+        let discovered: Vec<String> = st.get_model_discovered_list().get_untracked();
+        assert!(discovered.contains(&"gpt-5".to_string()));
+        assert!(discovered.contains(&"gpt-5-mini".to_string()));
+        assert!(
+            st.get_model_status_notice()
+                .get_untracked()
+                .contains("OpenAI")
+        );
+    }
+}
+
+#[test]
+fn hot_swap_state_v1_preserves_workspace_messages_attachments_and_sync_identity() {
+    let _ui_guard: MutexGuard<'_, ()> = lock_ui_runtime();
+    ReactiveRuntime::reset();
+    let ws: PathBuf = make_app_temp_dir("guest-rich-hotswap-ws");
+    seed_sample_workspace(&ws);
+    let att_file: PathBuf = ws.join("notes.txt");
+    fs::write(&att_file, "guest attachment notes").unwrap();
+    let mut init: GuestHostInit = GuestHostInit::default();
+    let _: &mut GuestHostInit = init
+        .set_viewport_width(960.0)
+        .set_viewport_height(640.0)
+        .set_scale_factor(1.0);
+    let guest_v1: AgentGuestApp = AgentGuestApp::init(init.clone());
+    let env: GuestSwapEnvelope = {
+        let st: &AgentClientState = guest_v1.agent_state.as_ref().expect("mounted agent state");
+        st.get_engine().set_workspace_root(ws.clone());
+        let tid: String = st.get_active_thread_id().get_untracked();
+        let _: String = st.append_message_to_thread_returning_id(
+            &tid,
+            ChatRole::User,
+            "You",
+            ("Preserve this turn".to_string(), String::new()),
+            Vec::new(),
+            None,
+        );
+        let _: LlmMediaAttachment = st
+            .attach_file_from_path(&att_file.to_string_lossy())
+            .expect("attach file");
+        let mut snap: ReleaseUpdateSnapshot = st.get_release_update_snapshot().get_untracked();
+        let _: &mut ReleaseUpdateSnapshot = snap.set_active_sha256("sha-guest-v1".to_string());
+        let _: bool = st.get_release_update_snapshot().set(snap);
+        assert_eq!(st.active_guest_sync_identity(), "sha-guest-v1");
+        guest_v1.snapshot_state()
+    };
+    let decoded: AgentHotSwapStateV1 =
+        AgentHotSwapStateV1::from_swap_envelope(&env).expect("decode rich envelope");
+    assert_eq!(
+        decoded.get_workspace_root(),
+        &ws.to_string_lossy().into_owned()
+    );
+    assert!(!decoded.get_active_thread_messages().is_empty());
+    assert_eq!(
+        decoded.get_pending_attachment_paths(),
+        &vec!["notes.txt".to_string()]
+    );
+    let json_val: Value = decoded.to_json_value();
+    assert_eq!(AgentHotSwapStateV1::from_json_value(&json_val), decoded);
+    drop(guest_v1);
+    ReactiveRuntime::reset();
+    let mut guest_v2: AgentGuestApp = AgentGuestApp::init(init);
+    assert_eq!(guest_v2.restore_state(env), Ok(()));
+    let st2: &AgentClientState = guest_v2.agent_state.as_ref().expect("mounted agent state");
+    assert_eq!(st2.get_engine().workspace_root(), ws);
+    assert!(
+        st2.get_chat_messages()
+            .get_untracked()
+            .iter()
+            .any(|m: &ChatMessageData| m.get_content() == "Preserve this turn")
+    );
+    assert_eq!(st2.get_pending_attachments().get_untracked().len(), 1);
+    let _: io::Result<()> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn real_compiled_agent_guest_wasm_wasmi_hotswap_e2e_when_env_provided() {
+    let Ok(wasm_path) = env::var("EUV_AGENT_E2E_GUEST_WASM") else {
+        return;
+    };
+    let wasm_bytes: Vec<u8> = fs::read(&wasm_path).expect("read compiled agent guest wasm");
+    assert!(wasm_bytes.starts_with(b"\0asm"));
+    let _ui_guard: MutexGuard<'_, ()> = lock_ui_runtime();
+    ReactiveRuntime::reset();
+    let home: PathBuf = make_app_temp_dir("real-agent-wasmi-hotswap-home");
+    let ws: PathBuf = make_app_temp_dir("real-agent-wasmi-hotswap-ws");
+    seed_sample_workspace(&ws);
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        800,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home.clone()))
+            .expect("create host agent app");
+    assert!(!app.is_guest_hot_swap_active());
+    let _: Result<FrameStats, PlatformError> = app.step_game_frame(0.016);
+    let mgr_rc: Rc<RefCell<GuestHotSwapManager>> = state.get_guest_hot_swap().clone();
+    {
+        mgr_rc
+            .borrow_mut()
+            .stage_wasm_bytes_async(wasm_bytes.clone(), "99.10.11".to_string(), None, None)
+            .expect("stage real compiled agent guest wasm v1");
+    }
+    let deadline: Instant = Instant::now() + Duration::from_secs(60);
+    while Instant::now() < deadline && !app.is_guest_hot_swap_active() {
+        let _: bool = state.poll_release_updater();
+        let _: Result<FrameStats, PlatformError> = app.step_game_frame(0.016);
+        if !app.is_guest_hot_swap_active() {
+            sleep(Duration::from_millis(20));
+        }
+    }
+    assert!(
+        app.is_guest_hot_swap_active(),
+        "real compiled agent guest wasm v1 failed to activate inside wasmi"
+    );
+    let v1_sha: String = mgr_rc.borrow().active_sha256().to_string();
+    assert!(!v1_sha.is_empty());
+    let sync_state: GuestUpdaterSyncState = state.build_guest_updater_sync_state();
+    assert!(app.push_guest_updater_sync(&sync_state));
+    let stats_v1: FrameStats = app
+        .step_game_frame(0.016)
+        .expect("step real guest v1 frame");
+    assert!(stats_v1.get_draw_batches() > 0 || stats_v1.get_frame_index() > 0);
+    let mut wasm_v2: Vec<u8> = wasm_bytes;
+    let payload: &[u8] = b"\x0feuv.e2e.v2.testv2";
+    wasm_v2.push(0);
+    wasm_v2.push(payload.len() as u8);
+    wasm_v2.extend_from_slice(payload);
+    {
+        mgr_rc
+            .borrow_mut()
+            .stage_wasm_bytes_async(wasm_v2, "99.10.12".to_string(), None, None)
+            .expect("stage real compiled agent guest wasm v2");
+    }
+    let v2_deadline: Instant = Instant::now() + Duration::from_secs(60);
+    let mut swapped_to_v2: bool = false;
+    while Instant::now() < v2_deadline {
+        let _: bool = state.poll_release_updater();
+        let _: Result<FrameStats, PlatformError> = app.step_game_frame(0.016);
+        let cur_sha: String = mgr_rc.borrow().active_sha256().to_string();
+        if !cur_sha.is_empty() && cur_sha != v1_sha {
+            swapped_to_v2 = true;
+            break;
+        }
+        sleep(Duration::from_millis(20));
+    }
+    assert!(
+        swapped_to_v2,
+        "real compiled agent guest wasm failed to hot-swap v1 -> v2"
+    );
+    state.rollback_release_app_wasm();
+    let _: bool = state.poll_release_updater();
+    let _: Result<FrameStats, PlatformError> = app.step_game_frame(0.016);
+    let rolled_sha: String = mgr_rc.borrow().active_sha256().to_string();
+    assert_eq!(rolled_sha, v1_sha);
+    state.restore_release_wasm();
+    let _: bool = state.poll_release_updater();
+    let _: Result<FrameStats, PlatformError> = app.step_game_frame(0.016);
+    assert!(!app.is_guest_hot_swap_active());
+    state.disconnect_hot_updates();
+    let _: io::Result<()> = fs::remove_dir_all(&home);
+    let _: io::Result<()> = fs::remove_dir_all(&ws);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn external_file_drop_routes_into_chat_attachments_across_host_and_guest() {
+    let _ui_guard: MutexGuard<'_, ()> = lock_ui_runtime();
+    ReactiveRuntime::reset();
+    ThemeTokens::set_reduced_motion(true);
+    let home: PathBuf = make_app_temp_dir("file-drop-host-home");
+    let ws: PathBuf = make_app_temp_dir("file-drop-host-ws");
+    seed_sample_workspace(&ws);
+    let drop_file: PathBuf = ws.join("euv-agent-drop-sample.txt");
+    fs::write(&drop_file, b"dropped file payload for chat attachment").expect("write drop file");
+
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        800,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (mut host_app, host_state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home.clone()))
+            .expect("create host app for file drop");
+    let wid: WindowId = host_app.get_window_state().get_id();
+    let drop_path_str: String = drop_file.to_string_lossy().into_owned();
+    let _: Result<FrameStats, PlatformError> = host_app.step_game_frame(0.016);
+    host_app.dispatch_window_event(WindowEvent::FileDrop(
+        wid,
+        FileDropEvent::Dropped(vec![drop_path_str.clone()], Point::new(360.0, 280.0)),
+    ));
+    let host_pending: Vec<LlmMediaAttachment> =
+        host_state.get_pending_attachments().get_untracked();
+    assert!(
+        host_pending
+            .iter()
+            .any(|att: &LlmMediaAttachment| att.get_filename() == "euv-agent-drop-sample.txt")
+    );
+    assert_eq!(
+        host_state.get_active_plugin_view_id().get_untracked(),
+        VIEW_ID_CORE_CHAT
+    );
+    host_state.disconnect_hot_updates();
+    drop(host_app);
+
+    ReactiveRuntime::reset();
+    ThemeTokens::set_reduced_motion(true);
+    let mut guest_init: GuestHostInit = GuestHostInit::default();
+    let _: &mut GuestHostInit = guest_init
+        .set_viewport_width(1280.0)
+        .set_viewport_height(800.0)
+        .set_scale_factor(1.0)
+        .set_app_version("0.10.11".to_string());
+    let mut guest_app: AgentGuestApp = AgentGuestApp::init(guest_init);
+    guest_app.handle_event(GuestHostEvent::System(SystemEvent::FileDrop(
+        FileDropEvent::Dropped(vec![drop_path_str], Point::new(400.0, 300.0)),
+    )));
+    let guest_snap: GuestSwapEnvelope = guest_app.snapshot_state();
+    let decoded: AgentHotSwapStateV1 =
+        AgentHotSwapStateV1::decode_bytes(guest_snap.get_state_bytes())
+            .expect("decode guest snapshot after drop");
+    assert_eq!(decoded.get_active_route(), VIEW_ID_CORE_CHAT);
+    assert!(
+        decoded
+            .get_pending_attachment_paths()
+            .iter()
+            .any(|path: &String| path.ends_with("euv-agent-drop-sample.txt"))
+    );
+    drop(guest_app);
+    ReactiveRuntime::reset();
+    let _: io::Result<()> = fs::remove_dir_all(&home);
+    let _: io::Result<()> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn guest_http_stream_probes_updater_sync_and_kv_storage_branches() {
+    ReactiveRuntime::reset();
+    ThemeTokens::set_reduced_motion(true);
+    let home: PathBuf = make_app_temp_dir("guest-http-cov-home");
+    let ws: PathBuf = make_app_temp_dir("guest-http-cov-ws");
+    seed_sample_workspace(&ws);
+
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        800,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home.clone()))
+            .expect("create host app for guest http cov");
+    let mut profile: ModelProviderProfile = ModelProviderProfile::default();
+    let _: &mut ModelProviderProfile = profile
+        .set_name("Test OpenAI".to_string())
+        .set_base_url("https://api.example.invalid/v1".to_string())
+        .set_model_id("gpt-test".to_string())
+        .set_wire_api(ProviderWireApi::OpenAiChat);
+
+    state.register_guest_http_probe(
+        101,
+        true,
+        &profile,
+        "https://api.example.invalid/v1/models".to_string(),
+    );
+    assert!(state.ingest_guest_http_chunk(101, 200, b"{\"data\":", false));
+    assert!(state.ingest_guest_http_chunk(101, 200, b"[{\"id\":\"m1\"}]}", true));
+    assert_eq!(state.get_model_discovered_list().get_untracked().len(), 1);
+
+    state.register_guest_http_probe(
+        102,
+        false,
+        &profile,
+        "https://api.example.invalid/v1/models".to_string(),
+    );
+    assert!(state.ingest_guest_http_chunk(102, 200, b"{\"data\":[{\"id\":\"m2\"}]}", true));
+    assert_eq!(state.get_model_discovered_list().get_untracked().len(), 1);
+
+    state.register_guest_http_probe(
+        103,
+        false,
+        &profile,
+        "https://api.example.invalid/v1/models".to_string(),
+    );
+    assert!(state.ingest_guest_http_chunk(103, 401, b"unauthorized", true));
+
+    state.register_guest_http_probe(
+        104,
+        false,
+        &profile,
+        "https://api.example.invalid/v1/models".to_string(),
+    );
+    assert!(state.ingest_guest_http_chunk(104, 200, b"not-json", true));
+
+    state.register_guest_http_probe(
+        105,
+        true,
+        &profile,
+        "https://api.example.invalid/v1/models".to_string(),
+    );
+    assert!(state.ingest_guest_http_error(105, "network timeout"));
+    assert!(!state.ingest_guest_http_error(999_999, "unknown"));
+    assert!(!state.ingest_guest_http_chunk(999_999, 200, b"x", true));
+
+    let tid: String = state.get_active_thread_id().get_untracked();
+    state.register_guest_llm_stream(
+        201,
+        &tid,
+        &profile,
+        "https://api.example.invalid/v1/chat/completions".to_string(),
+    );
+    let sse_chunk_1: &[u8] =
+        b"data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"think\"}}]}\n\n";
+    let sse_chunk_2: &[u8] = b"data: {\"choices\":[{\"delta\":{\"content\":\"hello\"}}]}\n\n";
+    let sse_done: &[u8] = b"data: [DONE]\n\n";
+    assert!(state.ingest_guest_http_chunk(201, 200, sse_chunk_1, false));
+    assert!(state.ingest_guest_http_chunk(201, 200, sse_chunk_2, false));
+    assert!(state.ingest_guest_http_chunk(201, 200, sse_done, true));
+    assert_eq!(state.get_active_llm_stream_handle().get_untracked(), 0);
+
+    state.register_guest_llm_stream(
+        202,
+        &tid,
+        &profile,
+        "https://api.example.invalid/v1/chat/completions".to_string(),
+    );
+    assert!(state.ingest_guest_http_chunk(202, 500, b"server boom", true));
+
+    state.register_guest_llm_stream(
+        203,
+        &tid,
+        &profile,
+        "https://api.example.invalid/v1/chat/completions".to_string(),
+    );
+    assert!(state.ingest_guest_http_chunk(203, 200, b"   ", true));
+
+    state.register_guest_llm_stream(
+        204,
+        &tid,
+        &profile,
+        "https://api.example.invalid/v1/chat/completions".to_string(),
+    );
+    assert!(state.ingest_guest_http_chunk(
+        204,
+        200,
+        b"{\"choices\":[{\"message\":{\"content\":\"json reply\"}}]}",
+        true
+    ));
+
+    state.register_guest_llm_stream(
+        205,
+        &tid,
+        &profile,
+        "https://api.example.invalid/v1/chat/completions".to_string(),
+    );
+    assert!(state.ingest_guest_http_chunk(205, 200, b"plain fallback text", true));
+
+    state.register_guest_llm_stream(
+        206,
+        &tid,
+        &profile,
+        "https://api.example.invalid/v1/chat/completions".to_string(),
+    );
+    assert!(state.ingest_guest_http_error(206, "stream dropped"));
+    assert_eq!(state.get_active_llm_stream_handle().get_untracked(), 0);
+
+    state.on_mobile_background_pause();
+    let _: String = state.active_guest_sync_identity();
+    let mut sha_snap: ReleaseUpdateSnapshot = state.get_release_update_snapshot().get_untracked();
+    let _: &mut ReleaseUpdateSnapshot = sha_snap.set_active_sha256("abc123def".to_string());
+    let _: bool = state.get_release_update_snapshot().set(sha_snap);
+    assert_eq!(state.active_guest_sync_identity(), "abc123def");
+
+    assert!(state.switch_release_wasm_version("").is_err());
+    assert!(state.switch_release_wasm_version("missing-sha").is_err());
+    let _: bool = state.pull_hot_updates_now();
+    state.connect_hot_update_from_guest("", "", "");
+    state.connect_hot_update_from_guest("http://127.0.0.1:1", "", "canary");
+    state.connect_hot_update_from_guest("http://127.0.0.1:1", "http://127.0.0.1:8080", "prod");
+
+    let mut hu_err: HotUpdateLiveStatus = HotUpdateLiveStatus::default();
+    let _: &mut HotUpdateLiveStatus = hu_err
+        .set_server_url("http://127.0.0.1:9999".to_string())
+        .set_last_error("offline".to_string());
+    state.apply_guest_hot_update_status(&hu_err);
+    let mut hu_seq: HotUpdateLiveStatus = HotUpdateLiveStatus::default();
+    let _: &mut HotUpdateLiveStatus = hu_seq.set_connected(true).set_active_release_seq(7);
+    state.apply_guest_hot_update_status(&hu_seq);
+    let mut hu_live_no_url: HotUpdateLiveStatus = HotUpdateLiveStatus::default();
+    let _: &mut HotUpdateLiveStatus = hu_live_no_url.set_connected(true).set_sse_live(true);
+    state.apply_guest_hot_update_status(&hu_live_no_url);
+    let mut hu_live_url: HotUpdateLiveStatus = HotUpdateLiveStatus::default();
+    let _: &mut HotUpdateLiveStatus = hu_live_url
+        .set_connected(true)
+        .set_sse_live(true)
+        .set_server_url("http://127.0.0.1:9999".to_string());
+    state.apply_guest_hot_update_status(&hu_live_url);
+    let mut hu_disc_no_url: HotUpdateLiveStatus = HotUpdateLiveStatus::default();
+    let _: &mut HotUpdateLiveStatus = hu_disc_no_url.set_connected(true).set_sse_live(false);
+    state.apply_guest_hot_update_status(&hu_disc_no_url);
+    let mut hu_disc_url: HotUpdateLiveStatus = HotUpdateLiveStatus::default();
+    let _: &mut HotUpdateLiveStatus = hu_disc_url
+        .set_connected(true)
+        .set_sse_live(false)
+        .set_server_url("http://127.0.0.1:9999".to_string());
+    state.apply_guest_hot_update_status(&hu_disc_url);
+    state.apply_guest_hot_update_status(&HotUpdateLiveStatus::default());
+
+    let kv: KeyValueStore = KeyValueStore::in_memory("guest-cov");
+    let mut bundle_with_key: ClientConfigBundle = ClientConfigBundle::default();
+    let mut p_secret: ModelProviderProfile = ModelProviderProfile::default();
+    let _: &mut ModelProviderProfile = p_secret
+        .set_id("p-sec".to_string())
+        .set_name("Secret Provider".to_string())
+        .set_api_key("sk-super-secret-value-12345".to_string());
+    let _: &mut ModelConfigStore = bundle_with_key
+        .get_mut_models()
+        .set_profiles(vec![p_secret]);
+    let (redacted_1, vault_1): (ClientConfigBundle, SecretVaultStore) =
+        save_bundle_to_kv(&kv, &bundle_with_key).expect("save bundle with secret");
+    assert!(!vault_1.get_secrets().is_empty());
+    let sec_ref: String = redacted_1.get_models().get_profiles()[0]
+        .get_api_key()
+        .clone();
+    assert_eq!(
+        resolve_secret_from_kv(&kv, &sec_ref),
+        "sk-super-secret-value-12345"
+    );
+    assert_eq!(resolve_secret_from_kv(&kv, "literal-key"), "literal-key");
+    let (_, vault_2): (ClientConfigBundle, SecretVaultStore) =
+        save_bundle_to_kv(&kv, &ClientConfigBundle::default()).expect("save clean bundle");
+    assert_eq!(vault_2.get_secrets().len(), vault_1.get_secrets().len());
+    let (_, loaded_vault): (ClientConfigBundle, SecretVaultStore) = load_bundle_from_kv(&kv);
+    assert_eq!(
+        loaded_vault.get_secrets().len(),
+        vault_1.get_secrets().len()
+    );
+    let empty_threads: PersistedThreadsBundle = PersistedThreadsBundle::default();
+    save_threads_to_kv(&kv, &empty_threads).expect("save empty threads");
+    assert!(load_threads_from_kv(&kv).is_none());
+
+    let mut snap_utd: ReleaseUpdateSnapshot = ReleaseUpdateSnapshot::default();
+    let _: &mut ReleaseUpdateSnapshot = snap_utd
+        .set_phase(ReleaseUpdatePhase::UpToDate)
+        .set_current_version("0.10.11".to_string());
+    assert!(localized_updater_detail(AppLocale::En, &snap_utd).contains("0.10.11"));
+    let mut snap_aw: ReleaseUpdateSnapshot = ReleaseUpdateSnapshot::default();
+    let _: &mut ReleaseUpdateSnapshot = snap_aw
+        .set_phase(ReleaseUpdatePhase::AppliedWasm)
+        .set_latest_version("0.10.12".to_string())
+        .set_wasm_version(0);
+    assert!(localized_updater_detail(AppLocale::En, &snap_aw).contains("0.10.12"));
+
+    state.disconnect_hot_updates();
+    drop(app);
+    ReactiveRuntime::reset();
+    let _: io::Result<()> = fs::remove_dir_all(&home);
+    let _: io::Result<()> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn guest_hot_swap_ext_codec_limits_and_host_http_event_dispatch() {
+    let base: Vec<u8> = AgentHotSwapStateV1::default().encode_bytes();
+    let prefix: &[u8] = match base
+        .windows(AGENT_HOT_SWAP_EXT_MAGIC.len())
+        .position(|w: &[u8]| w == AGENT_HOT_SWAP_EXT_MAGIC)
+    {
+        Some(ext_pos) => &base[..ext_pos],
+        None => &base[..],
+    };
+
+    let mut over_panes: Vec<u8> = prefix.to_vec();
+    over_panes.extend_from_slice(&AGENT_HOT_SWAP_EXT_MAGIC);
+    over_panes.extend_from_slice(&((AGENT_HOT_SWAP_MAX_ROUTE_STACK + 1) as u32).to_le_bytes());
+    assert!(matches!(
+        AgentHotSwapStateV1::decode_bytes(&over_panes),
+        Err(GuestAbiError::LimitExceeded { .. })
+    ));
+
+    let mut over_msgs: Vec<u8> = prefix.to_vec();
+    over_msgs.extend_from_slice(&AGENT_HOT_SWAP_EXT_MAGIC);
+    over_msgs.extend_from_slice(&0_u32.to_le_bytes());
+    over_msgs.push(1);
+    over_msgs.extend_from_slice(&0_u32.to_le_bytes());
+    over_msgs.extend_from_slice(&((AGENT_HOT_SWAP_MAX_MESSAGES + 1) as u32).to_le_bytes());
+    assert!(matches!(
+        AgentHotSwapStateV1::decode_bytes(&over_msgs),
+        Err(GuestAbiError::LimitExceeded { .. })
+    ));
+
+    let mut over_atts: Vec<u8> = prefix.to_vec();
+    over_atts.extend_from_slice(&AGENT_HOT_SWAP_EXT_MAGIC);
+    over_atts.extend_from_slice(&0_u32.to_le_bytes());
+    over_atts.push(1);
+    over_atts.extend_from_slice(&0_u32.to_le_bytes());
+    over_atts.extend_from_slice(&0_u32.to_le_bytes());
+    over_atts.extend_from_slice(&((AGENT_HOT_SWAP_MAX_ATTACHMENTS + 1) as u32).to_le_bytes());
+    assert!(matches!(
+        AgentHotSwapStateV1::decode_bytes(&over_atts),
+        Err(GuestAbiError::LimitExceeded { .. })
+    ));
+
+    ReactiveRuntime::reset();
+    ThemeTokens::set_reduced_motion(true);
+    let mut guest_init: GuestHostInit = GuestHostInit::default();
+    let _: &mut GuestHostInit = guest_init
+        .set_viewport_width(1280.0)
+        .set_viewport_height(800.0)
+        .set_scale_factor(1.0)
+        .set_app_version("0.10.11".to_string());
+    let mut guest_app: AgentGuestApp = AgentGuestApp::init(guest_init);
+    guest_app.handle_event(GuestHostEvent::HttpChunk {
+        request_id: 777,
+        status: 200,
+        headers_json: String::new(),
+        chunk: b"chunk".to_vec(),
+        done: true,
+    });
+    guest_app.handle_event(GuestHostEvent::HttpError {
+        request_id: 778,
+        message: "err".to_string(),
+    });
+    drop(guest_app);
+    ReactiveRuntime::reset();
+}

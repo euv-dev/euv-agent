@@ -42,7 +42,7 @@ fn build_provider_request_headers_covers_all_four_wire_protocols_and_custom_head
     );
     assert!(resp_headers.contains(&("Authorization".to_string(), "Bearer sk-resp".to_string(),)));
 
-    let anth: ModelProviderProfile = sample_profile(
+    let mut anth: ModelProviderProfile = sample_profile(
         ProviderWireApi::AnthropicMessages,
         "https://api.anthropic.com",
         "claude-sonnet-4-5",
@@ -51,6 +51,25 @@ fn build_provider_request_headers_covers_all_four_wire_protocols_and_custom_head
         ProviderStepResponse::build_provider_request_headers(&anth, "sk-ant-key", true);
     assert!(anth_headers.contains(&("x-api-key".to_string(), "sk-ant-key".to_string())));
     assert!(anth_headers.contains(&("anthropic-version".to_string(), "2023-06-01".to_string())));
+    let _: Option<String> = anth
+        .get_mut_custom_headers()
+        .insert("Anthropic-Version".to_string(), "2025-01-01".to_string());
+    let _: Option<String> = anth
+        .get_mut_custom_headers()
+        .insert("   ".to_string(), "ignored".to_string());
+    let overridden_headers: Vec<(String, String)> =
+        ProviderStepResponse::build_provider_request_headers(&anth, "sk-ant-key", true);
+    let version_matches: Vec<&(String, String)> = overridden_headers
+        .iter()
+        .filter(|(k, _): &&(String, String)| k.eq_ignore_ascii_case("anthropic-version"))
+        .collect();
+    assert_eq!(version_matches.len(), 1);
+    assert_eq!(version_matches[0].1, "2025-01-01");
+    assert!(
+        !overridden_headers
+            .iter()
+            .any(|(k, _): &(String, String)| k.trim().is_empty())
+    );
 
     let gemini: ModelProviderProfile = sample_profile(
         ProviderWireApi::GeminiGenerateContent,

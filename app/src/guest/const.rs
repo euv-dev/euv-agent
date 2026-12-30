@@ -43,17 +43,41 @@ pub const AGENT_GUEST_CHANNEL_MOBILE_WORKSPACE_PICKED: &str = "mobile_workspace_
 /// Custom event channel forwarding a mobile native captured vision frame (`source\nfacing\nbase64_jpeg`) into the active guest WASM runtime.
 pub const AGENT_GUEST_CHANNEL_MOBILE_VISION_FRAME: &str = "mobile_vision_frame";
 
+/// Optional binary extension magic prefix for extended `AgentHotSwapStateV1` continuity fields.
+pub(crate) const AGENT_HOT_SWAP_EXT_MAGIC: [u8; 4] = *b"EGX2";
+
 /// Maximum UTF-8 string byte length accepted inside a decoded `AgentHotSwapStateV1` field.
 pub(crate) const AGENT_HOT_SWAP_MAX_STR_BYTES: usize = 65_536;
 
 /// Maximum route stack depth accepted inside a decoded `AgentHotSwapStateV1` snapshot.
 pub(crate) const AGENT_HOT_SWAP_MAX_ROUTE_STACK: usize = 64;
 
+/// Maximum active-thread messages preserved inside a compact `AgentHotSwapStateV1` snapshot.
+pub(crate) const AGENT_HOT_SWAP_MAX_MESSAGES: usize = 64;
+
+/// Maximum pending attachment paths preserved inside an `AgentHotSwapStateV1` snapshot.
+pub(crate) const AGENT_HOT_SWAP_MAX_ATTACHMENTS: usize = 32;
+
+/// Maximum UTF-8 byte length preserved per individual message content inside `AgentHotSwapStateV1`.
+pub(crate) const AGENT_HOT_SWAP_MAX_MSG_BYTES: usize = 16_384;
+
 /// Diagnostic field name for oversized string fields during snapshot decode.
 pub(crate) const AGENT_GUEST_FIELD_SNAPSHOT_STR: &str = "agent_snapshot_str";
 
 /// Diagnostic field name for oversized route stack arrays during snapshot decode.
 pub(crate) const AGENT_GUEST_FIELD_ROUTE_STACK: &str = "agent_route_stack";
+
+/// Diagnostic field name for oversized route stack pane arrays during snapshot decode.
+pub(crate) const AGENT_GUEST_FIELD_ROUTE_PANES: &str = "agent_route_stack_panes";
+
+/// Diagnostic field name for invalid mobile workspace pane discriminant tags.
+pub(crate) const AGENT_GUEST_FIELD_MOBILE_PANE: &str = "agent_mobile_pane";
+
+/// Diagnostic field name for oversized active thread message arrays during snapshot decode.
+pub(crate) const AGENT_GUEST_FIELD_MESSAGES: &str = "agent_active_thread_messages";
+
+/// Diagnostic field name for oversized pending attachment arrays during snapshot decode.
+pub(crate) const AGENT_GUEST_FIELD_ATTACHMENTS: &str = "agent_pending_attachment_paths";
 
 /// Diagnostic field name for invalid theme mode preference tags.
 pub(crate) const AGENT_GUEST_FIELD_THEME_MODE_PREF: &str = "theme_mode_pref";
@@ -105,3 +129,27 @@ pub(crate) const AGENT_HS_JSON_ACTIVE_OVERLAY: &str = "active_overlay";
 
 /// JSON field key `focused_target` for [`AgentHotSwapStateV1`].
 pub(crate) const AGENT_HS_JSON_FOCUSED_TARGET: &str = "focused_target";
+
+/// JSON field key `route_stack_panes` for [`AgentHotSwapStateV1`].
+pub(crate) const AGENT_HS_JSON_ROUTE_STACK_PANES: &str = "route_stack_panes";
+
+/// JSON field key `active_mobile_pane` for [`AgentHotSwapStateV1`].
+pub(crate) const AGENT_HS_JSON_ACTIVE_MOBILE_PANE: &str = "active_mobile_pane";
+
+/// JSON field key `workspace_root` for [`AgentHotSwapStateV1`].
+pub(crate) const AGENT_HS_JSON_WORKSPACE_ROOT: &str = "workspace_root";
+
+/// JSON field key `active_thread_messages` for [`AgentHotSwapStateV1`].
+pub(crate) const AGENT_HS_JSON_ACTIVE_THREAD_MESSAGES: &str = "active_thread_messages";
+
+/// JSON field key `pending_attachment_paths` for [`AgentHotSwapStateV1`].
+pub(crate) const AGENT_HS_JSON_PENDING_ATTACHMENT_PATHS: &str = "pending_attachment_paths";
+
+/// JSON field key `role` for compact [`AgentHotSwapMessageV1`] entries.
+pub(crate) const AGENT_HS_JSON_MSG_ROLE: &str = "role";
+
+/// JSON field key `author` for compact [`AgentHotSwapMessageV1`] entries.
+pub(crate) const AGENT_HS_JSON_MSG_AUTHOR: &str = "author";
+
+/// JSON field key `content` for compact [`AgentHotSwapMessageV1`] entries.
+pub(crate) const AGENT_HS_JSON_MSG_CONTENT: &str = "content";

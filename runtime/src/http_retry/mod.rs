@@ -3,9 +3,13 @@ mod r#enum;
 mod r#fn;
 mod r#impl;
 mod r#struct;
+#[cfg(not(target_arch = "wasm32"))]
+mod r#type;
 
 pub use {r#const::*, r#enum::*, r#struct::*};
 
 pub(crate) use r#fn::*;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use r#type::*;
 
 use super::*;

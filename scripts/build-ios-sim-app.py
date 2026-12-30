@@ -267,9 +267,14 @@ def generate_ios_host_project(
     main_m_tmpl = (tmpl_dir / "ios_main.m.tmpl").read_text(encoding="utf-8")
 
     host_lib_rs = host_lib_tmpl
+    showcase_import = (
+        "use euv_showcase::ShowcaseState;"
+        if "use euv_showcase::ShowcaseState;" in host_lib_rs
+        else "use euv_example::ShowcaseState;"
+    )
     host_lib_rs = replace_exact(
         host_lib_rs,
-        "use euv_example::ShowcaseState;",
+        showcase_import,
         (
             "use euv_agent_app::{\n"
             "    AGENT_GUEST_CHANNEL_MOBILE_ATTACHMENT_PICKED, AGENT_GUEST_CHANNEL_MOBILE_QR_SCANNED,\n"
@@ -398,7 +403,7 @@ def generate_ios_host_project(
     host_lib_rs = replace_exact(
         host_lib_rs,
         "    drop(boxed);",
-        "    boxed.state.flush_persistent_state_for_lifecycle();\n    boxed.state.stop_local_peer_host();\n    drop(boxed);",
+        "    boxed.state.disconnect_hot_updates();\n    boxed.state.flush_persistent_state_for_lifecycle();\n    boxed.state.stop_local_peer_host();\n    drop(boxed);",
         "ios host_lib destroy peer cleanup",
     )
     host_lib_rs = replace_exact(
@@ -411,12 +416,51 @@ def generate_ios_host_project(
             "            h.pending_foreground_sync = true;\n"
             "            euv::Context::notify_frame_needed();\n"
             "        } else if tag == 4 || tag == 5 || tag == 6 {\n"
-            "            h.state.flush_persistent_state_for_lifecycle();\n"
+            "            h.state.on_mobile_background_pause();\n"
             "        }\n"
             "    }));"
         ),
         "ios host_lib panic-safe lifecycle dispatch",
     )
+    if "last_guest_updater_sync: Option<GuestUpdaterSyncState>," in host_lib_rs:
+        host_lib_rs = replace_exact(
+            host_lib_rs,
+            "    last_guest_updater_sync: Option<GuestUpdaterSyncState>,",
+            "    last_guest_updater_sync: Option<(String, GuestUpdaterSyncState)>,",
+            "ios host_lib guest updater sync field",
+        )
+        host_lib_rs = replace_exact(
+            host_lib_rs,
+            (
+                "fn sync_ios_guest_updater(h: &mut EuvIosHandle) {\n"
+                "    if h.app.is_guest_hot_swap_active() {\n"
+                "        let sync_now: GuestUpdaterSyncState = h.state.build_guest_updater_sync_state();\n"
+                "        if h.last_guest_updater_sync.as_ref() != Some(&sync_now) {\n"
+                "            let _: bool = h.app.push_guest_updater_sync(&sync_now);\n"
+                "            h.last_guest_updater_sync = Some(sync_now);\n"
+                "        }\n"
+                "    } else if h.last_guest_updater_sync.is_some() {\n"
+                "        h.last_guest_updater_sync = None;\n"
+                "    }\n"
+                "}"
+            ),
+            (
+                "fn sync_ios_guest_updater(h: &mut EuvIosHandle) {\n"
+                "    if h.app.is_guest_hot_swap_active() {\n"
+                "        let guest_id: String = h.state.active_guest_sync_identity();\n"
+                "        let sync_now: GuestUpdaterSyncState = h.state.build_guest_updater_sync_state();\n"
+                "        let sync_key: (String, GuestUpdaterSyncState) = (guest_id, sync_now);\n"
+                "        if h.last_guest_updater_sync.as_ref() != Some(&sync_key) {\n"
+                "            let _: bool = h.app.push_guest_updater_sync(&sync_key.1);\n"
+                "            h.last_guest_updater_sync = Some(sync_key);\n"
+                "        }\n"
+                "    } else if h.last_guest_updater_sync.is_some() {\n"
+                "        h.last_guest_updater_sync = None;\n"
+                "    }\n"
+                "}"
+            ),
+            "ios host_lib guest updater sync key",
+        )
     ios_needs_old = (
         "    if h.width == 0\n"
         "        || h.height == 0\n"
@@ -439,11 +483,27 @@ def generate_ios_host_project(
         ),
         "ios host_lib needs_frame poll",
     )
-    if "h.state.poll_async_loads()" in host_lib_rs:
-        host_lib_rs = host_lib_rs.replace("h.state.poll_async_loads()", "h.state.poll_mobile_runtime()")
+    ios_step_with_sync = (
+        "    let _: bool = h.state.poll_async_loads();\n"
+        "    sync_ios_guest_updater(h);\n"
+        "    let Ok(stats) = h.app.step_game_frame(normalize_ios_dt(dt)) else {\n"
+        "        return 0;\n"
+        "    };"
+    )
+    ios_step_legacy = (
+        "    let Ok(stats) = h.app.step_game_frame(normalize_ios_dt(dt)) else {\n"
+        "        return 0;\n"
+        "    };"
+    )
+    has_ios_guest_sync = ios_step_with_sync in host_lib_rs
+    ios_step_anchor = ios_step_with_sync if has_ios_guest_sync else ios_step_legacy
+    if not has_ios_guest_sync and "h.state.poll_async_loads()" in host_lib_rs:
+        host_lib_rs = host_lib_rs.replace("    let _: bool = h.state.poll_async_loads();\n", "")
+    ios_sync_before_step = "    sync_ios_guest_updater(h);\n" if has_ios_guest_sync else ""
+    ios_sync_after_fg = "        sync_ios_guest_updater(h);\n" if has_ios_guest_sync else ""
     host_lib_rs = replace_exact(
         host_lib_rs,
-        "    let Ok(stats) = h.app.step_game_frame(normalize_ios_dt(dt)) else {\n        return 0;\n    };",
+        ios_step_anchor,
         (
             "    let mut att_buf: [u8; 4096] = [0u8; 4096];\n"
             "    let att_len: i32 = unsafe { euv_agent_ios_take_picked_attachment_path(att_buf.as_mut_ptr(), att_buf.len()) };\n"
@@ -470,15 +530,20 @@ def generate_ios_host_project(
             "    if !deferred_fg_sync {\n"
             "        let _: bool = h.state.poll_mobile_runtime();\n"
             "    }\n"
+            f"{ios_sync_before_step}"
             "    let Ok(stats) = h.app.step_game_frame(normalize_ios_dt(dt)) else {\n"
             "        return 0;\n"
             "    };\n"
             "    if deferred_fg_sync && AgentClientState::on_mobile_foreground_resume(&h.state) {\n"
+            f"{ios_sync_after_fg}"
             "        euv::Context::notify_frame_needed();\n"
             "    }"
         ),
         "ios host_lib step frame runtime poll",
     )
+    for forbidden in ("euv_example", "euv_showcase", "ShowcaseState", "poll_async_loads"):
+        if forbidden in host_lib_rs:
+            raise RuntimeError(f"Unpatched showcase symbol {forbidden!r} remained in generated iOS host lib.rs")
 
     main_m = replace_exact(
         main_m_tmpl,

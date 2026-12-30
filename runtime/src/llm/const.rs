@@ -380,23 +380,17 @@ pub const JKEY_MESSAGES: &str = "messages";
 /// JSON key `max_tokens`.
 pub const JKEY_MAX_TOKENS: &str = "max_tokens";
 
-/// JSON key `max_completion_tokens`.
-pub const JKEY_MAX_COMPLETION_TOKENS: &str = "max_completion_tokens";
+/// Maximum sequential HTTP 400/422 compatibility fallback mutations per provider step (`prompt_cache_key`).
+pub const LLM_COMPAT_MAX_MUTATIONS: usize = 1;
 
-/// Maximum sequential HTTP 400/422 parameter-compatibility fallback mutations per provider step.
-pub const LLM_COMPAT_MAX_MUTATIONS: usize = 3;
+/// JSON key `request_params`.
+pub const JKEY_REQUEST_PARAMS: &str = "request_params";
 
-/// JSON key `temperature`.
-pub const JKEY_TEMPERATURE: &str = "temperature";
+/// JSON key `custom_headers`.
+pub const JKEY_CUSTOM_HEADERS: &str = "custom_headers";
 
 /// JSON key `tools`.
 pub const JKEY_TOOLS: &str = "tools";
-
-/// JSON key `reasoning_effort`.
-pub const JKEY_REASONING_EFFORT: &str = "reasoning_effort";
-
-/// JSON key `max_output_tokens`.
-pub const JKEY_MAX_OUTPUT_TOKENS: &str = "max_output_tokens";
 
 /// JSON key `instructions`.
 pub const JKEY_INSTRUCTIONS: &str = "instructions";
@@ -421,12 +415,6 @@ pub const JKEY_RESPONSE: &str = "response";
 
 /// JSON key `functionDeclarations`.
 pub const JKEY_FUNCTION_DECLARATIONS: &str = "functionDeclarations";
-
-/// JSON key `generationConfig`.
-pub const JKEY_GENERATION_CONFIG: &str = "generationConfig";
-
-/// JSON key `maxOutputTokens`.
-pub const JKEY_MAX_OUTPUT_TOKENS_CAMEL: &str = "maxOutputTokens";
 
 /// JSON key `systemInstruction`.
 pub const JKEY_SYSTEM_INSTRUCTION: &str = "systemInstruction";
@@ -962,6 +950,12 @@ pub const TOOL_DESC_CLIENT_EXTENSIONS: &str = "Control progressive skills, MCP s
 
 /// Tool description for `client_ui`.
 pub const TOOL_DESC_CLIENT_UI: &str = "Control client UI modals, overlays, drawers, and Settings tabs: status, open_settings, close_settings, open_overlay, close_overlay, toggle_overlay, or pop_overlay.";
+
+/// Parameter description for `client_upsert_model.request_params`.
+pub const PARAM_DESC_REQUEST_PARAMS: &str = "Optional JSON object of arbitrary upstream request body parameters (replaces existing map; supports dot-paths such as reasoning.effort or generationConfig.temperature).";
+
+/// Parameter description for `client_upsert_model.custom_headers`.
+pub const PARAM_DESC_CUSTOM_HEADERS: &str = "Optional JSON object of custom HTTP request headers forwarded to the provider (replaces existing map).";
 
 /// JSON key `op` for domain-grouped client self-control tools.
 pub const JKEY_CLIENT_OP: &str = "op";
@@ -1998,54 +1992,6 @@ pub(crate) const PROMPT_CACHE_KEY_REJECT_MARKERS: [&str; 10] = [
     "additional properties",
     "not allowed",
 ];
-
-/// Lowercase error fragments indicating an upstream rejected a generation parameter or its value.
-pub(crate) const LLM_PARAM_REJECT_MARKERS: [&str; 14] = [
-    "unknown",
-    "unrecognized",
-    "unexpected",
-    "unsupported",
-    "not supported",
-    "does not support",
-    "only the default",
-    "extra_forbidden",
-    "extra inputs",
-    "invalid",
-    "not permitted",
-    "additional properties",
-    "not allowed",
-    "use '",
-];
-
-/// Lowercase exact model identifier for OpenAI `gpt-5`.
-pub(crate) const OPENAI_MODEL_GPT5_EXACT: &str = "gpt-5";
-
-/// Lowercase hyphen-delimited prefix for OpenAI `gpt-5-*` models.
-pub(crate) const OPENAI_MODEL_GPT5_DASH_PREFIX: &str = "gpt-5-";
-
-/// Lowercase dot-delimited prefix for OpenAI `gpt-5.*` models.
-pub(crate) const OPENAI_MODEL_GPT5_DOT_PREFIX: &str = "gpt-5.";
-
-/// Lowercase exact model identifier for OpenAI `o1`.
-pub(crate) const OPENAI_MODEL_O1_EXACT: &str = "o1";
-
-/// Lowercase hyphen-delimited prefix for OpenAI `o1-*` models.
-pub(crate) const OPENAI_MODEL_O1_DASH_PREFIX: &str = "o1-";
-
-/// Lowercase exact model identifier for OpenAI `o3`.
-pub(crate) const OPENAI_MODEL_O3_EXACT: &str = "o3";
-
-/// Lowercase hyphen-delimited prefix for OpenAI `o3-*` models.
-pub(crate) const OPENAI_MODEL_O3_DASH_PREFIX: &str = "o3-";
-
-/// Lowercase exact model identifier for OpenAI `o4`.
-pub(crate) const OPENAI_MODEL_O4_EXACT: &str = "o4";
-
-/// Lowercase hyphen-delimited prefix for OpenAI `o4-*` models.
-pub(crate) const OPENAI_MODEL_O4_DASH_PREFIX: &str = "o4-";
-
-/// Lowercase hyphen-delimited prefix for OpenAI `codex-*` models.
-pub(crate) const OPENAI_MODEL_CODEX_PREFIX: &str = "codex-";
 
 /// Prefix tagging concise grounded-memory context notes emitted strictly for verified `Grounded` verdicts.
 pub(crate) const GROUNDED_MEMORY_NOTE_PREFIX: &str = "[Grounded Memory]";

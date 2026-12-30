@@ -56,46 +56,136 @@ impl ProviderWireApi {
     }
 }
 
-/// Parsing and display helpers for [`ReasoningEffort`].
-impl ReasoningEffort {
-    /// Returns the lowercase wire label for this reasoning effort tier.
-    ///
-    /// # Returns
-    ///
-    /// - `&'static str` - Lowercase effort string.
-    #[must_use]
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            Self::Default => EFFORT_LABEL_DEFAULT,
-            Self::Low => EFFORT_LABEL_LOW,
-            Self::Medium => EFFORT_LABEL_MEDIUM,
-            Self::High => EFFORT_LABEL_HIGH,
-        }
-    }
-
-    /// Parses a user-supplied reasoning effort string loosely.
+/// Custom deserialization for [`ModelProviderProfile`] supporting lossless one-way migration from legacy `max_tokens`, `temperature`, and `reasoning_effort` fields into `request_params`.
+impl<'de> Deserialize<'de> for ModelProviderProfile {
+    /// Deserializes a [`ModelProviderProfile`] from current or legacy JSON formats.
     ///
     /// # Arguments
     ///
-    /// - `&str` - Raw effort string (`low`, `medium`, `high`, or `default`).
+    /// - `D` - Serde deserializer instance.
     ///
     /// # Returns
     ///
-    /// - `Self` - Parsed reasoning effort tier.
-    #[must_use]
-    pub fn from_str_loose(raw: &str) -> Self {
-        match raw.trim().to_ascii_lowercase().as_str() {
-            EFFORT_LABEL_LOW => Self::Low,
-            EFFORT_LABEL_MEDIUM => Self::Medium,
-            EFFORT_LABEL_HIGH => Self::High,
-            _ => Self::Default,
-        }
+    /// - `Result<Self, D::Error>` - Deserialized provider profile with migrated `request_params` when applicable.
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let mut obj: Map<String, serde_json::Value> = Map::deserialize(deserializer)?;
+        let id: String = Self::take_field_or_default(&mut obj, PROFILE_FIELD_ID)?;
+        let name: String = Self::take_field_or_default(&mut obj, PROFILE_FIELD_NAME)?;
+        let wire_api: ProviderWireApi =
+            Self::take_field_or_default(&mut obj, PROFILE_FIELD_WIRE_API)?;
+        let base_url: String = Self::take_field_or_default(&mut obj, PROFILE_FIELD_BASE_URL)?;
+        let api_key: String = Self::take_field_or_default(&mut obj, PROFILE_FIELD_API_KEY)?;
+        let model_id: String = Self::take_field_or_default(&mut obj, PROFILE_FIELD_MODEL_ID)?;
+        let available_models: Vec<String> =
+            Self::take_field_or_default(&mut obj, PROFILE_FIELD_AVAILABLE_MODELS)?;
+        let context_window: u32 =
+            Self::take_field_or_default(&mut obj, PROFILE_FIELD_CONTEXT_WINDOW)?;
+        let request_params_opt: Option<BTreeMap<String, serde_json::Value>> =
+            Self::take_optional_field(&mut obj, PROFILE_FIELD_REQUEST_PARAMS)?;
+        let max_tokens: Option<u32> = Self::take_optional_field(&mut obj, PARAM_KEY_MAX_TOKENS)?;
+        let temperature: Option<f32> = Self::take_optional_field(&mut obj, PARAM_KEY_TEMPERATURE)?;
+        let reasoning_effort: Option<String> =
+            Self::take_optional_field(&mut obj, PARAM_KEY_REASONING_EFFORT)?;
+        let custom_headers: BTreeMap<String, String> =
+            Self::take_field_or_default(&mut obj, PROFILE_FIELD_CUSTOM_HEADERS)?;
+        let pricing: Option<ModelPricingPerMillion> =
+            Self::take_optional_field(&mut obj, PROFILE_FIELD_PRICING)?;
+        let resolved_params: BTreeMap<String, serde_json::Value> = match request_params_opt {
+            Some(map) => map,
+            None => Self::migrate_legacy_request_params(
+                wire_api,
+                max_tokens,
+                temperature,
+                reasoning_effort.as_deref(),
+            ),
+        };
+        let mut profile: Self = Self::new(id, name, wire_api, base_url, api_key, model_id);
+        let _: &mut Self = profile
+            .set_available_models(available_models)
+            .set_context_window(context_window)
+            .set_request_params(resolved_params)
+            .set_custom_headers(custom_headers)
+            .set_pricing(pricing);
+        Ok(profile)
     }
 }
 
-/// Validation and factory helpers for [`ModelProviderProfile`].
+/// Validation, parameter formatting, merging, and factory helpers for [`ModelProviderProfile`].
 impl ModelProviderProfile {
-    /// Creates a new custom profile initialized with sensible default context, token, and temperature limits.
+    /// Removes and deserializes an optional field from `obj`, defaulting when absent or JSON `null`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut Map<String, serde_json::Value>` - Mutable deserialized JSON object map.
+    /// - `&str` - Field key name to extract.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<T, E>` - Deserialized value or `T::default()` when absent.
+    fn take_field_or_default<T, E>(
+        obj: &mut Map<String, serde_json::Value>,
+        key: &str,
+    ) -> Result<T, E>
+    where
+        T: for<'a> Deserialize<'a> + Default,
+        E: de::Error,
+    {
+        match obj.remove(key) {
+            None | Some(serde_json::Value::Null) => Ok(T::default()),
+            Some(val) => from_value::<T>(val).map_err(E::custom),
+        }
+    }
+
+    /// Removes and deserializes an optional field from `obj`, returning `Ok(None)` when absent or JSON `null`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut Map<String, serde_json::Value>` - Mutable deserialized JSON object map.
+    /// - `&str` - Field key name to extract.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Option<T>, E>` - Parsed `Some(T)` when present and non-null, or `None`.
+    fn take_optional_field<T, E>(
+        obj: &mut Map<String, serde_json::Value>,
+        key: &str,
+    ) -> Result<Option<T>, E>
+    where
+        T: for<'a> Deserialize<'a>,
+        E: de::Error,
+    {
+        match obj.remove(key) {
+            None | Some(serde_json::Value::Null) => Ok(None),
+            Some(val) => from_value::<T>(val).map(Some).map_err(E::custom),
+        }
+    }
+    /// Returns the minimal starter `request_params` map for a newly created profile on `wire_api`.
+    ///
+    /// # Arguments
+    ///
+    /// - `ProviderWireApi` - Target upstream wire protocol.
+    ///
+    /// # Returns
+    ///
+    /// - `BTreeMap<String, serde_json::Value>` - Starter JSON request body parameters (Anthropic seeds `max_tokens`; all other protocols default empty).
+    #[must_use]
+    pub fn default_request_params_for_wire(
+        wire_api: ProviderWireApi,
+    ) -> BTreeMap<String, serde_json::Value> {
+        let mut params: BTreeMap<String, serde_json::Value> = BTreeMap::new();
+        if wire_api == ProviderWireApi::AnthropicMessages {
+            let _: Option<serde_json::Value> = params.insert(
+                PARAM_KEY_MAX_TOKENS.to_string(),
+                serde_json::Value::from(DEFAULT_MODEL_MAX_TOKENS),
+            );
+        }
+        params
+    }
+
+    /// Creates a new custom profile initialized with sensible default context window and wire-appropriate starter `request_params`.
     ///
     /// # Arguments
     ///
@@ -108,7 +198,7 @@ impl ModelProviderProfile {
     ///
     /// # Returns
     ///
-    /// - `Self` - Ready-to-use profile populated with default generation limits.
+    /// - `Self` - Ready-to-use profile populated with default context window and starter request parameters.
     #[must_use]
     pub fn with_defaults(
         id: String,
@@ -118,11 +208,236 @@ impl ModelProviderProfile {
         api_key: String,
         model_id: String,
     ) -> Self {
+        let starter_params: BTreeMap<String, serde_json::Value> =
+            Self::default_request_params_for_wire(wire_api);
         let mut profile: Self = Self::new(id, name, wire_api, base_url, api_key, model_id);
-        profile.set_context_window(DEFAULT_MODEL_CONTEXT_WINDOW);
-        profile.set_max_tokens(DEFAULT_MODEL_MAX_TOKENS);
-        profile.set_temperature(DEFAULT_MODEL_TEMPERATURE);
+        let _: &mut Self = profile
+            .set_context_window(DEFAULT_MODEL_CONTEXT_WINDOW)
+            .set_request_params(starter_params);
         profile
+    }
+
+    /// Parses a user-entered parameter value string into a typed JSON value (numbers, booleans, `null`, arrays, objects, quoted strings, or plain strings).
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw value string entered in the parameter editor.
+    ///
+    /// # Returns
+    ///
+    /// - `serde_json::Value` - Parsed typed JSON value or fallback JSON string.
+    #[must_use]
+    pub fn parse_param_value(raw: &str) -> serde_json::Value {
+        let trimmed: &str = raw.trim();
+        if trimmed.is_empty() {
+            return serde_json::Value::String(String::new());
+        }
+        match from_str::<serde_json::Value>(trimmed) {
+            Ok(parsed) => parsed,
+            Err(_) => serde_json::Value::String(trimmed.to_string()),
+        }
+    }
+
+    /// Formats a typed JSON parameter value into an editable string that round-trips losslessly through [`Self::parse_param_value`].
+    ///
+    /// # Arguments
+    ///
+    /// - `&serde_json::Value` - Stored JSON parameter value.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Compact human-editable text representation.
+    #[must_use]
+    pub fn format_param_value(value: &serde_json::Value) -> String {
+        match value {
+            serde_json::Value::String(s) => {
+                let trimmed: &str = s.trim();
+                let needs_quotes: bool = trimmed != s.as_str()
+                    || (!trimmed.is_empty() && from_str::<serde_json::Value>(trimmed).is_ok());
+                if needs_quotes {
+                    to_string(value).unwrap_or_else(|_: Error| s.clone())
+                } else {
+                    s.clone()
+                }
+            }
+            _ => to_string(value).unwrap_or_default(),
+        }
+    }
+
+    /// Merges all configured `request_params` entries into `payload`, supporting dot-separated nested object paths and recursive object deep-merging.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut serde_json::Value` - Outgoing JSON request payload object to enrich in place.
+    pub fn apply_request_params(&self, payload: &mut serde_json::Value) {
+        let Some(root) = payload.as_object_mut() else {
+            return;
+        };
+        for (raw_key, value) in self.get_request_params().iter() {
+            let trimmed_key: &str = raw_key.trim();
+            if trimmed_key.is_empty() {
+                continue;
+            }
+            Self::insert_param_path(root, trimmed_key, value.clone());
+        }
+    }
+
+    /// Reads any user-configured output token limit from `request_params` (`max_completion_tokens`, `max_output_tokens`, `max_tokens`, or Gemini `generationConfig.maxOutputTokens`), returning `0` when unspecified.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Configured output token reserve, or `0` when not configured.
+    #[must_use]
+    pub fn configured_max_output_tokens(&self) -> u64 {
+        let params: &BTreeMap<String, serde_json::Value> = self.get_request_params();
+        for key in [
+            PARAM_KEY_MAX_COMPLETION_TOKENS,
+            PARAM_KEY_MAX_OUTPUT_TOKENS,
+            PARAM_KEY_MAX_TOKENS,
+            PARAM_KEY_GEMINI_MAX_OUTPUT_TOKENS,
+        ] {
+            if let Some(val) = params.get(key).and_then(serde_json::Value::as_u64)
+                && val > 0
+            {
+                return val;
+            }
+        }
+        params
+            .get(PARAM_KEY_GEMINI_GENERATION_CONFIG)
+            .and_then(|cfg: &serde_json::Value| cfg.get(PARAM_KEY_GEMINI_MAX_OUTPUT_TOKENS_LEAF))
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(0)
+    }
+
+    /// Migrates legacy `max_tokens`, `temperature`, and `reasoning_effort` fields into a wire-appropriate `request_params` map when loading pre-KV persisted profiles.
+    ///
+    /// # Arguments
+    ///
+    /// - `ProviderWireApi` - Profile wire protocol.
+    /// - `Option<u32>` - Legacy maximum output tokens field.
+    /// - `Option<f32>` - Legacy sampling temperature field.
+    /// - `Option<&str>` - Legacy reasoning effort label.
+    ///
+    /// # Returns
+    ///
+    /// - `BTreeMap<String, serde_json::Value>` - Migrated request parameters map.
+    fn migrate_legacy_request_params(
+        wire_api: ProviderWireApi,
+        max_tokens: Option<u32>,
+        temperature: Option<f32>,
+        reasoning_effort: Option<&str>,
+    ) -> BTreeMap<String, serde_json::Value> {
+        let mut params: BTreeMap<String, serde_json::Value> = BTreeMap::new();
+        if let Some(tok) = max_tokens
+            && tok > 0
+        {
+            let tok_key: &str = match wire_api {
+                ProviderWireApi::OpenAiResponses => PARAM_KEY_MAX_OUTPUT_TOKENS,
+                ProviderWireApi::GeminiGenerateContent => PARAM_KEY_GEMINI_MAX_OUTPUT_TOKENS,
+                ProviderWireApi::OpenAiChat | ProviderWireApi::AnthropicMessages => {
+                    PARAM_KEY_MAX_TOKENS
+                }
+            };
+            let _: Option<serde_json::Value> =
+                params.insert(tok_key.to_string(), serde_json::Value::from(tok));
+        }
+        if let Some(temp) = temperature
+            && temp.is_finite()
+        {
+            let rounded: f64 = (f64::from(temp) * 10_000.0).round() / 10_000.0;
+            let temp_key: &str = match wire_api {
+                ProviderWireApi::GeminiGenerateContent => PARAM_KEY_GEMINI_TEMPERATURE,
+                ProviderWireApi::OpenAiChat
+                | ProviderWireApi::OpenAiResponses
+                | ProviderWireApi::AnthropicMessages => PARAM_KEY_TEMPERATURE,
+            };
+            let _: Option<serde_json::Value> =
+                params.insert(temp_key.to_string(), serde_json::Value::from(rounded));
+        }
+        if let Some(raw_effort) = reasoning_effort {
+            let effort_norm: String = raw_effort.trim().to_ascii_lowercase();
+            if !effort_norm.is_empty() && effort_norm != EFFORT_LABEL_DEFAULT {
+                let effort_key: &str = match wire_api {
+                    ProviderWireApi::OpenAiResponses => PARAM_KEY_RESPONSES_REASONING_EFFORT,
+                    ProviderWireApi::OpenAiChat
+                    | ProviderWireApi::AnthropicMessages
+                    | ProviderWireApi::GeminiGenerateContent => PARAM_KEY_REASONING_EFFORT,
+                };
+                let _: Option<serde_json::Value> = params.insert(
+                    effort_key.to_string(),
+                    serde_json::Value::String(effort_norm),
+                );
+            }
+        }
+        params
+    }
+
+    /// Inserts `value` into `root` at `key`, splitting valid dot-separated paths into nested JSON objects.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut Map<String, serde_json::Value>` - Target JSON object map.
+    /// - `&str` - Trimmed non-empty parameter key or dot-path.
+    /// - `serde_json::Value` - JSON value to assign or deep-merge.
+    fn insert_param_path(
+        root: &mut Map<String, serde_json::Value>,
+        key: &str,
+        value: serde_json::Value,
+    ) {
+        let segments: Vec<&str> = key.split('.').collect();
+        let has_valid_dot_path: bool =
+            segments.len() > 1 && segments.iter().all(|seg: &&str| !seg.trim().is_empty());
+        if !has_valid_dot_path {
+            if let Some(existing) = root.get_mut(key) {
+                Self::merge_json_value(existing, value);
+            } else {
+                let _: Option<serde_json::Value> = root.insert(key.to_string(), value);
+            }
+            return;
+        }
+        let mut cursor: &mut Map<String, serde_json::Value> = root;
+        for segment in segments[..segments.len() - 1].iter() {
+            let seg_key: &str = segment.trim();
+            let entry: &mut serde_json::Value = cursor
+                .entry(seg_key.to_string())
+                .or_insert_with(|| serde_json::Value::Object(Map::new()));
+            if !entry.is_object() {
+                *entry = serde_json::Value::Object(Map::new());
+            }
+            let Some(next_map) = entry.as_object_mut() else {
+                return;
+            };
+            cursor = next_map;
+        }
+        let leaf_key: &str = segments[segments.len() - 1].trim();
+        if let Some(existing) = cursor.get_mut(leaf_key) {
+            Self::merge_json_value(existing, value);
+        } else {
+            let _: Option<serde_json::Value> = cursor.insert(leaf_key.to_string(), value);
+        }
+    }
+
+    /// Deep-merges `incoming` into `target` when both are JSON objects, otherwise replaces `target`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut serde_json::Value` - Existing JSON slot.
+    /// - `serde_json::Value` - Incoming JSON value.
+    fn merge_json_value(target: &mut serde_json::Value, incoming: serde_json::Value) {
+        match (target, incoming) {
+            (serde_json::Value::Object(dst), serde_json::Value::Object(src)) => {
+                for (k, v) in src.into_iter() {
+                    if let Some(existing) = dst.get_mut(&k) {
+                        Self::merge_json_value(existing, v);
+                    } else {
+                        let _: Option<serde_json::Value> = dst.insert(k, v);
+                    }
+                }
+            }
+            (slot, val) => {
+                *slot = val;
+            }
+        }
     }
 
     /// Validates required fields (`id`, `name`, HTTP(S) `base_url`, and `model_id`).

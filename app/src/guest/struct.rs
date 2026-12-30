@@ -1,5 +1,17 @@
 use super::*;
 
+/// Compact serialized chat message snapshot preserved across `euv-agent` full-app WASM hot-swaps.
+#[derive(Clone, Data, Debug, Default, Eq, New, PartialEq)]
+pub struct AgentHotSwapMessageV1 {
+    /// Compact `ChatRole` discriminant (`0 = User`, `1 = Assistant`, `2 = System`).
+    #[get(type(copy))]
+    pub(crate) role_tag: u8,
+    /// Display author label for this message.
+    pub(crate) author: String,
+    /// Bounded UTF-8 message body preserved across hot-swaps.
+    pub(crate) content: String,
+}
+
 /// Serializable v1 application state snapshot preserved losslessly across `euv-agent` full-app WASM hot-swaps and rollbacks.
 #[derive(Clone, Data, Debug, PartialEq)]
 pub struct AgentHotSwapStateV1 {
@@ -37,6 +49,17 @@ pub struct AgentHotSwapStateV1 {
     pub(crate) active_overlay: String,
     /// Semantic focus target identifier preserved across full-app hot-swaps (e.g. `"composer"`).
     pub(crate) focused_target: String,
+    /// Ordered `MobileWorkspacePane` discriminants parallel to `route_stack` (`0 = History`, `1 = Chat`, `2 = Tools`).
+    pub(crate) route_stack_panes: Vec<u8>,
+    /// Currently active `MobileWorkspacePane` discriminant (`0 = History`, `1 = Chat`, `2 = Tools`).
+    #[get(type(copy))]
+    pub(crate) active_mobile_pane: u8,
+    /// Active workspace root directory path preserved across full-app hot-swaps.
+    pub(crate) workspace_root: String,
+    /// Bounded compact snapshot of the active conversation thread's messages.
+    pub(crate) active_thread_messages: Vec<AgentHotSwapMessageV1>,
+    /// Pending staged attachment paths/filenames preserved across full-app hot-swaps.
+    pub(crate) pending_attachment_paths: Vec<String>,
 }
 
 /// Full-App Dynamic WASM ABI v2 guest implementation mounting the complete real `euv-agent` `App` and `AgentClientState`.

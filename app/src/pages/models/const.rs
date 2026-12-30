@@ -61,24 +61,6 @@ pub const MOD_FIELD_CTX_WIN_LABEL: &str = "Context Window";
 /// Field placeholder for model context window token capacity.
 pub const MOD_FIELD_CTX_WIN_PLACEHOLDER: &str = "128000";
 
-/// Field label for maximum output tokens.
-pub const MOD_FIELD_MAX_TOK_LABEL: &str = "Max Tokens";
-
-/// Field placeholder for maximum output tokens.
-pub const MOD_FIELD_MAX_TOK_PLACEHOLDER: &str = "8192";
-
-/// Field label for sampling temperature.
-pub const MOD_FIELD_TEMP_LABEL: &str = "Temperature";
-
-/// Field placeholder for sampling temperature.
-pub const MOD_FIELD_TEMP_PLACEHOLDER: &str = "0.20";
-
-/// Setting row label for reasoning effort selector.
-pub const MOD_ROW_EFFORT_LABEL: &str = "Reasoning";
-
-/// Setting row description for reasoning effort selector.
-pub const MOD_ROW_EFFORT_DESC: &str = "Reasoning effort budget";
-
 /// Primary button label opening an empty custom model editor form.
 pub const MOD_BTN_ADD: &str = "+ Add Model";
 
@@ -114,9 +96,6 @@ pub const MOD_SEC_DISCOVERED_SUB: &str = "Pick a model ID";
 
 /// Alert heading for model configuration status feedback.
 pub const MOD_STATUS_TITLE: &str = "Status";
-
-/// Disclosure title collapsing secondary numeric and reasoning model tuning controls.
-pub const MOD_ADV_TUNING_TITLE: &str = "Advanced Tuning (Context, Tokens, Temp & Reasoning)";
 
 /// Compact square icon button edge size inside Models modal action bars matching the unified 30px compact rhythm.
 pub(crate) const MOD_ICON_BTN_PX: f32 = 30.0;

@@ -14382,6 +14382,7 @@ pub(crate) fn render_chat_panel(
                         && !mods.get_alt()
                         && st_slash_key.try_paste_clipboard_media()
                     {
+                        ev.prevent_default();
                         return;
                     }
                     let raw_draft: String = draft_key_sig.get_untracked();

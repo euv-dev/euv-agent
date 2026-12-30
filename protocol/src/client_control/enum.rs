@@ -217,10 +217,10 @@ pub enum ClientControlAction {
         api_key: Option<String>,
         /// Optional context window size in tokens.
         context_window: Option<u32>,
-        /// Optional maximum output tokens per turn.
-        max_tokens: Option<u32>,
-        /// Optional sampling temperature (`0.0..=2.0`).
-        temperature: Option<f32>,
+        /// Optional generic JSON request body parameters (replaces existing map when provided; preserves existing when omitted).
+        request_params: Option<BTreeMap<String, serde_json::Value>>,
+        /// Optional custom HTTP headers forwarded on upstream requests (replaces existing map when provided; preserves existing when omitted).
+        custom_headers: Option<BTreeMap<String, String>>,
         /// Whether to activate this profile immediately (defaults to `true`).
         set_active: bool,
     },

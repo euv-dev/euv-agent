@@ -7,11 +7,38 @@ pub const MIN_MODEL_CONTEXT_WINDOW: u32 = 4_096;
 /// Maximum allowed context window token limit for a custom model profile (`2,000,000`).
 pub const MAX_MODEL_CONTEXT_WINDOW: u32 = 2_000_000;
 
-/// Default maximum output token budget for newly created custom model profiles.
+/// Default starter `max_tokens` request parameter seeded for Anthropic Messages profiles.
 pub const DEFAULT_MODEL_MAX_TOKENS: u32 = 8192;
 
-/// Default sampling temperature for coding and agentic tool use.
-pub const DEFAULT_MODEL_TEMPERATURE: f32 = 0.2;
+/// Request parameter key for standard output token caps (`max_tokens`).
+pub const PARAM_KEY_MAX_TOKENS: &str = "max_tokens";
+
+/// Request parameter key for OpenAI reasoning/GPT-5 output token caps (`max_completion_tokens`).
+pub const PARAM_KEY_MAX_COMPLETION_TOKENS: &str = "max_completion_tokens";
+
+/// Request parameter key for OpenAI Responses output token caps (`max_output_tokens`).
+pub const PARAM_KEY_MAX_OUTPUT_TOKENS: &str = "max_output_tokens";
+
+/// Nested Gemini object key holding output token and sampling settings (`generationConfig`).
+pub const PARAM_KEY_GEMINI_GENERATION_CONFIG: &str = "generationConfig";
+
+/// Nested Gemini leaf key holding maximum output tokens (`maxOutputTokens`).
+pub const PARAM_KEY_GEMINI_MAX_OUTPUT_TOKENS_LEAF: &str = "maxOutputTokens";
+
+/// Request parameter key for sampling temperature (`temperature`).
+pub const PARAM_KEY_TEMPERATURE: &str = "temperature";
+
+/// Request parameter key for OpenAI Chat reasoning effort (`reasoning_effort`).
+pub const PARAM_KEY_REASONING_EFFORT: &str = "reasoning_effort";
+
+/// Dot-path request parameter key for OpenAI Responses reasoning effort (`reasoning.effort`).
+pub const PARAM_KEY_RESPONSES_REASONING_EFFORT: &str = "reasoning.effort";
+
+/// Dot-path request parameter key for Gemini output token caps (`generationConfig.maxOutputTokens`).
+pub const PARAM_KEY_GEMINI_MAX_OUTPUT_TOKENS: &str = "generationConfig.maxOutputTokens";
+
+/// Dot-path request parameter key for Gemini sampling temperature (`generationConfig.temperature`).
+pub const PARAM_KEY_GEMINI_TEMPERATURE: &str = "generationConfig.temperature";
 
 /// Wire API identifier for OpenAI-compatible `/v1/chat/completions`.
 pub const WIRE_API_OPENAI_CHAT: &str = "openai_chat";
@@ -261,3 +288,15 @@ pub const MEDIA_BADGE_PDF: &str = "PDF";
 
 /// Compact uppercase media badge for generic file attachments.
 pub const MEDIA_BADGE_FILE: &str = "FILE";
+
+pub(crate) const PROFILE_FIELD_ID: &str = "id";
+pub(crate) const PROFILE_FIELD_NAME: &str = "name";
+pub(crate) const PROFILE_FIELD_WIRE_API: &str = "wire_api";
+pub(crate) const PROFILE_FIELD_BASE_URL: &str = "base_url";
+pub(crate) const PROFILE_FIELD_API_KEY: &str = "api_key";
+pub(crate) const PROFILE_FIELD_MODEL_ID: &str = "model_id";
+pub(crate) const PROFILE_FIELD_AVAILABLE_MODELS: &str = "available_models";
+pub(crate) const PROFILE_FIELD_CONTEXT_WINDOW: &str = "context_window";
+pub(crate) const PROFILE_FIELD_REQUEST_PARAMS: &str = "request_params";
+pub(crate) const PROFILE_FIELD_CUSTOM_HEADERS: &str = "custom_headers";
+pub(crate) const PROFILE_FIELD_PRICING: &str = "pricing";

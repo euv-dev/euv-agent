@@ -497,15 +497,18 @@ pub struct AgentClientState {
     /// Form input signal for per-model context window token capacity string.
     #[get(type(copy))]
     pub(crate) model_form_context_window: Signal<String>,
-    /// Form input signal for max output tokens string.
+    /// Form list of arbitrary upstream JSON request body `(key, raw_value)` entries.
     #[get(type(copy))]
-    pub(crate) model_form_max_tokens: Signal<String>,
-    /// Form input signal for sampling temperature string.
+    pub(crate) model_form_request_params: Signal<Vec<(String, String)>>,
+    /// Structural revision counter bumped only on load/add/remove of `model_form_request_params` so inline typing never remounts inputs.
     #[get(type(copy))]
-    pub(crate) model_form_temperature: Signal<String>,
-    /// Form segmented index signal for reasoning effort (`0=Default`, `1=Low`, `2=Medium`, `3=High`).
+    pub(crate) model_form_request_params_rev: Signal<u64>,
+    /// Form list of custom upstream HTTP `(header_name, header_value)` entries.
     #[get(type(copy))]
-    pub(crate) model_form_effort_idx: Signal<usize>,
+    pub(crate) model_form_custom_headers: Signal<Vec<(String, String)>>,
+    /// Structural revision counter bumped only on load/add/remove of `model_form_custom_headers` so inline typing never remounts inputs.
+    #[get(type(copy))]
+    pub(crate) model_form_custom_headers_rev: Signal<u64>,
     /// Whether the Model Configuration editor form is expanded (starts collapsed until Add/Edit is clicked).
     #[get(type(copy))]
     pub(crate) model_form_open: Signal<bool>,
@@ -1545,6 +1548,22 @@ pub struct AgentClientState {
     #[debug(skip)]
     #[get(skip)]
     pub(crate) hot_update_last_notified_seq: Rc<Cell<u64>>,
+    /// Tracks whether the active CLI hot-update subscription previously reached a live SSE stream so drops surface non-green status.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) hot_update_seen_sse_live: Rc<Cell<bool>>,
+    /// Active host-bridged guest WASM LLM HTTP streams keyed by `request_id`.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) guest_active_llm_streams: GuestActiveLlmStreamMap,
+    /// Pending host-bridged guest WASM model-list and connection-test HTTP probes keyed by `request_id`.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) guest_pending_http_probes: GuestPendingHttpProbeMap,
+    /// Guard tracking whether initial asynchronous `guest-wasm` storage hydration has applied persisted bundles.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) guest_storage_hydrated: Rc<Cell<bool>>,
 }
 
 /// Reactive summary of a single active per-thread Voice Call session rendered in floating session-badged mini-pills.
@@ -1677,4 +1696,50 @@ pub(crate) struct InFlightAsyncCompaction {
     pub(crate) cancel_flag: Arc<AtomicBool>,
     /// One-shot receiver delivering the background summary text or diagnostic error.
     pub(crate) rx: Receiver<Result<String, String>>,
+}
+
+/// Active host-bridged guest WASM LLM streaming request correlating `GuestHostEvent::HttpChunk` payloads to a conversation thread.
+pub(crate) struct GuestActiveLlmStream {
+    /// Host request handle returned by `GuestSdkHost::host_http_start`.
+    pub(crate) request_id: u64,
+    /// Target conversation thread identifier receiving streamed assistant tokens.
+    pub(crate) thread_id: String,
+    /// Display author label attributed to the finalized assistant turn.
+    pub(crate) author: String,
+    /// Upstream provider wire API used by the incremental SSE/JSON decoder.
+    pub(crate) wire_api: ProviderWireApi,
+    /// Incremental SSE frame decoder accumulating live deltas across chunks.
+    pub(crate) parser: ProviderSseStreamParser,
+    /// Raw accumulated HTTP body bytes used for non-SSE JSON completions or HTTP 4xx/5xx error diagnostics.
+    pub(crate) raw_body: Vec<u8>,
+    /// Accumulated visible assistant Markdown tokens streamed so far.
+    pub(crate) streaming_text: String,
+    /// Accumulated assistant reasoning tokens streamed so far.
+    pub(crate) streaming_reasoning: String,
+    /// Most recent HTTP response status code observed on chunks for this stream.
+    pub(crate) last_status: u16,
+    /// Whether the stream was identified as incremental Server-Sent Events.
+    pub(crate) is_sse: bool,
+    /// Wall-clock start timestamp in Unix milliseconds for elapsed timer reporting.
+    pub(crate) started_at_ms: u64,
+    /// Target endpoint URL retained for formatted error diagnostics.
+    pub(crate) url: String,
+}
+
+/// Pending host-bridged guest WASM model-discovery or connection-test HTTP request keyed by `request_id`.
+pub(crate) struct GuestPendingHttpProbe {
+    /// Whether this probe was initiated by `test_connection_from_form` (`true`) or `fetch_models_from_form` (`false`).
+    pub(crate) is_connection_test: bool,
+    /// Human-readable provider profile name used in status notices.
+    pub(crate) profile_name: String,
+    /// Normalized provider base URL used in discovery summary notices.
+    pub(crate) base_url: String,
+    /// Full models endpoint URL requested over the host bridge.
+    pub(crate) url: String,
+    /// Wall-clock start timestamp in Unix milliseconds for latency reporting.
+    pub(crate) started_at_ms: u64,
+    /// Raw accumulated HTTP response body bytes.
+    pub(crate) raw_body: Vec<u8>,
+    /// Most recent HTTP status code observed on chunks for this probe.
+    pub(crate) last_status: u16,
 }

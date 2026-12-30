@@ -1507,6 +1507,12 @@ fn mount_hot_update_endpoint_section(state: &AgentClientState, tokens: ThemeToke
             || status_text.starts_with(HOT_UPDATE_STATUS_APPLIED_PREFIX)
         {
             EuvTone::Success
+        } else if status_text.starts_with(HOT_UPDATE_STATUS_ERROR_PREFIX) {
+            EuvTone::Destructive
+        } else if status_text.starts_with(HOT_UPDATE_STATUS_DISCONNECTED_PREFIX)
+            || status_text == HOT_UPDATE_STATUS_DISCONNECTED
+        {
+            EuvTone::Warning
         } else {
             EuvTone::Neutral
         };

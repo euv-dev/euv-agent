@@ -51,6 +51,6 @@ thread_local! {
     pub(crate) static WEB_AGENT_DPR_WATCHER: WebDprWatcher = const { RefCell::new(None) };
     /// Consecutive `step_game_frame` render errors used for bounded backoff and recovery.
     pub(crate) static WEB_AGENT_CONSECUTIVE_RENDER_ERRORS: Cell<u32> = const { Cell::new(0) };
-    /// Last `GuestUpdaterSyncState` pushed from the Web host shell into the active dynamic guest WASM module.
-    pub(crate) static WEB_AGENT_LAST_GUEST_UPDATER_SYNC: RefCell<Option<GuestUpdaterSyncState>> = const { RefCell::new(None) };
+    /// Last `(swap_generation, guest_identity, GuestUpdaterSyncState)` pushed from the Web host shell into the active dynamic guest WASM module.
+    pub(crate) static WEB_AGENT_LAST_GUEST_UPDATER_SYNC: RefCell<Option<(u64, String, GuestUpdaterSyncState)>> = const { RefCell::new(None) };
 }

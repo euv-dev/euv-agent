@@ -2629,8 +2629,14 @@ fn round8_ai_full_client_control_memory_and_ui_layout_invariants() {
         "model_id": "gpt-5",
         "api_key": "sk-r8-secret",
         "context_window": 128000,
-        "max_tokens": 4096,
-        "temperature": 0.3,
+        "request_params": {
+            "max_completion_tokens": 4096,
+            "top_p": 0.9,
+        },
+        "custom_headers": {
+            "X-Org": "euv-test",
+            "X-Api-Key": "secret-hdr-99",
+        },
         "set_active": true,
     })
     .to_string();
@@ -2665,7 +2671,11 @@ fn round8_ai_full_client_control_memory_and_ui_layout_invariants() {
             ClientControlAction::GetClientSnapshot,
         )
         .unwrap();
-    assert!(!snap_after_model.to_string().contains("sk-r8-secret"));
+    let snap_str: String = snap_after_model.to_string();
+    assert!(!snap_str.contains("sk-r8-secret"));
+    assert!(!snap_str.contains("secret-hdr-99"));
+    assert!(snap_str.contains("euv-test"));
+    assert!(snap_str.contains("max_completion_tokens"));
     let del_missing: Result<Value, String> = state.execute_client_control_action_for_thread(
         &active_tid,
         ClientControlAction::DeleteModel {
@@ -3488,5 +3498,327 @@ fn round5_voice_download_throttle_coalescing_and_imported_plugin_card_coverage()
         report.get_findings()
     );
     let _: Result<(), PluginActionError> = state.uninstall_plugin("ext.round5.demo");
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn generic_model_kv_params_headers_form_crud_effort_snapshot_and_ui_layout() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    ReactiveRuntime::reset();
+    let home: PathBuf = make_app_temp_dir("generic-model-kv-home");
+    let ws: PathBuf = make_app_temp_dir("generic-model-kv-ws");
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        820,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home.clone())).unwrap();
+    let presets: Vec<ProviderPresetSpec> = ModelConfigStore::default_provider_presets();
+    let anth_preset: &ProviderPresetSpec = presets
+        .iter()
+        .find(|p: &&ProviderPresetSpec| p.get_wire_api() == ProviderWireApi::AnthropicMessages)
+        .expect("anthropic preset");
+    state.apply_provider_preset(anth_preset);
+    assert_eq!(state.get_model_form_wire_idx().get_untracked(), 2);
+    assert_eq!(
+        state.get_model_form_request_params().get_untracked(),
+        vec![("max_tokens".to_string(), "8192".to_string())]
+    );
+    let gem_preset: &ProviderPresetSpec = presets
+        .iter()
+        .find(|p: &&ProviderPresetSpec| p.get_wire_api() == ProviderWireApi::GeminiGenerateContent)
+        .expect("gemini preset");
+    state.apply_provider_preset(gem_preset);
+    assert_eq!(state.get_model_form_wire_idx().get_untracked(), 3);
+    assert!(
+        state
+            .get_model_form_request_params()
+            .get_untracked()
+            .is_empty()
+    );
+    state.open_empty_model_form();
+    let _: bool = state
+        .get_model_form_id()
+        .set_if_changed("custom-kv".to_string());
+    let _: bool = state
+        .get_model_form_name()
+        .set_if_changed("Custom KV".to_string());
+    let _: bool = state.get_model_form_wire_idx().set_if_changed(0);
+    let _: bool = state
+        .get_model_form_base_url()
+        .set_if_changed("https://api.example.com/v1".to_string());
+    let _: bool = state
+        .get_model_form_api_key()
+        .set_if_changed("sk-kv-key".to_string());
+    let _: bool = state
+        .get_model_form_model_id()
+        .set_if_changed("gpt-5".to_string());
+    let rev_before_add: u64 = state.get_model_form_request_params_rev().get_untracked();
+    state.add_model_form_request_param("max_completion_tokens".to_string(), "16384".to_string());
+    state.add_model_form_request_param("top_p".to_string(), "0.9".to_string());
+    state.add_model_form_request_param("temp_delete".to_string(), "true".to_string());
+    let rev_after_add: u64 = state.get_model_form_request_params_rev().get_untracked();
+    assert_eq!(rev_after_add, rev_before_add + 3);
+    state.update_model_form_request_param(1, "reasoning.effort".to_string(), "high".to_string());
+    state.update_model_form_request_param(1, "reasoning.effort".to_string(), "high".to_string());
+    state.update_model_form_request_param(99, "oob".to_string(), "1".to_string());
+    assert_eq!(
+        state.get_model_form_request_params_rev().get_untracked(),
+        rev_after_add
+    );
+    state.remove_model_form_request_param(99);
+    state.remove_model_form_request_param(2);
+    state.add_model_form_request_param("   ".to_string(), "ignored".to_string());
+    assert_eq!(
+        state.get_model_form_request_params_rev().get_untracked(),
+        rev_after_add + 2
+    );
+    let h_rev_before: u64 = state.get_model_form_custom_headers_rev().get_untracked();
+    state.add_model_form_custom_header("X-Org".to_string(), "euv".to_string());
+    state.add_model_form_custom_header("X-Drop".to_string(), "drop".to_string());
+    let h_rev_after_add: u64 = state.get_model_form_custom_headers_rev().get_untracked();
+    assert_eq!(h_rev_after_add, h_rev_before + 2);
+    state.update_model_form_custom_header(0, "X-Org".to_string(), "euv-prod".to_string());
+    state.update_model_form_custom_header(0, "X-Org".to_string(), "euv-prod".to_string());
+    state.update_model_form_custom_header(99, "X-Oob".to_string(), "x".to_string());
+    assert_eq!(
+        state.get_model_form_custom_headers_rev().get_untracked(),
+        h_rev_after_add
+    );
+    state.remove_model_form_custom_header(99);
+    state.remove_model_form_custom_header(1);
+    state.add_model_form_custom_header("   ".to_string(), "ignored".to_string());
+    assert_eq!(
+        state.get_model_form_custom_headers_rev().get_untracked(),
+        h_rev_after_add + 2
+    );
+    state.save_model_form_and_activate().unwrap();
+    let saved_profile: ModelProviderProfile = state
+        .get_model_store()
+        .get_untracked()
+        .active_profile()
+        .cloned()
+        .expect("saved active profile");
+    assert_eq!(
+        saved_profile
+            .get_request_params()
+            .get("max_completion_tokens"),
+        Some(&json!(16384))
+    );
+    assert_eq!(
+        saved_profile.get_request_params().get("reasoning.effort"),
+        Some(&json!("high"))
+    );
+    assert!(
+        saved_profile
+            .get_request_params()
+            .get("temp_delete")
+            .is_none()
+    );
+    assert_eq!(
+        saved_profile
+            .get_custom_headers()
+            .get("X-Org")
+            .map(String::as_str),
+        Some("euv-prod")
+    );
+    assert!(saved_profile.get_custom_headers().get("X-Drop").is_none());
+    let msgs: Vec<LlmChatMessage> = vec![LlmChatMessage::new(
+        LlmMessageRole::User,
+        "ping".to_string(),
+    )];
+    let (_url, body): (String, Value) =
+        ProviderStepResponse::build_provider_request_payload(&saved_profile, &msgs, &[], false);
+    assert_eq!(body["max_completion_tokens"], json!(16384));
+    assert_eq!(body["reasoning"]["effort"], json!("high"));
+    assert!(body.get("max_tokens").is_none());
+    let headers: Vec<(String, String)> =
+        ProviderStepResponse::build_provider_request_headers(&saved_profile, "sk-kv-key", true);
+    assert!(headers.contains(&("X-Org".to_string(), "euv-prod".to_string())));
+    state.submit_user_input("/effort");
+    state.submit_user_input("/effort low");
+    let after_low: ModelProviderProfile = state
+        .get_model_store()
+        .get_untracked()
+        .active_profile()
+        .cloned()
+        .expect("profile after /effort low");
+    assert_eq!(
+        after_low.get_request_params().get("reasoning_effort"),
+        Some(&json!("low"))
+    );
+    state.submit_user_input("/effort medium");
+    state.submit_user_input("/effort high");
+    state.submit_user_input("/effort default");
+    let after_default: ModelProviderProfile = state
+        .get_model_store()
+        .get_untracked()
+        .active_profile()
+        .cloned()
+        .expect("profile after /effort default");
+    assert!(
+        after_default
+            .get_request_params()
+            .get("reasoning_effort")
+            .is_none()
+    );
+    let resp_prof: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "resp-kv".to_string(),
+        "Responses KV".to_string(),
+        ProviderWireApi::OpenAiResponses,
+        "https://api.example.com/v1".to_string(),
+        "sk-resp".to_string(),
+        "gpt-5-codex".to_string(),
+    );
+    state.load_profile_into_form(&resp_prof);
+    state.save_model_form_and_activate().unwrap();
+    state.submit_user_input("/effort high");
+    let after_resp_high: ModelProviderProfile = state
+        .get_model_store()
+        .get_untracked()
+        .active_profile()
+        .cloned()
+        .expect("responses profile after /effort high");
+    assert_eq!(
+        after_resp_high.get_request_params().get("reasoning.effort"),
+        Some(&json!("high"))
+    );
+    state.submit_user_input("/effort");
+    state.submit_user_input("/effort default");
+    let mut prefs: UserPreferences = state.get_user_preferences().get_untracked();
+    let _: &mut UserPreferences = prefs.set_reduced_motion(true);
+    state.update_preferences(prefs);
+    state.load_profile_into_form(&saved_profile);
+    state.open_settings_tab(1);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let add_kv_label: &str = t(AppLocale::En, I18N_KEY_MODELS_BTN_ADD_KV);
+    let remove_param_label: &str = t(AppLocale::En, I18N_KEY_MODELS_BTN_REMOVE_PARAM);
+    let remove_header_label: &str = t(AppLocale::En, I18N_KEY_MODELS_BTN_REMOVE_HEADER);
+    let mut add_btn_ids: Vec<NodeId> = Vec::new();
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut stack: Vec<NodeId> = vec![tree.get_root()];
+            while let Some(nid) = stack.pop() {
+                if let Some(node) = tree.get_node(nid) {
+                    if let NodeKind::Text(txt) = node.get_kind()
+                        && txt == add_kv_label
+                        && let Some(parent_id) = node.parent_id()
+                    {
+                        add_btn_ids.push(parent_id);
+                    }
+                    for &ch in tree.children_vec(nid).iter().rev() {
+                        stack.push(ch);
+                    }
+                }
+            }
+        },
+        (),
+    );
+    assert_eq!(
+        add_btn_ids.len(),
+        2,
+        "expected Add buttons for params and headers"
+    );
+    let params_count_before: usize = state.get_model_form_request_params().get_untracked().len();
+    let headers_count_before: usize = state.get_model_form_custom_headers().get_untracked().len();
+    let click_node_id: fn(&mut App, NodeId) = |app_ref: &mut App, node_id: NodeId| {
+        let handler_opt: Option<EventHandler> = app_ref.get_scene().with_read(
+            |tree: &SceneTree| {
+                tree.get_node(node_id).and_then(|n: &SceneNode| {
+                    n.get_handlers()
+                        .handler_for(&EventKind::Click(Point::default()))
+                })
+            },
+            None,
+        );
+        if let Some(handler) = handler_opt
+            && let Ok(mut guard) = handler.try_borrow_mut()
+        {
+            let ev: Event = Event::new(node_id, EventKind::Click(Point::default()));
+            (guard)(&ev);
+        }
+    };
+    for btn_id in add_btn_ids.into_iter() {
+        click_node_id(&mut app, btn_id);
+    }
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert_eq!(
+        state.get_model_form_request_params().get_untracked().len(),
+        params_count_before + 1
+    );
+    assert_eq!(
+        state.get_model_form_custom_headers().get_untracked().len(),
+        headers_count_before + 1
+    );
+    let mut rm_param_btn: Option<NodeId> = None;
+    let mut rm_header_btn: Option<NodeId> = None;
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut stack: Vec<NodeId> = vec![tree.get_root()];
+            while let Some(nid) = stack.pop() {
+                if let Some(node) = tree.get_node(nid) {
+                    if let Some(a11y) = node.a11y_props_ref() {
+                        if a11y.get_label() == remove_param_label && rm_param_btn.is_none() {
+                            rm_param_btn = Some(nid);
+                        } else if a11y.get_label() == remove_header_label && rm_header_btn.is_none()
+                        {
+                            rm_header_btn = Some(nid);
+                        }
+                    }
+                    for &ch in tree.children_vec(nid).iter().rev() {
+                        stack.push(ch);
+                    }
+                }
+            }
+        },
+        (),
+    );
+    for target_btn in [
+        rm_param_btn.expect("remove param button"),
+        rm_header_btn.expect("remove header button"),
+    ] {
+        click_node_id(&mut app, target_btn);
+    }
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert_eq!(
+        state.get_model_form_request_params().get_untracked().len(),
+        params_count_before
+    );
+    assert_eq!(
+        state.get_model_form_custom_headers().get_untracked().len(),
+        headers_count_before
+    );
+    let wid: WindowId = app.get_window_state().get_id();
+    for dark in [false, true] {
+        let mut t_prefs: UserPreferences = state.get_user_preferences().get_untracked();
+        let _: &mut UserPreferences = t_prefs
+            .set_reduced_motion(true)
+            .set_theme_mode(if dark { "dark" } else { "light" }.to_string());
+        state.update_preferences(t_prefs);
+        for (w, h, locale) in [
+            (1280u32, 820u32, AppLocale::En),
+            (390u32, 844u32, AppLocale::ZhCn),
+            (360u32, 800u32, AppLocale::De),
+            (320u32, 568u32, AppLocale::En),
+        ] {
+            state.set_ui_locale(locale);
+            app.dispatch_window_event(WindowEvent::Resized(wid, w, h, 1.0));
+            let _: FrameStats = settle_app_animations(&mut app);
+            let report: UiAnomalyReport =
+                UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+            assert_eq!(
+                report.get_error_count(),
+                0,
+                "Models modal generic KV audit failed at {w}x{h} (dark={dark}, {}): {:?}",
+                locale.tag(),
+                report.get_findings()
+            );
+        }
+    }
+    let _: Result<(), io::Error> = fs::remove_dir_all(&home);
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }

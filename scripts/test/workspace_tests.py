@@ -81,17 +81,17 @@ FLAVORS = {
         profile="cli-fast",
         all_features=True,
         lib_only=False,
-        parallel_excludes=("euv-performance",),
+        parallel_excludes=("euv-benchmarks",),
         serial_phases=(
             Phase(
                 "video worker wake (serial)",
-                ("--workspace", "--exclude", "euv-performance"),
+                ("--workspace", "--exclude", "euv-benchmarks"),
                 (STRICT_TEST_FILTER,),
                 1,
             ),
             Phase(
                 "performance benchmarks (serial)",
-                ("-p", "euv-performance"),
+                ("-p", "euv-benchmarks"),
                 (),
                 1,
             ),

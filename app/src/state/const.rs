@@ -1130,69 +1130,54 @@ pub(crate) const TKEY_TASK_ID: &str = "task_id";
 pub(crate) const TKEY_THREAD_ID: &str = "thread_id";
 
 /// JSON field key `version` inside `threads.json`.
-#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub(crate) const TKEY_VERSION: &str = "version";
 
 /// JSON field key `active_thread_id` inside `threads.json`.
 pub(crate) const TKEY_ACTIVE_THREAD_ID: &str = "active_thread_id";
 
 /// JSON field key `threads` inside `threads.json`.
-#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub(crate) const TKEY_THREADS: &str = "threads";
 
 /// JSON field key `created_at` inside `threads.json`.
-#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub(crate) const TKEY_CREATED_AT: &str = "created_at";
 
 /// JSON field key `updated_at` inside `threads.json`.
-#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub(crate) const TKEY_UPDATED_AT: &str = "updated_at";
 
 /// JSON field key `title` inside `threads.json`.
 pub(crate) const TKEY_TITLE: &str = "title";
 
 /// JSON field key `messages` inside `threads.json`.
-#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub(crate) const TKEY_MESSAGES: &str = "messages";
 
 /// JSON field key `dynamic_blocks` inside `threads.json`.
-#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub(crate) const TKEY_DYNAMIC_BLOCKS: &str = "dynamic_blocks";
 
 /// JSON field key `message_blocks` inside `threads.json`.
-#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub(crate) const TKEY_MESSAGE_BLOCKS: &str = "message_blocks";
 
 /// JSON field key `message_reasonings` inside `threads.json`.
-#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub(crate) const TKEY_MESSAGE_REASONINGS: &str = "message_reasonings";
 
 /// JSON field key `message_timelines` inside `threads.json`.
-#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub(crate) const TKEY_MESSAGE_TIMELINES: &str = "message_timelines";
 
 /// JSON field key `call_records` inside `threads.json`.
-#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub(crate) const TKEY_CALL_RECORDS: &str = "call_records";
 
 /// JSON field key `task_charter` inside `threads.json`.
-#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub(crate) const TKEY_TASK_CHARTER: &str = "task_charter";
 
 /// JSON field key `coordination_metrics` inside `threads.json`.
-#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub(crate) const TKEY_COORDINATION_METRICS: &str = "coordination_metrics";
 
 /// JSON field key `last_run_status` inside `threads.json`.
-#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub(crate) const TKEY_LAST_RUN_STATUS: &str = "last_run_status";
 
 /// JSON field key `last_run_duration_secs` inside `threads.json`.
-#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub(crate) const TKEY_LAST_RUN_DURATION_SECS: &str = "last_run_duration_secs";
 
 /// JSON field key `queued_prompts` inside `threads.json`.
-#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub(crate) const TKEY_QUEUED_PROMPTS: &str = "queued_prompts";
 
 /// JSON field key `author` inside persisted chat messages.
@@ -1735,46 +1720,36 @@ pub(crate) const OS_ARG_PS_COMMAND: &str = "-Command";
 pub(crate) const OS_SCRIPT_PS_PICK_FILE: &str = "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.OpenFileDialog; if ($d.ShowDialog() -eq 'OK') { Write-Output $d.FileName }";
 
 /// JSON field key `execution_target` inside `threads.json`.
-#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub(crate) const TKEY_EXECUTION_TARGET: &str = "execution_target";
 
 /// JSON field key `permission_mode` inside `threads.json`.
-#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub(crate) const TKEY_PERMISSION_MODE: &str = "permission_mode";
 
 /// JSON field key `chat_execution_mode` inside `threads.json`.
-#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub(crate) const TKEY_CHAT_EXECUTION_MODE: &str = "chat_execution_mode";
 
 /// JSON field key `composer_draft` inside `threads.json`.
-#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub(crate) const TKEY_COMPOSER_DRAFT: &str = "composer_draft";
 
 /// JSON field key `workspace_path` inside `threads.json`.
-#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub(crate) const TKEY_WORKSPACE_PATH: &str = "workspace_path";
 
 /// JSON field key `model_profile_id` inside `threads.json`.
-#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub(crate) const TKEY_MODEL_PROFILE_ID: &str = "model_profile_id";
 
 /// JSON field key `output_level` inside `threads.json`.
-#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub(crate) const TKEY_OUTPUT_LEVEL: &str = "output_level";
 
 /// JSON field key `prompt_snapshot` inside `threads.json`.
-#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub(crate) const TKEY_PROMPT_SNAPSHOT: &str = "prompt_snapshot";
 
 /// JSON field key `parent_thread_id` inside `threads.json`.
 pub(crate) const TKEY_PARENT_THREAD_ID: &str = "parent_thread_id";
 
 /// JSON field key `subagent_task_id` inside `threads.json`.
-#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub(crate) const TKEY_SUBAGENT_TASK_ID: &str = "subagent_task_id";
 
 /// JSON field key `subagent_name` inside `threads.json`.
-#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub(crate) const TKEY_SUBAGENT_NAME: &str = "subagent_name";
 
 /// Maximum bounded depth of the navigation [`RouteEntry`] history stack for System Back popping.
@@ -1902,7 +1877,6 @@ pub(crate) const WATCH_SKILL_DIR_MAX_DEPTH: usize = 6;
 pub(crate) const WATCH_SKILL_DIR_MAX_ENTRIES: usize = 512;
 
 /// Maximum UTF-8 byte length persisted per tool-call `arguments_json` or `output_text` field inside `threads.json`.
-#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub(crate) const PERSISTED_CALL_TEXT_MAX_BYTES: usize = 8_192;
 
 /// Heavy non-rule directory basenames skipped during recursive skill/rule hot-reload fingerprinting.
@@ -1957,8 +1931,11 @@ pub(crate) const CC_SNAP_KEY_BASE_URL: &str = "base_url";
 pub(crate) const CC_SNAP_KEY_MODEL_ID: &str = "model_id";
 pub(crate) const CC_SNAP_KEY_HAS_API_KEY: &str = "has_api_key";
 pub(crate) const CC_SNAP_KEY_CONTEXT_WINDOW: &str = "context_window";
-pub(crate) const CC_SNAP_KEY_MAX_TOKENS: &str = "max_tokens";
-pub(crate) const CC_SNAP_KEY_TEMPERATURE: &str = "temperature";
+pub(crate) const CC_SNAP_KEY_REQUEST_PARAMS: &str = "request_params";
+pub(crate) const CC_SNAP_KEY_CUSTOM_HEADERS: &str = "custom_headers";
+pub(crate) const CC_SNAP_REDACTED_VALUE: &str = "[REDACTED]";
+pub(crate) const CC_SNAP_SECRET_HEADER_MARKERS: [&str; 5] =
+    ["authorization", "api-key", "apikey", "token", "secret"];
 pub(crate) const CC_SNAP_KEY_ACTIVE: &str = "active";
 pub(crate) const CC_SNAP_KEY_ENABLED: &str = "enabled";
 pub(crate) const CC_SNAP_KEY_LOCKED: &str = "locked";
@@ -2066,6 +2043,7 @@ pub(crate) const UPD_SUBCMD_INSTALLER: &str = "installer";
 pub(crate) const UPD_SUBCMD_INSTALL: &str = "install";
 pub(crate) const UPD_SUBCMD_CANCEL: &str = "cancel";
 pub(crate) const UPD_SUBCMD_RESTORE: &str = "restore";
+pub(crate) const UPD_SUBCMD_ROLLBACK: &str = "rollback";
 pub(crate) const PLUG_SUBCMD_LIST: &str = "list";
 pub(crate) const PLUG_SUBCMD_ENABLE: &str = "enable";
 pub(crate) const PLUG_SUBCMD_DISABLE: &str = "disable";
@@ -2296,6 +2274,15 @@ pub(crate) const HOT_UPDATE_STATUS_CONNECTED_PREFIX: &str = "Connected: ";
 /// Prefix shown after a CLI hot-update release event activates dynamically.
 pub(crate) const HOT_UPDATE_STATUS_APPLIED_PREFIX: &str = "Hot-updated: ";
 
+/// Prefix shown when the CLI hot-update SSE client reports an HMAC, network, or protocol error.
+pub(crate) const HOT_UPDATE_STATUS_ERROR_PREFIX: &str = "Error: ";
+
+/// Prefix shown when a previously live CLI hot-update SSE stream drops for a server URL.
+pub(crate) const HOT_UPDATE_STATUS_DISCONNECTED_PREFIX: &str = "Disconnected: ";
+
+/// Status caption shown when the CLI hot-update SSE stream disconnects without an explicit URL.
+pub(crate) const HOT_UPDATE_STATUS_DISCONNECTED: &str = "Disconnected";
+
 /// Fallback human-readable device name advertised when joining a distributed signaling network.
 pub(crate) const SIGNAL_DEFAULT_DEVICE_NAME_FALLBACK: &str = "Euv Agent Node";
 
@@ -2471,3 +2458,56 @@ pub(crate) const PEER_STATUS_ERROR_PREFIX: &str = "Error: ";
 /// Diagnostic error returned when an async workspace tree refresh cannot find the paired remote PC.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const ERR_PAIRED_PC_NOT_FOUND_EN: &str = "Paired remote PC not found";
+
+/// Virtual home path enabling persistent host-bridged key-value storage inside `guest-wasm`.
+#[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+pub(crate) const GUEST_STORAGE_HOME_DIR: &str = "guest-storage";
+
+/// Namespaced `KeyValueStore` prefix isolating `euv-agent` host-bridged guest storage keys.
+#[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+pub(crate) const GUEST_KV_NAMESPACE: &str = "euv_agent";
+
+/// Structured key storing the redacted unified [`ClientConfigBundle`] JSON inside guest storage.
+pub(crate) const GUEST_KV_KEY_BUNDLE: &str = "bundle_v1";
+
+/// Structured key storing the serialized [`PersistedThreadsBundle`] JSON inside guest storage.
+pub(crate) const GUEST_KV_KEY_THREADS: &str = "threads_v1";
+
+/// Structured key storing the full [`SecretVaultStore`] JSON index inside guest storage.
+pub(crate) const GUEST_KV_KEY_SECRETS_VAULT: &str = "secrets_v1";
+
+/// Structured key prefix storing individual named secrets (`euv_agent:secret:<name>`) inside guest storage.
+pub(crate) const GUEST_KV_KEY_SECRET_PREFIX: &str = "secret:";
+
+/// Structured key storing the serialized [`PairedPcStore`] JSON inside guest storage.
+#[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+pub(crate) const GUEST_KV_KEY_PAIRED_PCS: &str = "paired_pcs_v1";
+
+/// HTTP `GET` method tag serialized inside guest-to-host HTTP request envelopes.
+pub(crate) const GUEST_HTTP_METHOD_GET: &str = "GET";
+
+/// HTTP `POST` method tag serialized inside guest-to-host HTTP request envelopes.
+pub(crate) const GUEST_HTTP_METHOD_POST: &str = "POST";
+
+/// JSON field key `method` in guest-to-host HTTP request envelopes.
+pub(crate) const GUEST_HTTP_FIELD_METHOD: &str = "method";
+
+/// JSON field key `url` in guest-to-host HTTP request envelopes.
+pub(crate) const GUEST_HTTP_FIELD_URL: &str = "url";
+
+/// JSON field key `headers` in guest-to-host HTTP request envelopes.
+pub(crate) const GUEST_HTTP_FIELD_HEADERS: &str = "headers";
+
+/// JSON field key `body` in guest-to-host HTTP request envelopes.
+pub(crate) const GUEST_HTTP_FIELD_BODY: &str = "body";
+
+/// Diagnostic returned when the host bridge rejects or lacks an active HTTP handler for a guest request.
+#[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+pub(crate) const GUEST_ERR_HOST_HTTP_UNAVAILABLE: &str =
+    "Host HTTP bridge unavailable for guest WASM request";
+
+/// Diagnostic returned when a guest-bridged HTTP provider call finishes with an empty body.
+pub(crate) const GUEST_ERR_HTTP_EMPTY_RESPONSE: &str = "Empty HTTP response from upstream provider";
+
+/// Diagnostic returned when a guest-bridged model probe succeeds with a formatted latency summary.
+pub(crate) const GUEST_PROBE_CONNECTED_LABEL: &str = "Connected to";
