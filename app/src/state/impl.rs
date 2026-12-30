@@ -602,9 +602,6 @@ impl AgentClientState {
         let init_form_key: String = String::new();
         let init_form_model: String = String::new();
         let init_form_ctx_win: String = String::new();
-        let init_form_max_tok: String = String::new();
-        let init_form_temp: String = String::new();
-        let init_form_effort: usize = 0;
         let init_discovered: Vec<String> = Vec::new();
         let headless_isolated: bool = !has_user_home;
         let threads_store_path: PathBuf = resolve_threads_store_path(&client_config_path);
@@ -1007,9 +1004,10 @@ impl AgentClientState {
             model_form_api_key: Signal::new(init_form_key),
             model_form_model_id: Signal::new(init_form_model),
             model_form_context_window: Signal::new(init_form_ctx_win),
-            model_form_max_tokens: Signal::new(init_form_max_tok),
-            model_form_temperature: Signal::new(init_form_temp),
-            model_form_effort_idx: Signal::new(init_form_effort),
+            model_form_request_params: Signal::new(Vec::new()),
+            model_form_request_params_rev: Signal::new(0),
+            model_form_custom_headers: Signal::new(Vec::new()),
+            model_form_custom_headers_rev: Signal::new(0),
             model_form_open: Signal::new(false),
             model_discovered_list: Signal::new(init_discovered),
             model_status_notice: Signal::new(String::new()),
@@ -3884,6 +3882,181 @@ impl AgentClientState {
             .set_if_changed(tab_key.to_string());
     }
 
+    /// Replaces the Models editor request-parameter and custom-header KV lists and bumps both structural revision counters.
+    ///
+    /// # Arguments
+    ///
+    /// - `&BTreeMap<String, Value>` - Request body JSON parameter entries.
+    /// - `&BTreeMap<String, String>` - Custom HTTP request header entries.
+    fn set_model_form_kv_maps(
+        &self,
+        params: &BTreeMap<String, Value>,
+        headers: &BTreeMap<String, String>,
+    ) {
+        let param_rows: Vec<(String, String)> = params
+            .iter()
+            .map(|(k, v): (&String, &Value)| {
+                (k.clone(), ModelProviderProfile::format_param_value(v))
+            })
+            .collect();
+        let header_rows: Vec<(String, String)> = headers
+            .iter()
+            .map(|(k, v): (&String, &String)| (k.clone(), v.clone()))
+            .collect();
+        let _: bool = self.get_model_form_request_params().set(param_rows);
+        let next_param_rev: u64 = self
+            .get_model_form_request_params_rev()
+            .get_untracked()
+            .wrapping_add(1);
+        let _: bool = self.get_model_form_request_params_rev().set(next_param_rev);
+        let _: bool = self.get_model_form_custom_headers().set(header_rows);
+        let next_header_rev: u64 = self
+            .get_model_form_custom_headers_rev()
+            .get_untracked()
+            .wrapping_add(1);
+        let _: bool = self
+            .get_model_form_custom_headers_rev()
+            .set(next_header_rev);
+    }
+
+    /// Appends a new `(key, raw_value)` row to the Models editor request parameters list and bumps its structural revision.
+    ///
+    /// # Arguments
+    ///
+    /// - `String` - Initial parameter key text.
+    /// - `String` - Initial parameter value text.
+    pub fn add_model_form_request_param(&self, key: String, value: String) {
+        let mut rows: Vec<(String, String)> = self.get_model_form_request_params().get_untracked();
+        rows.push((key, value));
+        let _: bool = self.get_model_form_request_params().set(rows);
+        let next_rev: u64 = self
+            .get_model_form_request_params_rev()
+            .get_untracked()
+            .wrapping_add(1);
+        let _: bool = self.get_model_form_request_params_rev().set(next_rev);
+    }
+
+    /// Updates an existing request parameter row in place without bumping the structural revision so active text inputs keep focus.
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Zero-based row index.
+    /// - `String` - Updated parameter key text.
+    /// - `String` - Updated raw parameter value text.
+    pub fn update_model_form_request_param(&self, index: usize, key: String, value: String) {
+        let mut rows: Vec<(String, String)> = self.get_model_form_request_params().get_untracked();
+        let Some(slot) = rows.get_mut(index) else {
+            return;
+        };
+        if slot.0 == key && slot.1 == value {
+            return;
+        }
+        *slot = (key, value);
+        let _: bool = self.get_model_form_request_params().set(rows);
+    }
+
+    /// Removes the request parameter row at `index` and bumps its structural revision.
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Zero-based row index to remove.
+    pub fn remove_model_form_request_param(&self, index: usize) {
+        let mut rows: Vec<(String, String)> = self.get_model_form_request_params().get_untracked();
+        if index >= rows.len() {
+            return;
+        }
+        let _: (String, String) = rows.remove(index);
+        let _: bool = self.get_model_form_request_params().set(rows);
+        let next_rev: u64 = self
+            .get_model_form_request_params_rev()
+            .get_untracked()
+            .wrapping_add(1);
+        let _: bool = self.get_model_form_request_params_rev().set(next_rev);
+    }
+
+    /// Appends a new `(header_name, header_value)` row to the Models editor custom headers list and bumps its structural revision.
+    ///
+    /// # Arguments
+    ///
+    /// - `String` - Initial HTTP header name.
+    /// - `String` - Initial HTTP header value.
+    pub fn add_model_form_custom_header(&self, key: String, value: String) {
+        let mut rows: Vec<(String, String)> = self.get_model_form_custom_headers().get_untracked();
+        rows.push((key, value));
+        let _: bool = self.get_model_form_custom_headers().set(rows);
+        let next_rev: u64 = self
+            .get_model_form_custom_headers_rev()
+            .get_untracked()
+            .wrapping_add(1);
+        let _: bool = self.get_model_form_custom_headers_rev().set(next_rev);
+    }
+
+    /// Updates an existing custom HTTP header row in place without bumping the structural revision so active text inputs keep focus.
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Zero-based row index.
+    /// - `String` - Updated HTTP header name.
+    /// - `String` - Updated HTTP header value.
+    pub fn update_model_form_custom_header(&self, index: usize, key: String, value: String) {
+        let mut rows: Vec<(String, String)> = self.get_model_form_custom_headers().get_untracked();
+        let Some(slot) = rows.get_mut(index) else {
+            return;
+        };
+        if slot.0 == key && slot.1 == value {
+            return;
+        }
+        *slot = (key, value);
+        let _: bool = self.get_model_form_custom_headers().set(rows);
+    }
+
+    /// Removes the custom HTTP header row at `index` and bumps its structural revision.
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Zero-based row index to remove.
+    pub fn remove_model_form_custom_header(&self, index: usize) {
+        let mut rows: Vec<(String, String)> = self.get_model_form_custom_headers().get_untracked();
+        if index >= rows.len() {
+            return;
+        }
+        let _: (String, String) = rows.remove(index);
+        let _: bool = self.get_model_form_custom_headers().set(rows);
+        let next_rev: u64 = self
+            .get_model_form_custom_headers_rev()
+            .get_untracked()
+            .wrapping_add(1);
+        let _: bool = self.get_model_form_custom_headers_rev().set(next_rev);
+    }
+
+    /// Redacts secret-looking HTTP header values (such as `Authorization`, `X-Api-Key`, `Token`, or `Secret`) before returning a client control snapshot.
+    ///
+    /// # Arguments
+    ///
+    /// - `&BTreeMap<String, String>` - Raw configured custom HTTP headers.
+    ///
+    /// # Returns
+    ///
+    /// - `BTreeMap<String, String>` - Snapshot-safe header map with sensitive values replaced by `[REDACTED]`.
+    fn redact_custom_headers_for_snapshot(
+        headers: &BTreeMap<String, String>,
+    ) -> BTreeMap<String, String> {
+        let mut out: BTreeMap<String, String> = BTreeMap::new();
+        for (k, v) in headers.iter() {
+            let lower: String = k.trim().to_ascii_lowercase();
+            let is_secret: bool = CC_SNAP_SECRET_HEADER_MARKERS
+                .iter()
+                .any(|marker: &&str| lower.contains(*marker));
+            let safe_val: String = if is_secret && !v.trim().is_empty() {
+                CC_SNAP_REDACTED_VALUE.to_string()
+            } else {
+                v.clone()
+            };
+            let _: Option<String> = out.insert(k.clone(), safe_val);
+        }
+        out
+    }
+
     /// Builds a candidate [`ModelProviderProfile`] from the current Model Configuration form signals.
     ///
     /// # Returns
@@ -3897,12 +4070,6 @@ impl AgentClientState {
             3 => ProviderWireApi::GeminiGenerateContent,
             _ => ProviderWireApi::OpenAiChat,
         };
-        let effort: ReasoningEffort = match self.get_model_form_effort_idx().get_untracked() {
-            1 => ReasoningEffort::Low,
-            2 => ReasoningEffort::Medium,
-            3 => ReasoningEffort::High,
-            _ => ReasoningEffort::Default,
-        };
         let context_window: u32 = self
             .get_model_form_context_window()
             .get_untracked()
@@ -3912,19 +4079,32 @@ impl AgentClientState {
             .filter(|v: &u32| *v > 0)
             .unwrap_or(DEFAULT_MODEL_CONTEXT_WINDOW)
             .clamp(MIN_MODEL_CONTEXT_WINDOW, MAX_MODEL_CONTEXT_WINDOW);
-        let max_tokens: u32 = self
-            .get_model_form_max_tokens()
+        let mut request_params: BTreeMap<String, Value> = BTreeMap::new();
+        for (raw_k, raw_v) in self
+            .get_model_form_request_params()
             .get_untracked()
-            .trim()
-            .parse::<u32>()
-            .unwrap_or(DEFAULT_MODEL_MAX_TOKENS);
-        let temperature: f32 = self
-            .get_model_form_temperature()
+            .into_iter()
+        {
+            let trimmed_k: &str = raw_k.trim();
+            if trimmed_k.is_empty() {
+                continue;
+            }
+            let parsed_v: Value = ModelProviderProfile::parse_param_value(&raw_v);
+            let _: Option<Value> = request_params.insert(trimmed_k.to_string(), parsed_v);
+        }
+        let mut custom_headers: BTreeMap<String, String> = BTreeMap::new();
+        for (raw_k, raw_v) in self
+            .get_model_form_custom_headers()
             .get_untracked()
-            .trim()
-            .parse::<f32>()
-            .unwrap_or(DEFAULT_MODEL_TEMPERATURE)
-            .clamp(0.0, 2.0);
+            .into_iter()
+        {
+            let trimmed_k: &str = raw_k.trim();
+            if trimmed_k.is_empty() {
+                continue;
+            }
+            let _: Option<String> =
+                custom_headers.insert(trimmed_k.to_string(), raw_v.trim().to_string());
+        }
         let raw_id: String = self.get_model_form_id().get_untracked().trim().to_string();
         let raw_name: String = self
             .get_model_form_name()
@@ -3946,7 +4126,7 @@ impl AgentClientState {
         } else {
             raw_id
         };
-        let mut profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        let mut profile: ModelProviderProfile = ModelProviderProfile::new(
             effective_id,
             raw_name,
             wire_api,
@@ -3963,11 +4143,11 @@ impl AgentClientState {
                 .trim()
                 .to_string(),
         );
-        profile.set_context_window(context_window);
-        profile.set_max_tokens(max_tokens);
-        profile.set_temperature(temperature);
-        profile.set_reasoning_effort(effort);
-        profile.set_available_models(self.get_model_discovered_list().get_untracked());
+        let _: &mut ModelProviderProfile = profile
+            .set_context_window(context_window)
+            .set_request_params(request_params)
+            .set_custom_headers(custom_headers)
+            .set_available_models(self.get_model_discovered_list().get_untracked());
         profile
     }
 
@@ -3997,6 +4177,9 @@ impl AgentClientState {
         let _: bool = self
             .get_model_form_model_id()
             .set_if_changed(preset.get_default_model_id().clone());
+        let starter_params: BTreeMap<String, Value> =
+            ModelProviderProfile::default_request_params_for_wire(preset.get_wire_api());
+        self.set_model_form_kv_maps(&starter_params, &BTreeMap::new());
         let _: bool = self.get_model_discovered_list().set(Vec::new());
         self.update_model_status_notice(
             format!(
@@ -4019,13 +4202,7 @@ impl AgentClientState {
         let _: bool = self
             .get_model_form_context_window()
             .set_if_changed(String::new());
-        let _: bool = self
-            .get_model_form_max_tokens()
-            .set_if_changed(String::new());
-        let _: bool = self
-            .get_model_form_temperature()
-            .set_if_changed(String::new());
-        let _: bool = self.get_model_form_effort_idx().set_if_changed(0);
+        self.set_model_form_kv_maps(&BTreeMap::new(), &BTreeMap::new());
         let _: bool = self.get_model_discovered_list().set(Vec::new());
         self.update_model_status_notice(String::new(), false);
         let _: bool = self.get_model_form_open().set_if_changed(true);
@@ -4043,15 +4220,10 @@ impl AgentClientState {
     /// - `&ModelProviderProfile` - Saved profile to inspect or edit.
     pub fn load_profile_into_form(&self, profile: &ModelProviderProfile) {
         let wire_idx: usize = match profile.get_wire_api() {
-            ProviderWireApi::OpenAiChat | ProviderWireApi::GeminiGenerateContent => 0,
+            ProviderWireApi::OpenAiChat => 0,
             ProviderWireApi::OpenAiResponses => 1,
             ProviderWireApi::AnthropicMessages => 2,
-        };
-        let effort_idx: usize = match profile.get_reasoning_effort() {
-            ReasoningEffort::Default => 0,
-            ReasoningEffort::Low => 1,
-            ReasoningEffort::Medium => 2,
-            ReasoningEffort::High => 3,
+            ProviderWireApi::GeminiGenerateContent => 3,
         };
         let _: bool = self
             .get_model_form_id()
@@ -4077,13 +4249,7 @@ impl AgentClientState {
         let _: bool = self
             .get_model_form_context_window()
             .set_if_changed(ctx_win.to_string());
-        let _: bool = self
-            .get_model_form_max_tokens()
-            .set_if_changed(profile.get_max_tokens().to_string());
-        let _: bool = self
-            .get_model_form_temperature()
-            .set_if_changed(format!("{:.2}", profile.get_temperature()));
-        let _: bool = self.get_model_form_effort_idx().set_if_changed(effort_idx);
+        self.set_model_form_kv_maps(profile.get_request_params(), profile.get_custom_headers());
         let _: bool = self
             .get_model_discovered_list()
             .set(profile.get_available_models().clone());
@@ -13414,48 +13580,73 @@ impl AgentClientState {
                 self.open_models_settings();
             }
             AgentCommand::Effort(maybe_effort) => {
-                let (next_effort, effort_idx): (ReasoningEffort, usize) = match maybe_effort
+                let mut store: ModelConfigStore = self.get_model_store().get_untracked();
+                let active_id: String = store.get_active_profile_id().clone();
+                let effort_key_for_wire: fn(ProviderWireApi) -> &'static str =
+                    |wire: ProviderWireApi| -> &'static str {
+                        match wire {
+                            ProviderWireApi::OpenAiResponses => {
+                                PARAM_KEY_RESPONSES_REASONING_EFFORT
+                            }
+                            ProviderWireApi::OpenAiChat
+                            | ProviderWireApi::AnthropicMessages
+                            | ProviderWireApi::GeminiGenerateContent => PARAM_KEY_REASONING_EFFORT,
+                        }
+                    };
+                let parsed_effort: Option<&str> = match maybe_effort
                     .as_deref()
                     .map(|s: &str| s.trim().to_ascii_lowercase())
                 {
-                    Some(ref w) if w == EFFORT_WORD_LOW => (ReasoningEffort::Low, 1),
-                    Some(ref w) if w == EFFORT_WORD_MEDIUM => (ReasoningEffort::Medium, 2),
-                    Some(ref w) if w == EFFORT_WORD_HIGH => (ReasoningEffort::High, 3),
-                    Some(ref w) if w == EFFORT_WORD_DEFAULT => (ReasoningEffort::Default, 0),
-                    _ => {
-                        let cur_idx: usize = self.get_model_form_effort_idx().get_untracked();
-                        let cur_label: &str = match cur_idx {
-                            1 => EFFORT_WORD_LOW,
-                            2 => EFFORT_WORD_MEDIUM,
-                            3 => EFFORT_WORD_HIGH,
-                            _ => EFFORT_WORD_DEFAULT,
-                        };
-                        self.push_chat_turn(
-                                ChatRole::Assistant,
-                                CHAT_AUTHOR_CLIENT,
-                                format!("Active reasoning effort: `{cur_label}` (use `/effort default|low|medium|high`)."),
-                                Vec::new(),
-                            );
-                        return;
-                    }
+                    Some(ref w) if w == EFFORT_WORD_LOW => Some(EFFORT_WORD_LOW),
+                    Some(ref w) if w == EFFORT_WORD_MEDIUM => Some(EFFORT_WORD_MEDIUM),
+                    Some(ref w) if w == EFFORT_WORD_HIGH => Some(EFFORT_WORD_HIGH),
+                    Some(ref w) if w == EFFORT_WORD_DEFAULT => Some(EFFORT_WORD_DEFAULT),
+                    _ => None,
                 };
-                let _: bool = self.get_model_form_effort_idx().set_if_changed(effort_idx);
-                let mut store: ModelConfigStore = self.get_model_store().get_untracked();
-                let active_id: String = store.get_active_profile_id().clone();
+                let Some(eff_label) = parsed_effort else {
+                    let cur_label: String = store
+                        .active_profile()
+                        .and_then(|prof: &ModelProviderProfile| {
+                            let key: &str = effort_key_for_wire(prof.get_wire_api());
+                            prof.get_request_params()
+                                .get(key)
+                                .and_then(Value::as_str)
+                                .map(str::to_string)
+                        })
+                        .unwrap_or_else(|| EFFORT_WORD_DEFAULT.to_string());
+                    self.push_chat_turn(
+                        ChatRole::Assistant,
+                        CHAT_AUTHOR_CLIENT,
+                        format!("Active reasoning effort: `{cur_label}` (use `/effort default|low|medium|high`)."),
+                        Vec::new(),
+                    );
+                    return;
+                };
+                let mut updated_active: Option<ModelProviderProfile> = None;
                 if let Some(active) = store
                     .get_mut_profiles()
                     .iter_mut()
                     .find(|p: &&mut ModelProviderProfile| p.get_id().as_str() == active_id.as_str())
                 {
-                    let _: &mut ModelProviderProfile = active.set_reasoning_effort(next_effort);
+                    let key: &str = effort_key_for_wire(active.get_wire_api());
+                    if eff_label == EFFORT_WORD_DEFAULT {
+                        let _: Option<Value> = active.get_mut_request_params().remove(key);
+                    } else {
+                        let _: Option<Value> = active
+                            .get_mut_request_params()
+                            .insert(key.to_string(), Value::String(eff_label.to_string()));
+                    }
+                    updated_active = Some(active.clone());
                     self.commit_model_store(store);
                 }
-                let eff_label: &str = match effort_idx {
-                    1 => EFFORT_WORD_LOW,
-                    2 => EFFORT_WORD_MEDIUM,
-                    3 => EFFORT_WORD_HIGH,
-                    _ => EFFORT_WORD_DEFAULT,
-                };
+                if let Some(prof) = updated_active
+                    && self.get_model_form_id().get_untracked().trim() == prof.get_id().as_str()
+                {
+                    self.set_model_form_kv_maps(
+                        prof.get_request_params(),
+                        prof.get_custom_headers(),
+                    );
+                }
                 self.push_chat_turn(
                     ChatRole::Assistant,
                     CHAT_AUTHOR_CLIENT,
@@ -22187,8 +22378,13 @@ impl AgentClientState {
                                 json!(!p.get_api_key().trim().is_empty()),
                             ),
                             (CC_SNAP_KEY_CONTEXT_WINDOW, json!(p.get_context_window())),
-                            (CC_SNAP_KEY_MAX_TOKENS, json!(p.get_max_tokens())),
-                            (CC_SNAP_KEY_TEMPERATURE, json!(p.get_temperature())),
+                            (CC_SNAP_KEY_REQUEST_PARAMS, json!(p.get_request_params())),
+                            (
+                                CC_SNAP_KEY_CUSTOM_HEADERS,
+                                json!(Self::redact_custom_headers_for_snapshot(
+                                    p.get_custom_headers()
+                                )),
+                            ),
                             (
                                 CC_SNAP_KEY_ACTIVE,
                                 json!(
@@ -22537,8 +22733,8 @@ impl AgentClientState {
                 model_id,
                 api_key,
                 context_window,
-                max_tokens,
-                temperature,
+                request_params,
+                custom_headers,
                 set_active,
             } => {
                 let mut store: ModelConfigStore = self.get_model_store().get_untracked();
@@ -22561,6 +22757,22 @@ impl AgentClientState {
                             .map(|p: &ModelProviderProfile| p.get_api_key().clone())
                     })
                     .unwrap_or_default();
+                let resolved_params: BTreeMap<String, Value> = request_params
+                    .or_else(|| {
+                        existing
+                            .as_ref()
+                            .map(|p: &ModelProviderProfile| p.get_request_params().clone())
+                    })
+                    .unwrap_or_else(|| {
+                        ModelProviderProfile::default_request_params_for_wire(resolved_wire)
+                    });
+                let resolved_headers: BTreeMap<String, String> = custom_headers
+                    .or_else(|| {
+                        existing
+                            .as_ref()
+                            .map(|p: &ModelProviderProfile| p.get_custom_headers().clone())
+                    })
+                    .unwrap_or_default();
                 let mut profile: ModelProviderProfile = ModelProviderProfile::new(
                     profile_id.clone(),
                     name,
@@ -22579,19 +22791,8 @@ impl AgentClientState {
                             })
                             .unwrap_or(DEFAULT_MODEL_CONTEXT_WINDOW),
                     )
-                    .set_max_tokens(
-                        max_tokens
-                            .or_else(|| existing.as_ref().map(ModelProviderProfile::get_max_tokens))
-                            .unwrap_or(8192),
-                    )
-                    .set_temperature(
-                        temperature
-                            .or_else(|| {
-                                existing.as_ref().map(ModelProviderProfile::get_temperature)
-                            })
-                            .unwrap_or(0.2)
-                            .clamp(0.0, 2.0),
-                    );
+                    .set_request_params(resolved_params)
+                    .set_custom_headers(resolved_headers);
                 store.upsert_profile(profile.clone(), set_active)?;
                 if set_active {
                     self.load_profile_into_form(&profile);
@@ -32892,7 +33093,7 @@ impl AgentClientState {
                 } else {
                     u64::from(DEFAULT_MODEL_CONTEXT_WINDOW)
                 };
-                (win, u64::from(profile.get_max_tokens()))
+                (win, profile.configured_max_output_tokens())
             }
             None => (u64::from(DEFAULT_MODEL_CONTEXT_WINDOW), 0),
         };

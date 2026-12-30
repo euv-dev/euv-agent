@@ -94,6 +94,230 @@ fn mount_model_text_field(
     }
 }
 
+/// Mounts an editable generic key-value section (add, inline edit without focus loss, and delete) for arbitrary model request parameters or custom HTTP headers.
+///
+/// # Arguments
+///
+/// - `&str` - Section heading title.
+/// - `&str` - Empty-state helper hint text.
+/// - `(&str, &str)` - Placeholder tuple `(key_placeholder, value_placeholder)`.
+/// - `(&str, &str)` - Localized action labels `(add_button_label, remove_button_a11y_label)`.
+/// - `(Signal<Vec<(String, String)>>, Signal<u64>)` - Backing KV rows signal and structural revision signal.
+/// - `(AddFn, UpdateFn, RemoveFn)` - Row add, in-place update, and remove callbacks.
+/// - `ThemeTokens` - Active design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted generic key-value editor column handle.
+#[must_use]
+fn mount_model_kv_editor<AddFn, UpdateFn, RemoveFn>(
+    title: &str,
+    hint: &str,
+    placeholders: (&str, &str),
+    action_labels: (&str, &str),
+    signals: (Signal<Vec<(String, String)>>, Signal<u64>),
+    callbacks: (AddFn, UpdateFn, RemoveFn),
+    tokens: ThemeTokens,
+) -> NodeId
+where
+    AddFn: Fn() + Clone + 'static,
+    UpdateFn: Fn(usize, String, String) + Clone + 'static,
+    RemoveFn: Fn(usize) + Clone + 'static,
+{
+    let (key_ph, val_ph): (&str, &str) = placeholders;
+    let (add_label, remove_a11y): (&str, &str) = action_labels;
+    let (rows_sig, rev_sig): (Signal<Vec<(String, String)>>, Signal<u64>) = signals;
+    let (on_add, on_update, on_remove): (AddFn, UpdateFn, RemoveFn) = callbacks;
+    let header_row_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::Wrap(FlexWrap::NoWrap)
+        Flex::JustifyContent(JustifyContent::SpaceBetween)
+        Flex::AlignItems(AlignItems::Center)
+        Space::Gap(Length::Number(SPACE_XS))
+        Flex::Shrink(FlexFactor::None)
+    };
+    let heading_style: Style = style! {
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Width::Min(Length::Number(0.0))
+        Text::Size(Length::Number(12.0))
+        Text::Weight(FontWeight::SemiBold)
+        Text::Color(tokens.get_palette().get_foreground())
+        Text::Overflow(TextOverflow::Ellipsis)
+    };
+    let add_btn_style: Style = style! {
+        Width::Size(Length::FitContent)
+        Flex::Shrink(FlexFactor::None)
+    };
+    let add_btn: NodeId = view! {
+        EuvButton {
+            label: add_label.to_string()
+            tokens: tokens
+            outline()
+            small()
+            style: add_btn_style
+            on_click: move |_: &Event| {
+                on_add();
+            }
+        }
+    };
+    let header_row: NodeId = view! {
+        row {
+            style: header_row_style
+            text {
+                style: heading_style
+                { title }
+            }
+            { add_btn }
+        }
+    };
+    let hint_owned: String = hint.to_string();
+    let key_ph_owned: String = key_ph.to_string();
+    let val_ph_owned: String = val_ph.to_string();
+    let remove_a11y_owned: String = remove_a11y.to_string();
+    let build_rows = move || -> Vec<NodeId> {
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
+        let _rev: u64 = rev_sig.get();
+        let rows: Vec<(String, String)> = rows_sig.get_untracked();
+        if rows.is_empty() {
+            let empty_style: Style = style! {
+                Width::Size(Length::Percent(100.0))
+                Text::Size(Length::Number(11.5))
+                Text::Color(live_tok.get_palette().get_muted_foreground())
+                Text::Overflow(TextOverflow::Wrap)
+            };
+            let hint_node: NodeId = view! {
+                text {
+                    style: empty_style
+                    { hint_owned.clone() }
+                }
+            };
+            return vec![hint_node];
+        }
+        let kv_row_style: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Row)
+            Flex::Wrap(FlexWrap::NoWrap)
+            Flex::AlignItems(AlignItems::Center)
+            Space::Gap(Length::Number(SPACE_XS))
+            Flex::Shrink(FlexFactor::None)
+        };
+        let kv_cell_style: Style = style! {
+            Flex::Grow(FlexFactor::One)
+            Flex::Shrink(FlexFactor::One)
+            Flex::Basis(Length::Number(0.0))
+            Width::Min(Length::Number(0.0))
+            Flex::Direction(FlexDirection::Column)
+        };
+        let mut nodes: Vec<NodeId> = Vec::with_capacity(rows.len());
+        for (idx, (init_k, init_v)) in rows.into_iter().enumerate() {
+            let key_sig: Signal<String> = Signal::new(init_k);
+            let val_sig: Signal<String> = Signal::new(init_v);
+            let key_input: NodeId = view! {
+                EuvInput {
+                    value: key_sig
+                    placeholder: key_ph_owned.clone()
+                    tokens: live_tok
+                }
+            };
+            let val_input: NodeId = view! {
+                EuvInput {
+                    value: val_sig
+                    placeholder: val_ph_owned.clone()
+                    tokens: live_tok
+                }
+            };
+            let key_hint_a11y: String = key_ph_owned.clone();
+            let val_hint_a11y: String = val_ph_owned.clone();
+            Context::current().get_scene().with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(a11y) = tree
+                        .get_node_mut(key_input)
+                        .and_then(|node: &mut SceneNode| node.get_mut_a11y().as_mut())
+                    {
+                        let _: &mut A11yProps = a11y.set_hint(key_hint_a11y);
+                    }
+                    if let Some(a11y) = tree
+                        .get_node_mut(val_input)
+                        .and_then(|node: &mut SceneNode| node.get_mut_a11y().as_mut())
+                    {
+                        let _: &mut A11yProps = a11y.set_hint(val_hint_a11y);
+                    }
+                },
+                (),
+            );
+            let rm_cb: RemoveFn = on_remove.clone();
+            let rm_btn: NodeId = mount_icon_action_btn(
+                AppIconGlyph::Trash,
+                &remove_a11y_owned,
+                MOD_ICON_BTN_PX,
+                live_tok,
+                move |_: &Event| {
+                    rm_cb(idx);
+                },
+            );
+            let row_node: NodeId = view! {
+                row {
+                    style: kv_row_style
+                    column {
+                        style: kv_cell_style
+                        { key_input }
+                    }
+                    column {
+                        style: kv_cell_style
+                        { val_input }
+                    }
+                    { rm_btn }
+                }
+            };
+            let upd_cb: UpdateFn = on_update.clone();
+            let (row_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+                Effect::new(move || {
+                    let cur_k: String = key_sig.get();
+                    let cur_v: String = val_sig.get();
+                    upd_cb(idx, cur_k, cur_v);
+                })
+            });
+            Context::current().get_scene().with_write(
+                |tree: &mut SceneTree| {
+                    tree.attach_scope(row_node, row_scope);
+                },
+                (),
+            );
+            nodes.push(row_node);
+        }
+        nodes
+    };
+    let rows_col_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Space::Gap(Length::Number(SPACE_XS))
+        Flex::Shrink(FlexFactor::None)
+    };
+    let rows_host: NodeId = view! {
+        column {
+            style: rows_col_style
+            role: A11yRole::List
+            a11y_label: title.to_string()
+            bind_children: build_rows
+        }
+    };
+    let sec_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Space::Gap(Length::Number(SPACE_XS))
+        Flex::Shrink(FlexFactor::None)
+    };
+    view! {
+        column {
+            style: sec_style
+            { header_row }
+            { rows_host }
+        }
+    }
+}
+
 /// Mounts the Codex/Cline/OpenCode-aligned Custom Model & Provider Configuration modal body.
 ///
 /// # Arguments
@@ -378,57 +602,68 @@ pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTo
         false,
         tokens,
     );
-    let max_tok_field: NodeId = mount_model_text_field(
-        t(loc, I18N_KEY_MODELS_FIELD_MAX_TOK),
-        state.get_model_form_max_tokens(),
-        MOD_FIELD_MAX_TOK_PLACEHOLDER,
-        false,
+    let st_p_add: AgentClientState = state.clone();
+    let st_p_upd: AgentClientState = state.clone();
+    let st_p_rm: AgentClientState = state.clone();
+    let request_params_editor: NodeId = mount_model_kv_editor(
+        t(loc, I18N_KEY_MODELS_SEC_PARAMS),
+        t(loc, I18N_KEY_MODELS_SEC_PARAMS_HINT),
+        (
+            t(loc, I18N_KEY_MODELS_PARAM_KEY_PLACEHOLDER),
+            t(loc, I18N_KEY_MODELS_PARAM_VAL_PLACEHOLDER),
+        ),
+        (
+            t(loc, I18N_KEY_MODELS_BTN_ADD_KV),
+            t(loc, I18N_KEY_MODELS_BTN_REMOVE_PARAM),
+        ),
+        (
+            state.get_model_form_request_params(),
+            state.get_model_form_request_params_rev(),
+        ),
+        (
+            move || {
+                st_p_add.add_model_form_request_param(String::new(), String::new());
+            },
+            move |idx: usize, k: String, v: String| {
+                st_p_upd.update_model_form_request_param(idx, k, v);
+            },
+            move |idx: usize| {
+                st_p_rm.remove_model_form_request_param(idx);
+            },
+        ),
         tokens,
     );
-    let temp_field: NodeId = mount_model_text_field(
-        t(loc, I18N_KEY_MODELS_FIELD_TEMP),
-        state.get_model_form_temperature(),
-        MOD_FIELD_TEMP_PLACEHOLDER,
-        false,
+    let st_h_add: AgentClientState = state.clone();
+    let st_h_upd: AgentClientState = state.clone();
+    let st_h_rm: AgentClientState = state.clone();
+    let custom_headers_editor: NodeId = mount_model_kv_editor(
+        t(loc, I18N_KEY_MODELS_SEC_HEADERS),
+        t(loc, I18N_KEY_MODELS_SEC_HEADERS_HINT),
+        (
+            t(loc, I18N_KEY_MODELS_HEADER_KEY_PLACEHOLDER),
+            t(loc, I18N_KEY_MODELS_HEADER_VAL_PLACEHOLDER),
+        ),
+        (
+            t(loc, I18N_KEY_MODELS_BTN_ADD_KV),
+            t(loc, I18N_KEY_MODELS_BTN_REMOVE_HEADER),
+        ),
+        (
+            state.get_model_form_custom_headers(),
+            state.get_model_form_custom_headers_rev(),
+        ),
+        (
+            move || {
+                st_h_add.add_model_form_custom_header(String::new(), String::new());
+            },
+            move |idx: usize, k: String, v: String| {
+                st_h_upd.update_model_form_custom_header(idx, k, v);
+            },
+            move |idx: usize| {
+                st_h_rm.remove_model_form_custom_header(idx);
+            },
+        ),
         tokens,
     );
-    let numeric_pair_row: NodeId = view! {
-        row {
-            style: pair_row_style
-            column {
-                style: pair_cell_style
-                { ctx_win_field }
-            }
-            column {
-                style: pair_cell_style
-                { max_tok_field }
-            }
-            column {
-                style: pair_cell_style
-                { temp_field }
-            }
-        }
-    };
-    let effort_seg: NodeId = view! {
-        EuvSegmented {
-            options: vec![
-                t(loc, I18N_KEY_MODELS_EFFORT_DEFAULT).to_string(),
-                t(loc, I18N_KEY_MODELS_EFFORT_LOW).to_string(),
-                t(loc, I18N_KEY_MODELS_EFFORT_MEDIUM).to_string(),
-                t(loc, I18N_KEY_MODELS_EFFORT_HIGH).to_string(),
-            ]
-            selected: state.get_model_form_effort_idx()
-            tokens: tokens
-        }
-    };
-    let effort_row: NodeId = view! {
-        EuvField {
-            label: t(loc, I18N_KEY_MODELS_FIELD_EFFORT).to_string()
-            error: String::new()
-            control: effort_seg
-            tokens: tokens
-        }
-    };
     let st_save: AgentClientState = state.clone();
     let on_save = move |_: &Event| {
         let _: Result<(), String> = st_save.save_model_form_and_activate();
@@ -590,11 +825,6 @@ pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTo
         tokens,
         on_close_editor,
     );
-    let adv_heading_style: Style = style! {
-        Text::Size(Length::Number(12.0))
-        Text::Weight(FontWeight::SemiBold)
-        Text::Color(tokens.get_palette().get_muted_foreground())
-    };
     let adv_body_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Column)
@@ -604,12 +834,9 @@ pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTo
     let adv_section: NodeId = view! {
         column {
             style: adv_body_style
-            text {
-                style: adv_heading_style
-                { t(loc, I18N_KEY_MODELS_ADV_TUNING) }
-            }
-            { numeric_pair_row }
-            { effort_row }
+            { ctx_win_field }
+            { request_params_editor }
+            { custom_headers_editor }
         }
     };
     let editor_no_shrink: Style = style! {

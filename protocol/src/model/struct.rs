@@ -21,8 +21,7 @@ pub struct ModelPricingPerMillion {
 }
 
 /// User-defined custom LLM provider and model profile persisted in local configuration.
-#[derive(Clone, Data, Debug, Default, Deserialize, New, PartialEq, Serialize)]
-#[serde(default)]
+#[derive(Clone, Data, Debug, Default, New, PartialEq, Serialize)]
 pub struct ModelProviderProfile {
     /// Stable unique profile identifier (for example `"my-deepseek"` or `"ollama"`).
     pub(crate) id: String,
@@ -46,21 +45,10 @@ pub struct ModelProviderProfile {
     #[get(type(copy))]
     #[serde(default)]
     pub(crate) context_window: u32,
-    /// Maximum output tokens per turn.
+    /// Arbitrary user-editable JSON key-value parameters merged into every upstream request body (supports dot-paths such as `generationConfig.temperature` or `reasoning.effort`).
     #[new(skip)]
-    #[get(type(copy))]
     #[serde(default)]
-    pub(crate) max_tokens: u32,
-    /// Sampling temperature (`0.0..=2.0`).
-    #[new(skip)]
-    #[get(type(copy))]
-    #[serde(default)]
-    pub(crate) temperature: f32,
-    /// Optional reasoning effort hint.
-    #[new(skip)]
-    #[get(type(copy))]
-    #[serde(default)]
-    pub(crate) reasoning_effort: ReasoningEffort,
+    pub(crate) request_params: BTreeMap<String, serde_json::Value>,
     /// Optional extra HTTP headers forwarded on every upstream request.
     #[new(skip)]
     #[serde(default)]

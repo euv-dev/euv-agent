@@ -1132,17 +1132,38 @@ pub const I18N_KEY_MODELS_FIELD_MODEL: &str = "models.field_model";
 /// Translation key for `models.field_ctx` ("Context Window").
 pub const I18N_KEY_MODELS_FIELD_CTX: &str = "models.field_ctx";
 
-/// Translation key for `models.field_max_tok` ("Max Tokens").
-pub const I18N_KEY_MODELS_FIELD_MAX_TOK: &str = "models.field_max_tok";
+/// Translation key for `models.sec_params` ("Request Parameters").
+pub const I18N_KEY_MODELS_SEC_PARAMS: &str = "models.sec_params";
 
-/// Translation key for `models.field_temp` ("Temperature").
-pub const I18N_KEY_MODELS_FIELD_TEMP: &str = "models.field_temp";
+/// Translation key for `models.sec_params_hint`.
+pub const I18N_KEY_MODELS_SEC_PARAMS_HINT: &str = "models.sec_params_hint";
 
-/// Translation key for `models.field_effort` ("Reasoning").
-pub const I18N_KEY_MODELS_FIELD_EFFORT: &str = "models.field_effort";
+/// Translation key for `models.param_key_placeholder`.
+pub const I18N_KEY_MODELS_PARAM_KEY_PLACEHOLDER: &str = "models.param_key_placeholder";
 
-/// Translation key for `models.field_effort_desc` ("Reasoning effort budget").
-pub const I18N_KEY_MODELS_FIELD_EFFORT_DESC: &str = "models.field_effort_desc";
+/// Translation key for `models.param_val_placeholder`.
+pub const I18N_KEY_MODELS_PARAM_VAL_PLACEHOLDER: &str = "models.param_val_placeholder";
+
+/// Translation key for `models.btn_remove_param` ("Remove parameter").
+pub const I18N_KEY_MODELS_BTN_REMOVE_PARAM: &str = "models.btn_remove_param";
+
+/// Translation key for `models.sec_headers` ("HTTP Headers").
+pub const I18N_KEY_MODELS_SEC_HEADERS: &str = "models.sec_headers";
+
+/// Translation key for `models.sec_headers_hint`.
+pub const I18N_KEY_MODELS_SEC_HEADERS_HINT: &str = "models.sec_headers_hint";
+
+/// Translation key for `models.header_key_placeholder`.
+pub const I18N_KEY_MODELS_HEADER_KEY_PLACEHOLDER: &str = "models.header_key_placeholder";
+
+/// Translation key for `models.header_val_placeholder`.
+pub const I18N_KEY_MODELS_HEADER_VAL_PLACEHOLDER: &str = "models.header_val_placeholder";
+
+/// Translation key for `models.btn_remove_header` ("Remove header").
+pub const I18N_KEY_MODELS_BTN_REMOVE_HEADER: &str = "models.btn_remove_header";
+
+/// Translation key for `models.btn_add_kv` ("+ Add").
+pub const I18N_KEY_MODELS_BTN_ADD_KV: &str = "models.btn_add_kv";
 
 /// Translation key for `models.btn_fetch` ("Fetch Models").
 pub const I18N_KEY_MODELS_BTN_FETCH: &str = "models.btn_fetch";
@@ -1842,21 +1863,6 @@ pub const I18N_KEY_MODELS_BTN_ADD: &str = "models.btn_add";
 
 /// Translation key for `models.btn_close` ("Close").
 pub const I18N_KEY_MODELS_BTN_CLOSE: &str = "models.btn_close";
-
-/// Translation key for `models.adv_tuning` ("Advanced Tuning").
-pub const I18N_KEY_MODELS_ADV_TUNING: &str = "models.adv_tuning";
-
-/// Translation key for `models.effort_default` ("Default").
-pub const I18N_KEY_MODELS_EFFORT_DEFAULT: &str = "models.effort_default";
-
-/// Translation key for `models.effort_low` ("Low").
-pub const I18N_KEY_MODELS_EFFORT_LOW: &str = "models.effort_low";
-
-/// Translation key for `models.effort_medium` ("Medium").
-pub const I18N_KEY_MODELS_EFFORT_MEDIUM: &str = "models.effort_medium";
-
-/// Translation key for `models.effort_high` ("High").
-pub const I18N_KEY_MODELS_EFFORT_HIGH: &str = "models.effort_high";
 
 /// Translation key for `plugins.tab_core` ("Core").
 pub const I18N_KEY_PLUGINS_TAB_CORE: &str = "plugins.tab_core";

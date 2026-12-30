@@ -938,21 +938,7 @@ impl ProviderStepResponse {
         )
     }
 
-    /// Returns `true` when `model_id` matches an OpenAI GPT-5, o-series reasoning, or Codex model requiring `max_completion_tokens` and default temperature on `/chat/completions`.
-    ///
-    /// # Arguments
-    ///
-    /// - `&str` - Configured model identifier string.
-    ///
-    /// # Returns
-    ///
-    /// - `bool` - `true` when proactive OpenAI reasoning/GPT-5 compatibility applies.
-    #[must_use]
-    pub fn is_openai_reasoning_or_gpt5_model(model_id: &str) -> bool {
-        is_openai_reasoning_or_gpt5_model(model_id)
-    }
-
-    /// Applies cached in-process endpoint and per-model compatibility overrides to an outgoing JSON request payload.
+    /// Applies cached in-process endpoint compatibility overrides (`prompt_cache_key` omission) to an outgoing JSON request payload.
     ///
     /// # Arguments
     ///
@@ -962,7 +948,7 @@ impl ProviderStepResponse {
         apply_cached_provider_param_compat(profile, payload);
     }
 
-    /// Mutates `payload` and records compatibility flags when `err_msg` is an HTTP 400 or 422 rejection of `max_tokens`, `max_completion_tokens`, `temperature`, or `prompt_cache_key`.
+    /// Mutates `payload` and records endpoint compatibility when `err_msg` is an HTTP 400 or 422 rejection of an auto-injected `prompt_cache_key`.
     ///
     /// # Arguments
     ///

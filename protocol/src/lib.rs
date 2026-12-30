@@ -57,7 +57,7 @@ use std::{
 use {
     flate2::{Compression, read::ZlibDecoder, write::ZlibEncoder},
     lombok_macros::{Data, New},
-    serde::{Deserialize, Serialize},
-    serde_json::{Error, Map, from_str, to_string},
+    serde::{Deserialize, Deserializer, Serialize, de},
+    serde_json::{Error, Map, from_str, from_value, to_string},
     serde_yaml::Value,
 };

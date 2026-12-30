@@ -371,3 +371,56 @@ fn parses_all_seven_domain_grouped_self_control_tools() {
         assert!(ClientControlAction::from_tool_call(tool_name, "{}").is_err());
     }
 }
+
+#[test]
+fn parses_client_upsert_model_generic_request_params_and_custom_headers() {
+    let args: &str = concat!(
+        r#"{"profile_id":"openai-gpt5","name":"OpenAI GPT-5","wire_api":"openai_chat","#,
+        r#""base_url":"https:/"#,
+        r#"/api.openai.com/v1","model_id":"gpt-5","context_window":256000,"#,
+        r#""request_params":{"max_completion_tokens":16384,"reasoning_effort":"high","top_p":0.95},"#,
+        r#""custom_headers":{"X-Org":"euv","X-Trace":"1"},"set_active":true}"#
+    );
+    let parsed: ClientControlAction =
+        ClientControlAction::from_tool_call(TOOL_CLIENT_UPSERT_MODEL, args).unwrap();
+    let ClientControlAction::UpsertModel {
+        profile_id,
+        name,
+        wire_api,
+        base_url,
+        model_id,
+        api_key,
+        context_window,
+        request_params,
+        custom_headers,
+        set_active,
+    } = parsed
+    else {
+        panic!("expected UpsertModel");
+    };
+    assert_eq!(profile_id, "openai-gpt5");
+    assert_eq!(name, "OpenAI GPT-5");
+    assert_eq!(wire_api.as_deref(), Some("openai_chat"));
+    assert_eq!(base_url, concat!("https:/", "/api.openai.com/v1"));
+    assert_eq!(model_id, "gpt-5");
+    assert!(api_key.is_none());
+    assert_eq!(context_window, Some(256_000));
+    let params: BTreeMap<String, Value> = request_params.unwrap();
+    assert_eq!(params.get("max_completion_tokens"), Some(&json!(16384)));
+    assert_eq!(params.get("reasoning_effort"), Some(&json!("high")));
+    assert_eq!(params.get("top_p"), Some(&json!(0.95)));
+    let headers: BTreeMap<String, String> = custom_headers.unwrap();
+    assert_eq!(headers.get("X-Org").map(String::as_str), Some("euv"));
+    assert_eq!(headers.get("X-Trace").map(String::as_str), Some("1"));
+    assert!(set_active);
+    let bad_params: &str = concat!(
+        r#"{"profile_id":"p1","base_url":"https:/"#,
+        r#"/api.example.com/v1","model_id":"m1","request_params":[1,2,3]}"#
+    );
+    assert!(ClientControlAction::from_tool_call(TOOL_CLIENT_UPSERT_MODEL, bad_params).is_err());
+    let bad_headers: &str = concat!(
+        r#"{"profile_id":"p1","base_url":"https:/"#,
+        r#"/api.example.com/v1","model_id":"m1","custom_headers":{"X-Bad":123}}"#
+    );
+    assert!(ClientControlAction::from_tool_call(TOOL_CLIENT_UPSERT_MODEL, bad_headers).is_err());
+}

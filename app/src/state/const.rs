@@ -1931,8 +1931,11 @@ pub(crate) const CC_SNAP_KEY_BASE_URL: &str = "base_url";
 pub(crate) const CC_SNAP_KEY_MODEL_ID: &str = "model_id";
 pub(crate) const CC_SNAP_KEY_HAS_API_KEY: &str = "has_api_key";
 pub(crate) const CC_SNAP_KEY_CONTEXT_WINDOW: &str = "context_window";
-pub(crate) const CC_SNAP_KEY_MAX_TOKENS: &str = "max_tokens";
-pub(crate) const CC_SNAP_KEY_TEMPERATURE: &str = "temperature";
+pub(crate) const CC_SNAP_KEY_REQUEST_PARAMS: &str = "request_params";
+pub(crate) const CC_SNAP_KEY_CUSTOM_HEADERS: &str = "custom_headers";
+pub(crate) const CC_SNAP_REDACTED_VALUE: &str = "[REDACTED]";
+pub(crate) const CC_SNAP_SECRET_HEADER_MARKERS: [&str; 5] =
+    ["authorization", "api-key", "apikey", "token", "secret"];
 pub(crate) const CC_SNAP_KEY_ACTIVE: &str = "active";
 pub(crate) const CC_SNAP_KEY_ENABLED: &str = "enabled";
 pub(crate) const CC_SNAP_KEY_LOCKED: &str = "locked";

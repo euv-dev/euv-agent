@@ -579,6 +579,13 @@ class CliAndReportTests(unittest.TestCase):
         self.assertGreater(xkb_idx, -1, "wasm-check must install libxkbcommon-dev for native test linking")
         self.assertGreater(e2e_idx, xkb_idx, "libxkbcommon-dev must be installed before hot_update_e2e.py runs")
 
+    def test_ci_wasm_check_and_default_timeout_cover_cold_stage2_compile(self) -> None:
+        self.assertGreaterEqual(E2E.DEFAULT_TIMEOUT_SECONDS, 1200)
+        workflow = (ROOT / ".github/workflows/rust.yml").read_text(encoding="utf-8")
+        wasm_job = workflow.split("\n  wasm-check:\n", 1)[1].split("\n  package-android:\n", 1)[0]
+        self.assertIn("timeout-minutes: 60", wasm_job)
+        self.assertIn("--timeout 1200", wasm_job)
+
 
 if __name__ == "__main__":
     unittest.main()

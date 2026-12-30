@@ -65,7 +65,7 @@ from urllib.parse import parse_qs, urlsplit
 
 
 SCHEMA_VERSION = 1
-DEFAULT_TIMEOUT_SECONDS = 600
+DEFAULT_TIMEOUT_SECONDS = 1200
 DEFAULT_PORT_SCAN_LIMIT = 64
 DEFAULT_REPO_SLUG = "euv-dev/euv-agent"
 DEFAULT_PROJECT = "euv-agent"

@@ -17,23 +17,6 @@ pub enum ProviderWireApi {
     GeminiGenerateContent,
 }
 
-/// Optional reasoning effort hint forwarded to reasoning-capable models.
-#[derive(
-    Clone, Copy, Debug, Default, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum ReasoningEffort {
-    /// Omit explicit reasoning effort and use provider default.
-    #[default]
-    Default,
-    /// Low reasoning budget for fast responses.
-    Low,
-    /// Balanced reasoning budget.
-    Medium,
-    /// Deep reasoning budget for complex coding tasks.
-    High,
-}
-
 /// Role of a single message inside the LLM multi-turn conversation payload.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]

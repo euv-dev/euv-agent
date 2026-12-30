@@ -1243,7 +1243,10 @@ fn round10_async_compaction_staging_stale_discard_swap_and_retrieval_gate() {
         "sk-bg".to_string(),
         "gpt-5-mini".to_string(),
     );
-    let _: &mut ModelProviderProfile = prof.set_context_window(10_000).set_max_tokens(2_000);
+    let _: Option<Value> = prof
+        .get_mut_request_params()
+        .insert(PARAM_KEY_MAX_COMPLETION_TOKENS.to_string(), json!(2_000));
+    let _: &mut ModelProviderProfile = prof.set_context_window(10_000);
     let mut store: ModelConfigStore = state.get_model_store().get_untracked();
     store.upsert_profile(prof, true).unwrap();
     let _: bool = state.get_model_store().set(store);
@@ -3634,7 +3637,7 @@ fn round10_state_impl_mcp_probes_compaction_and_persist_coverage() {
         "sk-z".to_string(),
         "m-z".to_string(),
     );
-    let _: &mut ModelProviderProfile = bad_prof.set_context_window(0).set_max_tokens(0);
+    let _: &mut ModelProviderProfile = bad_prof.set_context_window(0);
     let mut mstore: ModelConfigStore = ModelConfigStore::default();
     mstore.upsert_profile(bad_prof, true).unwrap();
     let _: &mut ModelProviderProfile = mstore.get_mut_profiles()[0]

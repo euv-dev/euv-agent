@@ -497,15 +497,18 @@ pub struct AgentClientState {
     /// Form input signal for per-model context window token capacity string.
     #[get(type(copy))]
     pub(crate) model_form_context_window: Signal<String>,
-    /// Form input signal for max output tokens string.
+    /// Form list of arbitrary upstream JSON request body `(key, raw_value)` entries.
     #[get(type(copy))]
-    pub(crate) model_form_max_tokens: Signal<String>,
-    /// Form input signal for sampling temperature string.
+    pub(crate) model_form_request_params: Signal<Vec<(String, String)>>,
+    /// Structural revision counter bumped only on load/add/remove of `model_form_request_params` so inline typing never remounts inputs.
     #[get(type(copy))]
-    pub(crate) model_form_temperature: Signal<String>,
-    /// Form segmented index signal for reasoning effort (`0=Default`, `1=Low`, `2=Medium`, `3=High`).
+    pub(crate) model_form_request_params_rev: Signal<u64>,
+    /// Form list of custom upstream HTTP `(header_name, header_value)` entries.
     #[get(type(copy))]
-    pub(crate) model_form_effort_idx: Signal<usize>,
+    pub(crate) model_form_custom_headers: Signal<Vec<(String, String)>>,
+    /// Structural revision counter bumped only on load/add/remove of `model_form_custom_headers` so inline typing never remounts inputs.
+    #[get(type(copy))]
+    pub(crate) model_form_custom_headers_rev: Signal<u64>,
     /// Whether the Model Configuration editor form is expanded (starts collapsed until Add/Edit is clicked).
     #[get(type(copy))]
     pub(crate) model_form_open: Signal<bool>,

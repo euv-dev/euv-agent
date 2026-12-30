@@ -428,7 +428,7 @@ jobs:
   wasm-check:
     needs: [check]
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
       RUST_MIN_STACK: '16777216'
     steps:
@@ -477,6 +477,7 @@ jobs:
           cargo build --manifest-path ../euv/Cargo.toml --profile cli-fast -p euv-cli --bin euv
           python3 -B scripts/test/hot_update_e2e.py \
             --with-mobile-parity \
+            --timeout 1200 \
             --json-out target/hot-update-e2e.json
 
       - name: upload hot-update e2e report

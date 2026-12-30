@@ -2114,16 +2114,8 @@ pub(crate) fn build_client_control_tool_schemas() -> Vec<Value> {
                     JVAL_INTEGER,
                     "Optional context window size in tokens.",
                 ),
-                (
-                    JKEY_MAX_TOKENS,
-                    JVAL_INTEGER,
-                    "Optional max output tokens per turn.",
-                ),
-                (
-                    JKEY_TEMPERATURE,
-                    JVAL_NUMBER,
-                    "Optional sampling temperature (0.0..=2.0).",
-                ),
+                (JKEY_REQUEST_PARAMS, JVAL_OBJECT, PARAM_DESC_REQUEST_PARAMS),
+                (JKEY_CUSTOM_HEADERS, JVAL_OBJECT, PARAM_DESC_CUSTOM_HEADERS),
                 (
                     JKEY_SET_ACTIVE,
                     JVAL_BOOLEAN,
@@ -4257,7 +4249,20 @@ pub(crate) fn build_provider_request_headers(
         }
     }
     for (hk, hv) in profile.get_custom_headers().iter() {
-        headers.push((hk.clone(), hv.clone()));
+        let trimmed_key: &str = hk.trim();
+        if trimmed_key.is_empty() {
+            continue;
+        }
+        let trimmed_val: String = hv.trim().to_string();
+        if let Some(existing) = headers
+            .iter_mut()
+            .find(|(k, _): &&mut (String, String)| k.eq_ignore_ascii_case(trimmed_key))
+        {
+            existing.0 = trimmed_key.to_string();
+            existing.1 = trimmed_val;
+        } else {
+            headers.push((trimmed_key.to_string(), trimmed_val));
+        }
     }
     headers
 }
@@ -5885,11 +5890,6 @@ pub(crate) fn build_provider_request_payload_with_scope(
     thread_id: Option<&str>,
 ) -> (String, Value) {
     let base: String = profile.normalized_base_url();
-    let max_tokens: u32 = if profile.get_max_tokens() == 0 {
-        DEFAULT_MODEL_MAX_TOKENS
-    } else {
-        profile.get_max_tokens()
-    };
     let cache_key: String = match epoch_meta {
         Some((epoch, fingerprint)) if epoch > 0 => derive_prompt_cache_key_for_epoch_and_thread(
             profile,
@@ -6014,42 +6014,15 @@ pub(crate) fn build_provider_request_payload_with_scope(
                 };
                 wire_msgs.push(encoded);
             }
-            let proactive_reasoning: bool =
-                is_openai_reasoning_or_gpt5_model(profile.get_model_id());
-            let cached_compat: ProviderParamCompatFlags = load_provider_param_compat(profile);
-            let use_max_completion_tokens: bool = if cached_compat.get_force_max_tokens() {
-                false
-            } else if cached_compat.get_force_max_completion_tokens() {
-                true
-            } else {
-                proactive_reasoning
-            };
-            let omit_temperature: bool =
-                proactive_reasoning || cached_compat.get_omit_temperature();
-            let token_key: &str = if use_max_completion_tokens {
-                JKEY_MAX_COMPLETION_TOKENS
-            } else {
-                JKEY_MAX_TOKENS
-            };
             let mut body_entries: Vec<(&str, Value)> = vec![
                 (JKEY_MODEL, jstr(profile.get_model_id())),
                 (JKEY_MESSAGES, Value::Array(wire_msgs)),
-                (token_key, Value::from(max_tokens)),
             ];
-            if !omit_temperature {
-                body_entries.push((JKEY_TEMPERATURE, Value::from(profile.get_temperature())));
-            }
             if !tools.is_empty() {
                 body_entries.push((JKEY_TOOLS, Value::Array(tools.to_vec())));
             }
             if !cache_key.is_empty() {
                 body_entries.push((JKEY_PROMPT_CACHE_KEY, jstr(&cache_key)));
-            }
-            if profile.get_reasoning_effort() != ReasoningEffort::Default {
-                body_entries.push((
-                    JKEY_REASONING_EFFORT,
-                    jstr(profile.get_reasoning_effort().as_str()),
-                ));
             }
             (format!("{base}/chat/completions"), json_obj(body_entries))
         }
@@ -6155,7 +6128,6 @@ pub(crate) fn build_provider_request_payload_with_scope(
             let mut body_entries: Vec<(&str, Value)> = vec![
                 (JKEY_MODEL, jstr(profile.get_model_id())),
                 (JKEY_INPUT, Value::Array(input_items)),
-                (JKEY_MAX_OUTPUT_TOKENS, Value::from(max_tokens)),
             ];
             if !resp_tools.is_empty() {
                 body_entries.push((JKEY_TOOLS, Value::Array(resp_tools)));
@@ -6165,15 +6137,6 @@ pub(crate) fn build_provider_request_payload_with_scope(
             }
             if !cache_key.is_empty() {
                 body_entries.push((JKEY_PROMPT_CACHE_KEY, jstr(&cache_key)));
-            }
-            if profile.get_reasoning_effort() != ReasoningEffort::Default {
-                body_entries.push((
-                    "reasoning",
-                    json_obj(vec![(
-                        "effort",
-                        jstr(profile.get_reasoning_effort().as_str()),
-                    )]),
-                ));
             }
             (format!("{base}/responses"), json_obj(body_entries))
         }
@@ -6346,12 +6309,8 @@ pub(crate) fn build_provider_request_payload_with_scope(
             }
             let mut body_entries: Vec<(&str, Value)> = vec![
                 (JKEY_MODEL, jstr(profile.get_model_id())),
-                (JKEY_MAX_TOKENS, Value::from(max_tokens)),
                 (JKEY_MESSAGES, Value::Array(wire_msgs)),
             ];
-            if profile.get_reasoning_effort() == ReasoningEffort::Default {
-                body_entries.push((JKEY_TEMPERATURE, Value::from(profile.get_temperature())));
-            }
             if !anth_tools.is_empty() {
                 body_entries.push((JKEY_TOOLS, Value::Array(anth_tools)));
             }
@@ -6379,22 +6338,6 @@ pub(crate) fn build_provider_request_payload_with_scope(
                         obj.insert(JKEY_CACHE_CONTROL.to_string(), ephemeral_cache_control());
                 }
                 body_entries.push((JKEY_SYSTEM, Value::Array(sys_blocks)));
-            }
-            if profile.get_reasoning_effort() != ReasoningEffort::Default && max_tokens > 1024 {
-                let desired_budget: u32 = match profile.get_reasoning_effort() {
-                    ReasoningEffort::Low => 2_048,
-                    ReasoningEffort::Medium => 6_144,
-                    ReasoningEffort::High => 12_288,
-                    ReasoningEffort::Default => 0,
-                };
-                let safe_budget: u32 = desired_budget.min(max_tokens.saturating_sub(256)).max(1024);
-                body_entries.push((
-                    "thinking",
-                    json_obj(vec![
-                        (JKEY_TYPE, jstr("enabled")),
-                        ("budget_tokens", Value::from(safe_budget)),
-                    ]),
-                ));
             }
             let endpoint: String = if base.ends_with(ANTHROPIC_V1_SUFFIX) {
                 format!("{base}/messages")
@@ -6570,14 +6513,8 @@ pub(crate) fn build_provider_request_payload_with_scope(
                     ]))
                 })
                 .collect();
-            let gen_cfg: Value = json_obj(vec![
-                (JKEY_MAX_OUTPUT_TOKENS_CAMEL, Value::from(max_tokens)),
-                (JKEY_TEMPERATURE, Value::from(profile.get_temperature())),
-            ]);
-            let mut body_entries: Vec<(&str, Value)> = vec![
-                (JKEY_CONTENTS, Value::Array(contents)),
-                (JKEY_GENERATION_CONFIG, gen_cfg),
-            ];
+            let mut body_entries: Vec<(&str, Value)> =
+                vec![(JKEY_CONTENTS, Value::Array(contents))];
             if !fn_decls.is_empty() {
                 let tool_wrapper: Value =
                     json_obj(vec![(JKEY_FUNCTION_DECLARATIONS, Value::Array(fn_decls))]);
@@ -6616,6 +6553,7 @@ pub(crate) fn build_provider_request_payload_with_scope(
             );
         }
     }
+    profile.apply_request_params(&mut payload);
     (url, payload)
 }
 
@@ -7516,35 +7454,6 @@ where
     )
 }
 
-/// Returns `true` when `model_id` belongs to an OpenAI GPT-5, o-series reasoning, or Codex model family requiring `max_completion_tokens` and default temperature on `/chat/completions`.
-///
-/// # Arguments
-///
-/// - `&str` - Raw configured model identifier, optionally prefixed with a provider namespace such as `openai/gpt-5`.
-///
-/// # Returns
-///
-/// - `bool` - `true` when proactive OpenAI reasoning/GPT-5 payload compatibility applies.
-#[must_use]
-pub(crate) fn is_openai_reasoning_or_gpt5_model(model_id: &str) -> bool {
-    let trimmed: &str = model_id.trim();
-    let base: &str = trimmed
-        .rsplit_once('/')
-        .map(|(_, tail): (&str, &str)| tail)
-        .unwrap_or(trimmed);
-    let norm: String = base.to_ascii_lowercase();
-    norm == OPENAI_MODEL_GPT5_EXACT
-        || norm.starts_with(OPENAI_MODEL_GPT5_DASH_PREFIX)
-        || norm.starts_with(OPENAI_MODEL_GPT5_DOT_PREFIX)
-        || norm == OPENAI_MODEL_O1_EXACT
-        || norm.starts_with(OPENAI_MODEL_O1_DASH_PREFIX)
-        || norm == OPENAI_MODEL_O3_EXACT
-        || norm.starts_with(OPENAI_MODEL_O3_DASH_PREFIX)
-        || norm == OPENAI_MODEL_O4_EXACT
-        || norm.starts_with(OPENAI_MODEL_O4_DASH_PREFIX)
-        || norm.starts_with(OPENAI_MODEL_CODEX_PREFIX)
-}
-
 /// Returns the shared process-wide registry of `(base_url, wire_api)` endpoints that rejected `prompt_cache_key`.
 ///
 /// # Returns
@@ -7552,15 +7461,6 @@ pub(crate) fn is_openai_reasoning_or_gpt5_model(model_id: &str) -> bool {
 /// - `&'static RwLock<HashSet<String>>` - Shared lock guarding unsupported endpoint identifiers.
 fn unsupported_prompt_cache_key_endpoints() -> &'static RwLock<HashSet<String>> {
     UNSUPPORTED_PROMPT_CACHE_KEY_ENDPOINTS.get_or_init(|| RwLock::new(HashSet::new()))
-}
-
-/// Returns the shared process-wide registry of `(base_url, wire_api, model_id)` parameter-compatibility flags.
-///
-/// # Returns
-///
-/// - `&'static RwLock<HashMap<String, ProviderParamCompatFlags>>` - Shared lock guarding cached parameter flags.
-fn provider_param_compat_cache() -> &'static RwLock<HashMap<String, ProviderParamCompatFlags>> {
-    PROVIDER_PARAM_COMPAT_CACHE.get_or_init(|| RwLock::new(HashMap::new()))
 }
 
 /// Builds the normalized `(base_url, wire_api)` identifier keying in-process `prompt_cache_key` fallback decisions.
@@ -7578,57 +7478,6 @@ fn prompt_cache_key_endpoint_id(profile: &ModelProviderProfile) -> String {
         profile.normalized_base_url().to_ascii_lowercase(),
         profile.get_wire_api().display_label()
     )
-}
-
-/// Builds the normalized `(base_url, wire_api, model_id)` identifier keying in-process parameter-compatibility flags.
-///
-/// # Arguments
-///
-/// - `&ModelProviderProfile` - Target provider profile.
-///
-/// # Returns
-///
-/// - `String` - Normalized lowercase endpoint, wire-API, and model key.
-fn provider_param_compat_key(profile: &ModelProviderProfile) -> String {
-    format!(
-        "{}|{}|{}",
-        profile.normalized_base_url().to_ascii_lowercase(),
-        profile.get_wire_api().display_label(),
-        profile.get_model_id().trim().to_ascii_lowercase()
-    )
-}
-
-/// Loads cached parameter-compatibility flags for `profile`, defaulting when none are recorded.
-///
-/// # Arguments
-///
-/// - `&ModelProviderProfile` - Target provider profile.
-///
-/// # Returns
-///
-/// - `ProviderParamCompatFlags` - Cached compatibility override flags.
-fn load_provider_param_compat(profile: &ModelProviderProfile) -> ProviderParamCompatFlags {
-    let key: String = provider_param_compat_key(profile);
-    let guard: RwLockReadGuard<'_, HashMap<String, ProviderParamCompatFlags>> =
-        safe_rwlock_read(provider_param_compat_cache());
-    guard.get(&key).copied().unwrap_or_default()
-}
-
-/// Updates cached parameter-compatibility flags for `profile` in place.
-///
-/// # Arguments
-///
-/// - `&ModelProviderProfile` - Target provider profile.
-/// - `UpdateFn` - Mutator closure updating the cached flags entry.
-fn update_provider_param_compat<UpdateFn>(profile: &ModelProviderProfile, update: UpdateFn)
-where
-    UpdateFn: FnOnce(&mut ProviderParamCompatFlags),
-{
-    let key: String = provider_param_compat_key(profile);
-    let mut guard: RwLockWriteGuard<'_, HashMap<String, ProviderParamCompatFlags>> =
-        safe_rwlock_write(provider_param_compat_cache());
-    let entry: &mut ProviderParamCompatFlags = guard.entry(key).or_default();
-    update(entry);
 }
 
 /// Returns `true` when `endpoint_id` previously rejected `prompt_cache_key` in this process.
@@ -7688,63 +7537,7 @@ pub(crate) fn is_prompt_cache_key_rejected_error(err: &str) -> bool {
             .any(|marker: &&str| lower.contains(*marker))
 }
 
-/// Returns `true` when `err` represents an HTTP 400 or 422 response rejecting `max_tokens` in favor of `max_completion_tokens`.
-///
-/// # Arguments
-///
-/// - `&str` - Formatted upstream provider error string.
-///
-/// # Returns
-///
-/// - `bool` - `true` when swapping `max_tokens` to `max_completion_tokens` is safe.
-pub(crate) fn is_max_tokens_rejected_error(err: &str) -> bool {
-    let lower: String = err.to_ascii_lowercase();
-    is_http_400_or_422_lower(&lower)
-        && lower.contains(JKEY_MAX_TOKENS)
-        && (lower.contains(JKEY_MAX_COMPLETION_TOKENS)
-            || LLM_PARAM_REJECT_MARKERS
-                .iter()
-                .any(|marker: &&str| lower.contains(*marker)))
-}
-
-/// Returns `true` when `err` represents an HTTP 400 or 422 response rejecting `max_completion_tokens` in favor of `max_tokens`.
-///
-/// # Arguments
-///
-/// - `&str` - Formatted upstream provider error string.
-///
-/// # Returns
-///
-/// - `bool` - `true` when swapping `max_completion_tokens` back to `max_tokens` is safe.
-pub(crate) fn is_max_completion_tokens_rejected_error(err: &str) -> bool {
-    let lower: String = err.to_ascii_lowercase();
-    is_http_400_or_422_lower(&lower)
-        && lower.contains(JKEY_MAX_COMPLETION_TOKENS)
-        && (lower.contains(JKEY_MAX_TOKENS)
-            || LLM_PARAM_REJECT_MARKERS
-                .iter()
-                .any(|marker: &&str| lower.contains(*marker)))
-}
-
-/// Returns `true` when `err` represents an HTTP 400 or 422 response rejecting `temperature` or its configured value.
-///
-/// # Arguments
-///
-/// - `&str` - Formatted upstream provider error string.
-///
-/// # Returns
-///
-/// - `bool` - `true` when retrying without `temperature` is safe.
-pub(crate) fn is_temperature_rejected_error(err: &str) -> bool {
-    let lower: String = err.to_ascii_lowercase();
-    is_http_400_or_422_lower(&lower)
-        && lower.contains(JKEY_TEMPERATURE)
-        && LLM_PARAM_REJECT_MARKERS
-            .iter()
-            .any(|marker: &&str| lower.contains(*marker))
-}
-
-/// Applies cached endpoint and per-model compatibility overrides to an outgoing JSON request payload before transmission.
+/// Applies cached endpoint compatibility overrides (`prompt_cache_key` omission) to an outgoing JSON request payload unless the user explicitly pinned `prompt_cache_key` in `request_params`.
 ///
 /// # Arguments
 ///
@@ -7754,29 +7547,22 @@ pub(crate) fn apply_cached_provider_param_compat(
     profile: &ModelProviderProfile,
     payload: &mut Value,
 ) {
+    if profile
+        .get_request_params()
+        .contains_key(JKEY_PROMPT_CACHE_KEY)
+    {
+        return;
+    }
     let endpoint_id: String = prompt_cache_key_endpoint_id(profile);
-    let cached: ProviderParamCompatFlags = load_provider_param_compat(profile);
     let Some(obj) = payload.as_object_mut() else {
         return;
     };
     if endpoint_rejects_prompt_cache_key(&endpoint_id) {
         let _: Option<Value> = obj.remove(JKEY_PROMPT_CACHE_KEY);
     }
-    if cached.get_force_max_completion_tokens()
-        && let Some(val) = obj.remove(JKEY_MAX_TOKENS)
-    {
-        let _: Option<Value> = obj.insert(JKEY_MAX_COMPLETION_TOKENS.to_string(), val);
-    } else if cached.get_force_max_tokens()
-        && let Some(val) = obj.remove(JKEY_MAX_COMPLETION_TOKENS)
-    {
-        let _: Option<Value> = obj.insert(JKEY_MAX_TOKENS.to_string(), val);
-    }
-    if cached.get_omit_temperature() {
-        let _: Option<Value> = obj.remove(JKEY_TEMPERATURE);
-    }
 }
 
-/// Mutates `payload` in place and caches compatibility flags when `err_msg` is an HTTP 400/422 rejection of `max_tokens`, `max_completion_tokens`, `temperature`, or `prompt_cache_key`.
+/// Mutates `payload` in place and caches endpoint compatibility when `err_msg` is an HTTP 400/422 rejection of an auto-injected `prompt_cache_key`.
 ///
 /// # Arguments
 ///
@@ -7786,53 +7572,28 @@ pub(crate) fn apply_cached_provider_param_compat(
 ///
 /// # Returns
 ///
-/// - `bool` - `true` when at least one incompatible parameter was adjusted and retrying is safe.
+/// - `bool` - `true` when the auto-injected `prompt_cache_key` was stripped and retrying is safe.
 pub(crate) fn try_mutate_payload_for_param_error(
     profile: &ModelProviderProfile,
     payload: &mut Value,
     err_msg: &str,
 ) -> bool {
+    if profile
+        .get_request_params()
+        .contains_key(JKEY_PROMPT_CACHE_KEY)
+    {
+        return false;
+    }
     let Some(obj) = payload.as_object_mut() else {
         return false;
     };
-    let mut mutated: bool = false;
-    if obj.contains_key(JKEY_MAX_TOKENS)
-        && is_max_tokens_rejected_error(err_msg)
-        && let Some(val) = obj.remove(JKEY_MAX_TOKENS)
-    {
-        let _: Option<Value> = obj.insert(JKEY_MAX_COMPLETION_TOKENS.to_string(), val);
-        update_provider_param_compat(profile, |flags: &mut ProviderParamCompatFlags| {
-            let _: &mut ProviderParamCompatFlags = flags
-                .set_force_max_completion_tokens(true)
-                .set_force_max_tokens(false);
-        });
-        mutated = true;
-    } else if obj.contains_key(JKEY_MAX_COMPLETION_TOKENS)
-        && is_max_completion_tokens_rejected_error(err_msg)
-        && let Some(val) = obj.remove(JKEY_MAX_COMPLETION_TOKENS)
-    {
-        let _: Option<Value> = obj.insert(JKEY_MAX_TOKENS.to_string(), val);
-        update_provider_param_compat(profile, |flags: &mut ProviderParamCompatFlags| {
-            let _: &mut ProviderParamCompatFlags = flags
-                .set_force_max_tokens(true)
-                .set_force_max_completion_tokens(false);
-        });
-        mutated = true;
-    }
-    if obj.contains_key(JKEY_TEMPERATURE) && is_temperature_rejected_error(err_msg) {
-        let _: Option<Value> = obj.remove(JKEY_TEMPERATURE);
-        update_provider_param_compat(profile, |flags: &mut ProviderParamCompatFlags| {
-            let _: &mut ProviderParamCompatFlags = flags.set_omit_temperature(true);
-        });
-        mutated = true;
-    }
     if obj.contains_key(JKEY_PROMPT_CACHE_KEY) && is_prompt_cache_key_rejected_error(err_msg) {
         let _: Option<Value> = obj.remove(JKEY_PROMPT_CACHE_KEY);
         let endpoint_id: String = prompt_cache_key_endpoint_id(profile);
         mark_endpoint_rejects_prompt_cache_key(&endpoint_id);
-        mutated = true;
+        return true;
     }
-    mutated
+    false
 }
 
 /// Sends an already-encoded JSON payload to `url` over either the live HTTP/1.1 streaming transport or the buffered retryable HTTP client.
