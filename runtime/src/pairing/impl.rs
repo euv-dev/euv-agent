@@ -75,28 +75,6 @@ impl QrCodeMatrix {
         build_local_pairing_payload(device_id, device_name, bound_port, token, workspace_name)
     }
 
-    /// Returns the current Unix epoch timestamp in seconds (`0` on WebAssembly).
-    ///
-    /// # Returns
-    ///
-    /// - `u64` - Whole seconds elapsed since `UNIX_EPOCH`.
-    #[cfg(not(target_arch = "wasm32"))]
-    #[must_use]
-    pub fn current_epoch_secs() -> u64 {
-        current_pairing_epoch_secs()
-    }
-
-    /// Returns `0` on WebAssembly where `SystemTime::now` is unavailable.
-    ///
-    /// # Returns
-    ///
-    /// - `u64` - Always `0` on WebAssembly.
-    #[cfg(target_arch = "wasm32")]
-    #[must_use]
-    pub fn current_epoch_secs() -> u64 {
-        current_pairing_epoch_secs()
-    }
-
     /// Detects a friendly local host device name from environment variables with `"My PC"` fallback.
     ///
     /// # Returns

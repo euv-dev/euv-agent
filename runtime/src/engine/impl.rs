@@ -80,6 +80,16 @@ impl RuntimeInner {
 
 /// Public API and unified RPC dispatcher for [`AgentRuntimeEngine`].
 impl AgentRuntimeEngine {
+    /// Returns the current Unix epoch timestamp in whole seconds across native and WebAssembly targets.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Whole seconds elapsed since `UNIX_EPOCH` (`0` on guest WebAssembly without a host clock).
+    #[must_use]
+    pub fn current_epoch_secs() -> u64 {
+        current_runtime_epoch_secs()
+    }
+
     /// Creates a runtime engine rooted at `workspace_root` with strictly zero built-in prompts or skills.
     ///
     /// # Arguments

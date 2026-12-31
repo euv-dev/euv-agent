@@ -133,6 +133,12 @@ pub const TOOL_CLIENT_UI: &str = "client_ui";
 /// Tool name controlling distributed multi-agent signaling pairing, topology inspection, invite minting, and addressed relay/broadcast (`create`, `join`, `status`, `topology`, `create_invite`, `relay`, `kick`, `leave`, `close`, `set_server`).
 pub const TOOL_CLIENT_SIGNAL_MESH: &str = "client_signal_mesh";
 
+/// Tool name controlling active-thread point-in-time session snapshots (`create`, `list`, `restore`, `delete`).
+pub const TOOL_CLIENT_SNAPSHOT: &str = "client_snapshot";
+
+/// Tool name running upstream LLM provider discovery or connectivity checks (`fetch_models`, `test_connection`).
+pub const TOOL_CLIENT_MODELS_ADMIN: &str = "client_models_admin";
+
 /// Canonical export format keyword for Markdown.
 pub const CLIENT_EXPORT_FORMAT_MD: &str = "md";
 
@@ -187,7 +193,7 @@ pub(crate) const CC_KEY_OPEN: &str = "open";
 pub(crate) const CC_KEY_PLUGIN_ID: &str = "plugin_id";
 pub(crate) const CC_KEY_MANIFEST_JSON: &str = "manifest_json";
 pub(crate) const CC_KEY_PROFILE_ID: &str = "profile_id";
-pub(crate) const CC_KEY_KEEP_RECENT_TURNS: &str = "keep_recent_turns";
+pub(crate) const CC_KEY_KEEP_RATIO_PCT: &str = "keep_ratio_pct";
 pub(crate) const CC_KEY_TEXT: &str = "text";
 pub(crate) const CC_KEY_ACTIVE_TTS_MODEL_ID: &str = "active_tts_model_id";
 pub(crate) const CC_KEY_ACTIVE_STT_MODEL_ID: &str = "active_stt_model_id";
@@ -243,6 +249,23 @@ pub(crate) const CC_KEY_SCOPE: &str = "scope";
 pub(crate) const CC_KEY_TARGET_NODE_ID: &str = "target_node_id";
 pub(crate) const CC_KEY_TARGET_ROLE: &str = "target_role";
 pub(crate) const CC_KEY_MESSAGE: &str = "message";
+pub(crate) const CC_KEY_LABEL: &str = "label";
+pub(crate) const CC_KEY_SELECTOR: &str = "selector";
+pub(crate) const CC_KEY_URL: &str = "url";
+pub(crate) const CC_KEY_URI: &str = "uri";
+pub(crate) const CC_KEY_EXECUTION_TARGET: &str = "execution_target";
+pub(crate) const CC_KEY_MESSAGE_ID: &str = "message_id";
+pub(crate) const CC_KEY_REDUCED_MOTION: &str = "reduced_motion";
+pub(crate) const CC_KEY_SEND_DISPATCH_MODE: &str = "send_dispatch_mode";
+pub(crate) const CC_KEY_DEFAULT_LEFT_PANE_OPEN: &str = "default_left_pane_open";
+pub(crate) const CC_KEY_DEFAULT_RIGHT_PANE_OPEN: &str = "default_right_pane_open";
+pub(crate) const CC_KEY_ALLOWED_WORKSPACE_ROOTS: &str = "allowed_workspace_roots";
+pub(crate) const CC_KEY_SANDBOX_REQUIRE_OS_ISOLATION: &str = "sandbox_require_os_isolation";
+pub(crate) const CC_KEY_HOT_UPDATE_URL: &str = "hot_update_url";
+pub(crate) const CC_KEY_HOT_UPDATE_PROJECT: &str = "hot_update_project";
+pub(crate) const CC_KEY_HOT_UPDATE_CHANNEL: &str = "hot_update_channel";
+pub(crate) const CC_DISPATCH_QUEUE: &str = "queue";
+pub(crate) const CC_DISPATCH_INTERRUPT: &str = "interrupt";
 pub(crate) const CC_OUTPUT_LEVEL_AI_ONLY: &str = "ai_only";
 pub(crate) const CC_OUTPUT_LEVEL_AI_ONLY_DASH: &str = "ai-only";
 pub(crate) const CC_OUTPUT_LEVEL_TOOL_CALLS: &str = "tool_calls";

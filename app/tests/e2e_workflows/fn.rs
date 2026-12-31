@@ -76,10 +76,33 @@ fn end_to_end_pc_mobile_interop_progressive_yolo_clone_edit_and_swarm() {
     let mobile_url: String = mobile_state
         .start_local_peer_host("127.0.0.1:0", "e2e-token".to_string())
         .unwrap();
-    let remote_pc_info: PeerDeviceInfo = mobile_state
-        .connect_remote_peer(&pc_url, "e2e-token")
-        .unwrap();
-    assert_eq!(remote_pc_info.get_platform(), DevicePlatform::MacOs);
+    mobile_state.connect_remote_peer_async(&pc_url, "e2e-token", false);
+    for _ in 0..100 {
+        let _: bool = mobile_state.poll_remote_async_rpcs();
+        if mobile_state
+            .get_peer_connection()
+            .get_untracked()
+            .get_connected()
+        {
+            break;
+        }
+        sleep(Duration::from_millis(15));
+    }
+    assert!(
+        mobile_state
+            .get_peer_connection()
+            .get_untracked()
+            .get_connected()
+    );
+    assert_eq!(
+        mobile_state
+            .get_peer_connection()
+            .get_untracked()
+            .remote_device_ref()
+            .unwrap()
+            .get_platform(),
+        DevicePlatform::MacOs
+    );
     mobile_state.submit_user_input("/yolo on");
     assert!(
         mobile_state
@@ -185,10 +208,33 @@ fn end_to_end_pc_mobile_interop_progressive_yolo_clone_edit_and_swarm() {
             .get_state(),
         SwarmMemberState::Killed
     );
-    let remote_mobile_info: PeerDeviceInfo = pc_state
-        .connect_remote_peer(&mobile_url, "e2e-token")
-        .unwrap();
-    assert_eq!(remote_mobile_info.get_platform(), DevicePlatform::Ios);
+    pc_state.connect_remote_peer_async(&mobile_url, "e2e-token", false);
+    for _ in 0..100 {
+        let _: bool = pc_state.poll_remote_async_rpcs();
+        if pc_state
+            .get_peer_connection()
+            .get_untracked()
+            .get_connected()
+        {
+            break;
+        }
+        sleep(Duration::from_millis(15));
+    }
+    assert!(
+        pc_state
+            .get_peer_connection()
+            .get_untracked()
+            .get_connected()
+    );
+    assert_eq!(
+        pc_state
+            .get_peer_connection()
+            .get_untracked()
+            .remote_device_ref()
+            .unwrap()
+            .get_platform(),
+        DevicePlatform::Ios
+    );
     pc_state.submit_user_input("/yolo on");
     pc_state.run_command("echo from-pc-to-mobile");
     assert!(

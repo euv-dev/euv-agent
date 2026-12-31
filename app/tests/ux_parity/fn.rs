@@ -2273,6 +2273,11 @@ fn terminal_plugins_and_progressive_mcp_env_ux_parity() {
         .set_was_running_at_exit(false);
     let _: bool = state.get_recovered_terminal_sessions().set(vec![cp]);
     state.push_log(LogLevel::Warn, "exec", "Copyable terminal line".to_string());
+    state.push_log(
+        LogLevel::Custom("AUDIT"),
+        "audit",
+        "Custom audit level line".to_string(),
+    );
     state.switch_center_view(WorkspaceCenterView::Terminal);
     let _: FrameStats = settle_app_animations(&mut app);
     let plan_a11y: &str = t(AppLocale::En, I18N_KEY_TERMINAL_A11Y_PLAN_READONLY);
@@ -2304,6 +2309,11 @@ fn terminal_plugins_and_progressive_mcp_env_ux_parity() {
     assert!(
         find_visible_exact_text_bounds(&app, t(AppLocale::En, I18N_KEY_CHAT_BTN_COPIED)).is_some()
     );
+    let (_, custom_log_rect): (NodeId, Rect) =
+        find_visible_text_bounds(&app, "Custom audit level line")
+            .expect("custom level terminal log entry must be visible");
+    click_rect_center(&mut app, custom_log_rect);
+    let _: FrameStats = settle_app_animations(&mut app);
     let manifest_json: &str = r#"{
         "schema_version": 1,
         "id": "ux.cov-ext",

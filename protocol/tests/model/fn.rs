@@ -236,8 +236,16 @@ fn model_profile_generic_request_params_parse_format_merge_and_migrate_legacy_js
     }"#;
     let migrated_oai: ModelProviderProfile = from_str(legacy_openai_json).unwrap();
     assert_eq!(
-        migrated_oai.get_request_params().get("max_tokens"),
+        migrated_oai
+            .get_request_params()
+            .get(PARAM_KEY_MAX_COMPLETION_TOKENS),
         Some(&json!(4096))
+    );
+    assert!(
+        migrated_oai
+            .get_request_params()
+            .get(PARAM_KEY_MAX_TOKENS)
+            .is_none()
     );
     assert_eq!(
         migrated_oai.get_request_params().get("temperature"),
@@ -247,6 +255,64 @@ fn model_profile_generic_request_params_parse_format_merge_and_migrate_legacy_js
         migrated_oai.get_request_params().get("reasoning_effort"),
         Some(&json!("high"))
     );
+    let legacy_gateway_gpt5_json: &str = r#"{
+        "id": "legacy-gw-gpt5",
+        "name": "Legacy Gateway GPT-5",
+        "wire_api": "open_ai_chat",
+        "base_url": "https://gateway.example.com/v1",
+        "api_key": "sk-gw",
+        "model_id": "openai/gpt-5-mini",
+        "max_tokens": 8192
+    }"#;
+    let migrated_gw_gpt5: ModelProviderProfile = from_str(legacy_gateway_gpt5_json).unwrap();
+    assert_eq!(
+        migrated_gw_gpt5
+            .get_request_params()
+            .get(PARAM_KEY_MAX_COMPLETION_TOKENS),
+        Some(&json!(8192))
+    );
+    let legacy_o3_json: &str = r#"{
+        "id": "legacy-o3",
+        "name": "Legacy O3",
+        "wire_api": "open_ai_chat",
+        "base_url": "https://gateway.example.com/v1",
+        "api_key": "sk-gw",
+        "model_id": "o3-mini",
+        "max_tokens": 4096
+    }"#;
+    let migrated_o3: ModelProviderProfile = from_str(legacy_o3_json).unwrap();
+    assert_eq!(
+        migrated_o3
+            .get_request_params()
+            .get(PARAM_KEY_MAX_COMPLETION_TOKENS),
+        Some(&json!(4096))
+    );
+    let legacy_deepseek_json: &str = r#"{
+        "id": "legacy-ds",
+        "name": "Legacy DeepSeek",
+        "wire_api": "open_ai_chat",
+        "base_url": "https://api.deepseek.com/v1",
+        "api_key": "sk-ds",
+        "model_id": "deepseek-chat",
+        "max_tokens": 4096
+    }"#;
+    let migrated_ds: ModelProviderProfile = from_str(legacy_deepseek_json).unwrap();
+    assert_eq!(
+        migrated_ds.get_request_params().get(PARAM_KEY_MAX_TOKENS),
+        Some(&json!(4096))
+    );
+    assert!(ModelProviderProfile::prefers_max_completion_tokens(
+        "https://api.openai.com/v1",
+        "gpt-4o"
+    ));
+    assert!(ModelProviderProfile::prefers_max_completion_tokens(
+        "https://proxy.example.com/v1",
+        "o4-mini"
+    ));
+    assert!(!ModelProviderProfile::prefers_max_completion_tokens(
+        "https://api.deepseek.com/v1",
+        "deepseek-chat"
+    ));
     let re_encoded: String = to_string(&migrated_oai).unwrap();
     let re_val: Value = from_str(&re_encoded).unwrap();
     assert!(re_val.get("max_tokens").is_none());

@@ -2431,6 +2431,37 @@ impl VoiceEngineHandle {
         }
     }
 
+    /// Deletes locally downloaded weight files for catalog model `model_id` and invalidates the installed-model cache.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Catalog voice model identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<bool, String>` - `Ok(true)` when local artifacts were deleted, `Ok(false)` when not installed, or an error when `model_id` is unknown or removal fails.
+    pub fn delete_model(&self, model_id: &str) -> Result<bool, String> {
+        let Some(spec) = find_voice_model_spec(model_id) else {
+            return Err(ERR_VOICE_MODEL_NOT_FOUND.to_string());
+        };
+        let models_dir: PathBuf = self.models_dir();
+        let outcome: Result<bool, String> = delete_voice_model(&spec, &models_dir);
+        match outcome {
+            Ok(removed) => {
+                let mut guard: RwLockWriteGuard<'_, VoiceEngineInner> = self.write_inner();
+                guard.installed_models_loaded = false;
+                guard.last_error = None;
+                drop(guard);
+                let _: bool = self.are_active_models_ready();
+                Ok(removed)
+            }
+            Err(err) => {
+                self.set_last_error(Some(err.clone()));
+                Err(err)
+            }
+        }
+    }
+
     /// Acquires a shared read guard on the internal `tokio::sync::RwLock`.
     ///
     /// # Returns

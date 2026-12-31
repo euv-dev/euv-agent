@@ -990,7 +990,7 @@ pub(crate) fn run_signal_ws_worker(
         if last_ping.elapsed() >= ping_interval {
             last_ping = Instant::now();
             let ping_msg: SignalClientMessage = SignalClientMessage::Ping {
-                ts: Some(current_pairing_epoch_secs().saturating_mul(1_000)),
+                ts: Some(current_runtime_epoch_secs().saturating_mul(1_000)),
             };
             if let Ok(bytes) = to_vec(&ping_msg) {
                 if let Err(err) = write_ws_frame(&mut stream, WS_OPCODE_TEXT, &bytes) {

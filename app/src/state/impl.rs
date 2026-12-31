@@ -1329,6 +1329,7 @@ impl AgentClientState {
             signal_session: Rc::new(RefCell::new(None)),
             signal_connected: Signal::new(false),
             signal_status_notice: Signal::new(String::new()),
+            signal_last_health: Signal::new(None),
             signal_network_id: Signal::new(String::new()),
             signal_network_name: Signal::new(String::new()),
             signal_join_code: Signal::new(String::new()),
@@ -12653,6 +12654,7 @@ impl AgentClientState {
     /// - `String` - Resolved runtime secret token.
     /// - `&PeerDeviceInfo` - Verified remote device metadata returned by `GetDeviceInfo`.
     /// - `bool` - When `true`, refresh Explorer asynchronously instead of synchronously.
+    #[cfg(not(target_arch = "wasm32"))]
     fn apply_connected_remote_peer(
         &self,
         endpoint_url: &str,
@@ -12698,60 +12700,6 @@ impl AgentClientState {
             self.refresh_workspace_tree();
         }
         self.rescan_progressive_rules();
-    }
-
-    /// Connects to a remote PC or Mobile peer bridge endpoint synchronously (for CLI boot flags and headless tests), verifying token handshake and pulling remote device info.
-    ///
-    /// # Arguments
-    ///
-    /// - `&str` - Remote peer HTTP base URL.
-    /// - `&str` - Shared pairing token string.
-    ///
-    /// # Returns
-    ///
-    /// - `Result<PeerDeviceInfo, String>` - Remote device identity on success or connection/auth error.
-    pub fn connect_remote_peer(
-        &self,
-        endpoint_url: &str,
-        auth_token: &str,
-    ) -> Result<PeerDeviceInfo, String> {
-        let resolved_token: String = self.resolve_runtime_secret(auth_token);
-        let client: PeerBridgeClient =
-            PeerBridgeClient::new(endpoint_url.trim().to_string(), resolved_token.clone());
-        let resp: AgentRpcResponse = match client.call(&AgentRpcRequest::GetDeviceInfo) {
-            Ok(val) => val,
-            Err(err_msg) => {
-                let _: bool = self
-                    .get_remote_peer_connect_error()
-                    .set_if_changed(err_msg.clone());
-                return Err(err_msg);
-            }
-        };
-        match resp {
-            AgentRpcResponse::DeviceInfo(info) => {
-                self.apply_connected_remote_peer(
-                    endpoint_url,
-                    auth_token,
-                    resolved_token,
-                    &info,
-                    !self.is_headless_isolated(),
-                );
-                Ok(info)
-            }
-            AgentRpcResponse::Error { message, .. } => {
-                let _: bool = self
-                    .get_remote_peer_connect_error()
-                    .set_if_changed(message.clone());
-                Err(message)
-            }
-            _ => {
-                let err_msg: String = self.t_state(I18N_KEY_STATE_MSG_PEER_NOT_CONNECTED);
-                let _: bool = self
-                    .get_remote_peer_connect_error()
-                    .set_if_changed(err_msg.clone());
-                Err(err_msg)
-            }
-        }
     }
 
     /// Launches a non-blocking background handshake to connect to a remote peer bridge endpoint so Settings Connect and `/connect` never freeze the UI thread.
@@ -12820,21 +12768,17 @@ impl AgentClientState {
         }
         #[cfg(target_arch = "wasm32")]
         {
-            let res: Result<PeerDeviceInfo, String> =
-                self.connect_remote_peer(&clean_endpoint, &clean_token);
+            let err_msg: String = CC_ERR_REMOTE_PEER_WASM.to_string();
+            let _: bool = self
+                .get_remote_peer_connect_error()
+                .set_if_changed(err_msg.clone());
             if emit_chat_reply {
-                let reply: String = match res {
-                    Ok(info) => self.t_state_replace(
-                        I18N_KEY_STATE_MSG_PEER_CONNECTED_AT,
-                        &[
-                            (I18N_PH_NAME, info.get_display_name().as_str()),
-                            (I18N_PH_DETAIL, info.get_platform().display_label()),
-                            (I18N_PH_PATH, clean_endpoint.as_str()),
-                        ],
-                    ),
-                    Err(err_msg) => format!("Peer connection failed: {err_msg}"),
-                };
-                self.push_chat_turn(ChatRole::Assistant, CHAT_AUTHOR_CLIENT, reply, Vec::new());
+                self.push_chat_turn(
+                    ChatRole::Assistant,
+                    CHAT_AUTHOR_CLIENT,
+                    format!("Peer connection failed: {err_msg}"),
+                    Vec::new(),
+                );
             }
         }
     }
@@ -13977,23 +13921,7 @@ impl AgentClientState {
                         remote_tok
                     }
                 });
-                if !self.is_headless_isolated() {
-                    self.connect_remote_peer_async(&endpoint, &effective_token, true);
-                } else {
-                    let reply: String = match self.connect_remote_peer(&endpoint, &effective_token)
-                    {
-                        Ok(info) => self.t_state_replace(
-                            I18N_KEY_STATE_MSG_PEER_CONNECTED_AT,
-                            &[
-                                (I18N_PH_NAME, info.get_display_name().as_str()),
-                                (I18N_PH_DETAIL, info.get_platform().display_label()),
-                                (I18N_PH_PATH, endpoint.as_str()),
-                            ],
-                        ),
-                        Err(err_msg) => format!("Peer connection failed: {err_msg}"),
-                    };
-                    self.push_chat_turn(ChatRole::Assistant, CHAT_AUTHOR_CLIENT, reply, Vec::new());
-                }
+                self.connect_remote_peer_async(&endpoint, &effective_token, true);
             }
             AgentCommand::DisconnectPeer => {
                 self.disconnect_remote_peer();
@@ -15853,15 +15781,18 @@ impl AgentClientState {
                         )
                         .to_string(),
                     );
-                let rec: ScheduledTaskRunRecord = ScheduledTaskRunRecord::new(
+                let mut rec: ScheduledTaskRunRecord = ScheduledTaskRunRecord::new(
                     format!("{}-run-{run_num}", task.get_id()),
                     task.get_id().clone(),
                     ts.clone(),
                     ts,
                     0,
                     ScheduledTaskRunState::Succeeded,
-                )
-                .with_details(0, prompt_trimmed.clone(), None);
+                );
+                let _: &mut ScheduledTaskRunRecord = rec
+                    .set_retry_attempt(0)
+                    .set_output_preview(prompt_trimmed.clone())
+                    .set_error(None);
                 task.record_run(rec);
             }
             self.commit_scheduled_tasks(tasks);
@@ -15962,15 +15893,18 @@ impl AgentClientState {
                         .set_last_status(
                             t(self.active_locale_untracked(), I18N_KEY_STATE_SCHED_RAN).to_string(),
                         );
-                    let rec: ScheduledTaskRunRecord = ScheduledTaskRunRecord::new(
+                    let mut rec: ScheduledTaskRunRecord = ScheduledTaskRunRecord::new(
                         format!("{}-run-{run_num}", task.get_id()),
                         task.get_id().clone(),
                         ts.clone(),
                         ts,
                         0,
                         ScheduledTaskRunState::Succeeded,
-                    )
-                    .with_details(0, task.get_prompt().clone(), None);
+                    );
+                    let _: &mut ScheduledTaskRunRecord = rec
+                        .set_retry_attempt(0)
+                        .set_output_preview(task.get_prompt().clone())
+                        .set_error(None);
                     task.record_run(rec);
                     slash_due = Some((
                         task.get_id().clone(),
@@ -19278,6 +19212,37 @@ impl AgentClientState {
                         Context::notify_frame_needed();
                     }
                 },
+                VoiceAsyncEvent::SignalHealthChecked {
+                    server_url,
+                    outcome,
+                } => {
+                    self.apply_signal_health_probe_result(&server_url, outcome);
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                VoiceAsyncEvent::SkillInstallFinished {
+                    url,
+                    scope,
+                    outcome,
+                } => match outcome {
+                    Ok(res) => {
+                        self.rescan_progressive_rules();
+                        let next_rev: u64 =
+                            self.get_skills_revision().get_untracked().wrapping_add(1);
+                        let _: bool = self.get_skills_revision().set_if_changed(next_rev);
+                        self.push_log(
+                            LogLevel::Info,
+                            LOG_SRC_PROGRESSIVE,
+                            format!("Installed skill from `{url}` ({scope:?}): {res:?}"),
+                        );
+                        Context::notify_frame_needed();
+                    }
+                    Err(err_msg) => {
+                        let msg: String = format!("Skill install failed (`{url}`): {err_msg}");
+                        let _: bool = self.get_status_banner().set_if_changed(msg.clone());
+                        self.push_log(LogLevel::Warn, LOG_SRC_PROGRESSIVE, msg);
+                        Context::notify_frame_needed();
+                    }
+                },
             }
         }
         let mut progress_changed: bool = false;
@@ -21914,7 +21879,7 @@ impl AgentClientState {
                     )?;
                 let md: String = turn.get_assistant_markdown().clone();
                 let ckpt: String = take_graphemes(&md, 240).to_string();
-                Ok(ScheduleRunOutput::with_checkpoint(md, ckpt))
+                Ok(ScheduleRunOutput::new(md, ckpt))
             }
             #[cfg(target_arch = "wasm32")]
             {
@@ -22070,8 +22035,40 @@ impl AgentClientState {
             ClientControlAction::CreateThread {
                 title,
                 initial_message,
+                execution_target,
             } => {
-                let new_id: String = self.create_new_thread();
+                let resolved_target: ThreadExecutionTarget = match execution_target.as_deref() {
+                    None => self
+                        .get_user_preferences()
+                        .get_untracked()
+                        .get_new_session_defaults()
+                        .get_default_execution_target()
+                        .clone(),
+                    Some(raw_target) => {
+                        let trimmed: &str = raw_target.trim();
+                        if trimmed.eq_ignore_ascii_case(CC_TARGET_LOCAL) {
+                            ThreadExecutionTarget::Local
+                        } else {
+                            let pc_id_needle: &str = trimmed
+                                .strip_prefix(CC_TARGET_REMOTE_PREFIX)
+                                .unwrap_or(trimmed)
+                                .trim();
+                            let peers: Vec<PairedPcProfile> = self.get_paired_pcs().get_untracked();
+                            let Some(found_pc) = peers.iter().find(|p: &&PairedPcProfile| {
+                                p.get_id().eq_ignore_ascii_case(pc_id_needle)
+                            }) else {
+                                return Err(format!(
+                                    "Paired remote PC `{pc_id_needle}` not found for execution_target."
+                                ));
+                            };
+                            ThreadExecutionTarget::RemotePc {
+                                pc_id: found_pc.get_id().clone(),
+                                pc_name: found_pc.get_name().clone(),
+                            }
+                        }
+                    }
+                };
+                let new_id: String = self.create_new_thread_with_target(resolved_target.clone());
                 if let Some(custom_title) = title
                     && !custom_title.trim().is_empty()
                 {
@@ -22095,7 +22092,14 @@ impl AgentClientState {
                 {
                     self.push_chat_turn(ChatRole::Assistant, CHAT_AUTHOR_CLIENT, msg, Vec::new());
                 }
-                Ok(json!({ "ok": true, TKEY_THREAD_ID: new_id }))
+                Ok(Self::cc_json_obj([
+                    (CC_SNAP_KEY_OK, json!(true)),
+                    (CC_SNAP_KEY_THREAD_ID, json!(new_id)),
+                    (
+                        CC_SNAP_KEY_EXECUTION_TARGET,
+                        json!(format!("{resolved_target:?}")),
+                    ),
+                ]))
             }
             ClientControlAction::ScheduleList => {
                 let tasks: Vec<ScheduledAgentTask> = self.get_scheduled_tasks().get_untracked();
@@ -22200,18 +22204,30 @@ impl AgentClientState {
                 {
                     return Err(format_unknown_design_scheme_error(scheme_raw));
                 }
+                let hot_update_touched: bool = patch.try_get_hot_update_url().is_some()
+                    || patch.try_get_hot_update_project().is_some()
+                    || patch.try_get_hot_update_channel().is_some();
                 let cur: UserPreferences = self.get_user_preferences().get_untracked();
                 let mut next: UserPreferences = patch.apply_to_preferences(&cur);
                 let _: &mut UserPreferences = next
-                    .set_allowed_workspace_roots(cur.get_allowed_workspace_roots().clone())
                     .set_sandbox_mode(cur.get_sandbox_mode().clone())
                     .set_sandbox_allowed_read_paths(cur.get_sandbox_allowed_read_paths().clone())
                     .set_sandbox_allowed_write_paths(cur.get_sandbox_allowed_write_paths().clone())
                     .set_sandbox_denied_paths(cur.get_sandbox_denied_paths().clone())
-                    .set_sandbox_network(cur.get_sandbox_network().clone())
-                    .set_sandbox_require_os_isolation(cur.get_sandbox_require_os_isolation());
+                    .set_sandbox_network(cur.get_sandbox_network().clone());
                 self.update_preferences(next.clone());
-                Ok(json!({ "ok": true, "preferences": next }))
+                if hot_update_touched {
+                    self.configure_hot_update_endpoint(
+                        next.get_hot_update_url(),
+                        next.get_hot_update_project(),
+                        next.get_hot_update_channel(),
+                    );
+                }
+                let applied: UserPreferences = self.get_user_preferences().get_untracked();
+                Ok(Self::cc_json_obj([
+                    (CC_SNAP_KEY_OK, json!(true)),
+                    (CC_SNAP_KEY_PREFERENCES, json!(applied)),
+                ]))
             }
             ClientControlAction::SwitchView { view_id } => {
                 self.select_plugin_view(&view_id);
@@ -22310,13 +22326,23 @@ impl AgentClientState {
                 self.set_permission_mode(mode);
                 Ok(json!({ "ok": true, "mode": mode.display_label() }))
             }
-            ClientControlAction::CompactContext { keep_recent_turns } => {
-                let arg_str: Option<String> = keep_recent_turns.map(|n: usize| format!("{n}"));
-                if let Some(ref n_str) = arg_str {
-                    self.handle_compact_command(Some(&format!("{COMPACT_SUBCMD_KEEP} {n_str}")));
+            ClientControlAction::CompactContext { keep_ratio_pct } => {
+                if let Some(ratio) = keep_ratio_pct {
+                    let clamped: u8 = ratio.clamp(
+                        MIN_AUTO_COMPACT_KEEP_RATIO_PCT,
+                        MAX_AUTO_COMPACT_KEEP_RATIO_PCT,
+                    );
+                    self.handle_compact_command(Some(&format!("{COMPACT_SUBCMD_KEEP} {clamped}")));
                 }
                 self.handle_compact_command(None);
-                Ok(json!({ "ok": true }))
+                let active_ratio: u8 = self
+                    .get_user_preferences()
+                    .get_untracked()
+                    .get_auto_compact_keep_ratio_pct();
+                Ok(Self::cc_json_obj([
+                    (CC_SNAP_KEY_OK, json!(true)),
+                    (CC_SNAP_KEY_KEEP_RATIO_PCT, json!(active_ratio)),
+                ]))
             }
             ClientControlAction::VoiceSpeak { text } => {
                 self.speak_text_now(&text);
@@ -22921,8 +22947,10 @@ impl AgentClientState {
                 thread_id,
                 audio_route,
                 endpointing_mode,
+                model_id,
             } => {
                 let op_lc: String = op.trim().to_ascii_lowercase();
+                let mut detail: Value = Value::Null;
                 match op_lc.as_str() {
                     CC_OP_STATUS => {}
                     CC_OP_START => self.start_voice_call(),
@@ -23000,6 +23028,39 @@ impl AgentClientState {
                     }
                     "interrupt" => self.interrupt_voice_call_speech(),
                     "flush_utterance" => self.flush_voice_call_utterance(),
+                    CC_VOICE_OP_INSTALL_MODEL => {
+                        let mid: String =
+                            model_id.ok_or_else(|| CC_ERR_MISSING_MODEL_ID.to_string())?;
+                        let known: bool = VoiceEngineHandle::builtin_model_catalog().iter().any(
+                            |spec: &BuiltInVoiceModelSpec| spec.get_id().as_str() == mid.as_str(),
+                        );
+                        if !known {
+                            return Err(format!("unknown voice model `{mid}`"));
+                        }
+                        self.download_voice_model_async(&mid);
+                        detail = Self::cc_json_obj([
+                            (CC_SNAP_KEY_STARTED, json!(true)),
+                            (CC_SNAP_KEY_MODEL_ID, json!(mid)),
+                        ]);
+                    }
+                    CC_VOICE_OP_DELETE_MODEL => {
+                        let mid: String =
+                            model_id.ok_or_else(|| CC_ERR_MISSING_MODEL_ID.to_string())?;
+                        let removed: bool = self.delete_voice_model(&mid)?;
+                        detail = Self::cc_json_obj([
+                            (CC_SNAP_KEY_REMOVED, json!(removed)),
+                            (CC_SNAP_KEY_MODEL_ID, json!(mid)),
+                        ]);
+                    }
+                    CC_VOICE_OP_TOGGLE_CAMERA => {
+                        let active: bool = self.toggle_camera();
+                        detail = Self::cc_json_obj([(CC_SNAP_KEY_CAMERA_ACTIVE, json!(active))]);
+                    }
+                    CC_VOICE_OP_TOGGLE_SCREEN_SHARE => {
+                        let active: bool = self.toggle_screen_share();
+                        detail =
+                            Self::cc_json_obj([(CC_SNAP_KEY_SCREEN_SHARE_ACTIVE, json!(active))]);
+                    }
                     other => {
                         return Err(format!("unsupported client_voice_call op `{other}`"));
                     }
@@ -23008,6 +23069,7 @@ impl AgentClientState {
                 Ok(Self::cc_json_obj([
                     (CC_SNAP_KEY_OK, json!(true)),
                     (CC_SNAP_KEY_OP, json!(op_lc)),
+                    (CC_SNAP_KEY_RESULT, detail),
                     (CC_SNAP_KEY_STATE, json!(format!("{:?}", snap.get_state()))),
                     (CC_SNAP_KEY_MUTED, json!(snap.get_muted())),
                     (
@@ -23024,6 +23086,14 @@ impl AgentClientState {
                     (
                         CC_SNAP_KEY_SESSIONS,
                         json!(self.get_voice_call_sessions().get_untracked().len()),
+                    ),
+                    (
+                        CC_SNAP_KEY_CAMERA_ACTIVE,
+                        json!(self.get_camera_active().get_untracked()),
+                    ),
+                    (
+                        CC_SNAP_KEY_SCREEN_SHARE_ACTIVE,
+                        json!(self.get_screen_share_active().get_untracked()),
                     ),
                 ]))
             }
@@ -23161,6 +23231,7 @@ impl AgentClientState {
                 peer_id,
                 peer_name,
                 peer_url,
+                uri,
             } => {
                 let op_lc: String = op.trim().to_ascii_lowercase();
                 let mut detail: Value = Value::Null;
@@ -23175,8 +23246,33 @@ impl AgentClientState {
                     "stop_peer_host" => self.stop_local_peer_host(),
                     "disconnect_peer" => self.disconnect_remote_peer(),
                     "probe_peer" => {
-                        let id: String = peer_id.ok_or_else(|| "missing `peer_id`".to_string())?;
+                        let id: String =
+                            peer_id.ok_or_else(|| CC_ERR_MISSING_PEER_ID.to_string())?;
                         self.probe_remote_peer_health(&id);
+                    }
+                    CC_PEER_OP_PAIR_URI => {
+                        let raw_uri: String = uri.ok_or_else(|| CC_ERR_MISSING_URI.to_string())?;
+                        let _: PeerPairingPayload = PeerPairingPayload::from_pairing_uri(&raw_uri)?;
+                        self.pair_pc_from_uri_async(&raw_uri);
+                        detail = Self::cc_json_obj([(CC_SNAP_KEY_STARTED, json!(true))]);
+                    }
+                    CC_PEER_OP_REMOVE_PEER => {
+                        let id: String = peer_id
+                            .or(peer_name)
+                            .ok_or_else(|| CC_ERR_MISSING_PEER_ID.to_string())?;
+                        let existed: bool = self
+                            .get_paired_pcs()
+                            .get_untracked()
+                            .iter()
+                            .any(|p: &PairedPcProfile| p.get_id().as_str() == id.as_str());
+                        self.remove_paired_pc(&id);
+                        detail = Self::cc_json_obj([
+                            (CC_SNAP_KEY_REMOVED, json!(existed)),
+                            (
+                                CC_SNAP_KEY_PAIRED_PCS,
+                                json!(self.get_paired_pcs().get_untracked().len()),
+                            ),
+                        ]);
                     }
                     "start_a2a_server" => {
                         let addr: String = bind_addr.unwrap_or_default();
@@ -23220,12 +23316,18 @@ impl AgentClientState {
                         CC_SNAP_KEY_PEERS,
                         json!(self.get_a2a_peers().get_untracked().len()),
                     ),
+                    (
+                        CC_SNAP_KEY_PAIRED_PCS,
+                        json!(self.get_paired_pcs().get_untracked().len()),
+                    ),
                 ]))
             }
             ClientControlAction::SessionControl {
                 op,
                 thread_id,
                 max_subagents,
+                message_id,
+                path,
             } => {
                 let op_lc: String = op.trim().to_ascii_lowercase();
                 let mut detail: Value = Value::Null;
@@ -23236,6 +23338,35 @@ impl AgentClientState {
                             .unwrap_or_else(|| self.get_active_thread_id().get_untracked());
                         let cancelled: bool = self.cancel_llm_turn_for_thread(&tid);
                         detail = Self::cc_json_obj([(CC_SNAP_KEY_CANCELLED, json!(cancelled))]);
+                    }
+                    CC_SESS_OP_RETRY => {
+                        let retried: bool = self.retry_failed_turn(message_id.as_deref());
+                        detail = json!(retried);
+                    }
+                    CC_SESS_OP_REGENERATE => {
+                        let target_mid: String = match message_id {
+                            Some(explicit) => explicit,
+                            None => self
+                                .get_chat_messages()
+                                .get_untracked()
+                                .last()
+                                .map(|m: &ChatMessageData| m.get_id().clone())
+                                .ok_or_else(|| CC_ERR_MISSING_MESSAGE_ID.to_string())?,
+                        };
+                        let regenerated: bool = self.regenerate_message(&target_mid);
+                        detail = json!(regenerated);
+                    }
+                    CC_SESS_OP_ATTACH_FILE => {
+                        let file_path: String =
+                            path.ok_or_else(|| CC_ERR_MISSING_PATH.to_string())?;
+                        let att: LlmMediaAttachment = self.attach_file_from_path(&file_path)?;
+                        detail = Self::cc_json_obj([
+                            (CC_SNAP_KEY_FILENAME, json!(att.get_filename())),
+                            (
+                                CC_SNAP_KEY_ATTACHMENTS,
+                                json!(self.get_pending_attachments().get_untracked().len()),
+                            ),
+                        ]);
                     }
                     "clear_logs" => {
                         let _: bool = self.get_log_entries().set(Vec::new());
@@ -23267,9 +23398,27 @@ impl AgentClientState {
                     ),
                 ]))
             }
-            ClientControlAction::ExtensionsControl { op, id } => {
+            ClientControlAction::ExtensionsControl {
+                op,
+                id,
+                scope,
+                url,
+                content,
+            } => {
                 let op_lc: String = op.trim().to_ascii_lowercase();
                 let mut detail: Value = Value::Null;
+                let parse_skill_scope: fn(Option<&str>) -> Result<SkillInstallScope, String> =
+                    |raw: Option<&str>| -> Result<SkillInstallScope, String> {
+                        match raw.map(|s: &str| s.trim().to_ascii_lowercase()).as_deref() {
+                            None | Some("") | Some(CC_SCOPE_WORKSPACE) => {
+                                Ok(SkillInstallScope::WorkspaceDotAgents)
+                            }
+                            Some(CC_SCOPE_GLOBAL) => Ok(SkillInstallScope::GlobalDotAgents),
+                            Some(other) => Err(format!(
+                                "invalid skill scope `{other}`; expected `{CC_SCOPE_WORKSPACE}` or `{CC_SCOPE_GLOBAL}`"
+                            )),
+                        }
+                    };
                 match op_lc.as_str() {
                     "list_skills" => {
                         detail = json!(self.loaded_skill_summaries());
@@ -23282,6 +23431,78 @@ impl AgentClientState {
                         let sid: String = id.ok_or_else(|| CC_ERR_MISSING_ID.to_string())?;
                         self.unload_progressive_skill(&sid);
                     }
+                    CC_EXT_OP_INSTALL_SKILL => {
+                        let target_scope: SkillInstallScope = parse_skill_scope(scope.as_deref())?;
+                        let store: DotAgentsSkillStore = self.dot_agents_skill_store();
+                        if let Some(raw_md) = content {
+                            let fallback_slug: String =
+                                id.unwrap_or_else(|| CC_DEFAULT_SKILL_SLUG.to_string());
+                            let outcome: SkillFetchOutcome = store.install_fetched_markdown(
+                                CC_LOCAL_SKILL_SOURCE_TAG,
+                                &fallback_slug,
+                                &raw_md,
+                                target_scope,
+                                Some(SkillCollisionResolution::OverwriteIncoming),
+                            )?;
+                            self.rescan_progressive_rules();
+                            let next_rev: u64 =
+                                self.get_skills_revision().get_untracked().wrapping_add(1);
+                            let _: bool = self.get_skills_revision().set_if_changed(next_rev);
+                            detail = json!(outcome);
+                        } else if let Some(raw_url) = url {
+                            #[cfg(not(target_arch = "wasm32"))]
+                            {
+                                let (tx, rx): (Sender<VoiceAsyncEvent>, Receiver<VoiceAsyncEvent>) =
+                                    channel();
+                                {
+                                    let Self {
+                                        pending_voice_rxs, ..
+                                    } = self;
+                                    pending_voice_rxs.borrow_mut().push(rx);
+                                }
+                                let url_bg: String = raw_url.clone();
+                                let _: JoinHandle<()> = spawn(move || {
+                                    let outcome: Result<SkillFetchOutcome, String> = store
+                                        .fetch_from_url(
+                                            &url_bg,
+                                            target_scope,
+                                            Some(SkillCollisionResolution::OverwriteIncoming),
+                                        );
+                                    let _: Result<(), SendError<VoiceAsyncEvent>> =
+                                        tx.send(VoiceAsyncEvent::SkillInstallFinished {
+                                            url: url_bg,
+                                            scope: target_scope,
+                                            outcome,
+                                        });
+                                });
+                                detail = Self::cc_json_obj([
+                                    (CC_SNAP_KEY_STARTED, json!(true)),
+                                    (CC_SNAP_KEY_URL, json!(raw_url)),
+                                ]);
+                            }
+                            #[cfg(target_arch = "wasm32")]
+                            {
+                                let _: (&DotAgentsSkillStore, String) = (&store, raw_url);
+                                return Err(CC_ERR_INSTALL_SKILL_WASM.to_string());
+                            }
+                        } else {
+                            return Err(CC_ERR_INSTALL_SKILL_INPUT.to_string());
+                        }
+                    }
+                    CC_EXT_OP_UNINSTALL_SKILL => {
+                        let sid: String = id.ok_or_else(|| CC_ERR_MISSING_ID.to_string())?;
+                        let target_scope: SkillInstallScope = parse_skill_scope(scope.as_deref())?;
+                        let store: DotAgentsSkillStore = self.dot_agents_skill_store();
+                        store.delete_skill(&sid, target_scope)?;
+                        self.rescan_progressive_rules();
+                        let next_rev: u64 =
+                            self.get_skills_revision().get_untracked().wrapping_add(1);
+                        let _: bool = self.get_skills_revision().set_if_changed(next_rev);
+                        detail = Self::cc_json_obj([
+                            (CC_SNAP_KEY_REMOVED, json!(true)),
+                            (CC_SNAP_KEY_ID, json!(sid)),
+                        ]);
+                    }
                     "list_mcp" => {
                         detail = json!(self.loaded_mcp_summaries());
                     }
@@ -23291,6 +23512,33 @@ impl AgentClientState {
                     }
                     "probe_all_mcp" => self.probe_loaded_mcp_servers_async(),
                     "refresh_plugins" => self.refresh_plugin_snapshots(),
+                    CC_EXT_OP_PIN_SIDEBAR => {
+                        let pid: String = id.ok_or_else(|| CC_ERR_MISSING_ID.to_string())?;
+                        self.set_plugin_pinned_in_sidebar(&pid, true);
+                        detail = json!(
+                            self.get_user_preferences()
+                                .get_untracked()
+                                .get_pinned_sidebar_plugin_ids()
+                        );
+                    }
+                    CC_EXT_OP_UNPIN_SIDEBAR => {
+                        let pid: String = id.ok_or_else(|| CC_ERR_MISSING_ID.to_string())?;
+                        self.set_plugin_pinned_in_sidebar(&pid, false);
+                        detail = json!(
+                            self.get_user_preferences()
+                                .get_untracked()
+                                .get_pinned_sidebar_plugin_ids()
+                        );
+                    }
+                    CC_EXT_OP_UNINSTALL_PLUGIN => {
+                        let pid: String = id.ok_or_else(|| CC_ERR_MISSING_ID.to_string())?;
+                        self.uninstall_plugin(&pid)
+                            .map_err(|err: PluginActionError| err.summary())?;
+                        detail = Self::cc_json_obj([
+                            (CC_SNAP_KEY_REMOVED, json!(true)),
+                            (CC_SNAP_KEY_ID, json!(pid)),
+                        ]);
+                    }
                     other => {
                         return Err(format!("unsupported client_extensions op `{other}`"));
                     }
@@ -23389,14 +23637,11 @@ impl AgentClientState {
                             .filter(|s: &&str| !s.is_empty())
                             .map(|s: &str| s.trim_end_matches('/').to_string())
                             .unwrap_or_else(|| self.get_signal_server_url_input().get_untracked());
-                        let valid_scheme: bool = target_srv.starts_with(SIGNAL_SCHEME_HTTP)
-                            || target_srv.starts_with(SIGNAL_SCHEME_HTTPS);
-                        if target_srv.is_empty() || !valid_scheme {
-                            return Err(CC_SIG_ERR_INVALID_SERVER.to_string());
-                        }
-                        let health: SignalHealthResponse =
-                            SignalMeshClient::fetch_health(&target_srv)?;
-                        detail = json!(health);
+                        let probed_url: String = self.probe_signal_health_async(&target_srv)?;
+                        detail = Self::cc_json_obj([
+                            (CC_SIG_KEY_PROBING, json!(true)),
+                            (CC_SIG_KEY_SERVER_URL, json!(probed_url)),
+                        ]);
                     }
                     CC_SIG_OP_SET_SERVER => {
                         let raw_url: String =
@@ -23489,7 +23734,203 @@ impl AgentClientState {
                 let _: Option<Value> = obj.insert(CC_SNAP_KEY_RESULT.to_string(), detail);
                 Ok(Value::Object(obj))
             }
+            ClientControlAction::SnapshotControl {
+                op,
+                label,
+                selector,
+            } => {
+                let op_lc: String = op.trim().to_ascii_lowercase();
+                let detail: Value = match op_lc.as_str() {
+                    CC_SNAP_OP_LIST => json!(self.list_active_session_snapshots()),
+                    CC_SNAP_OP_CREATE => {
+                        let raw_lbl: &str = label.as_deref().unwrap_or("");
+                        let Some((summary, created)) = self
+                            .capture_active_session_snapshot_checked(
+                                raw_lbl,
+                                SessionSnapshotTrigger::Manual,
+                            )
+                        else {
+                            return Err(self.t_state(I18N_KEY_STATE_ERR_SNAP_NO_THREAD));
+                        };
+                        Self::cc_json_obj([
+                            (CC_SNAP_KEY_SNAPSHOT, json!(summary)),
+                            (CC_SNAP_KEY_CREATED, json!(created)),
+                        ])
+                    }
+                    CC_SNAP_OP_RESTORE => {
+                        let sel: &str = selector.as_deref().unwrap_or(SNAPSHOT_SELECTOR_LATEST);
+                        let restored: SessionSnapshotSummary =
+                            self.rollback_active_session_to_snapshot(sel)?;
+                        json!(restored)
+                    }
+                    CC_SNAP_OP_DELETE => {
+                        let sel: String =
+                            selector.ok_or_else(|| CC_ERR_MISSING_SELECTOR.to_string())?;
+                        let deleted: SessionSnapshotSummary =
+                            self.delete_active_session_snapshot(&sel)?;
+                        json!(deleted)
+                    }
+                    other => {
+                        return Err(format!("unsupported client_snapshot op `{other}`"));
+                    }
+                };
+                Ok(Self::cc_json_obj([
+                    (CC_SNAP_KEY_OK, json!(true)),
+                    (CC_SNAP_KEY_OP, json!(op_lc)),
+                    (CC_SNAP_KEY_RESULT, detail),
+                    (
+                        CC_SNAP_KEY_SNAPSHOTS,
+                        json!(self.list_active_session_snapshots().len()),
+                    ),
+                ]))
+            }
+            ClientControlAction::ModelsAdmin { op, profile_id } => {
+                let op_lc: String = op.trim().to_ascii_lowercase();
+                if let Some(pid) = profile_id.as_deref() {
+                    let store: ModelConfigStore = self.get_model_store().get_untracked();
+                    let Some(found) = store
+                        .get_profiles()
+                        .iter()
+                        .find(|p: &&ModelProviderProfile| p.get_id().as_str() == pid)
+                    else {
+                        return Err(format!("Model profile `{pid}` not found."));
+                    };
+                    self.load_profile_into_form(found);
+                }
+                match op_lc.as_str() {
+                    CC_MODELS_OP_FETCH => self.fetch_models_from_form(),
+                    CC_MODELS_OP_TEST => self.test_connection_from_form(),
+                    other => {
+                        return Err(format!("unsupported client_models_admin op `{other}`"));
+                    }
+                }
+                Ok(Self::cc_json_obj([
+                    (CC_SNAP_KEY_OK, json!(true)),
+                    (CC_SNAP_KEY_OP, json!(op_lc)),
+                    (CC_SNAP_KEY_STARTED, json!(true)),
+                ]))
+            }
         }
+    }
+
+    /// Builds a [`DotAgentsSkillStore`] bound to the active workspace root, persistent home directory, and skill source registry.
+    ///
+    /// # Returns
+    ///
+    /// - `DotAgentsSkillStore` - Managed `.agents` skill store for this client state.
+    #[must_use]
+    pub fn dot_agents_skill_store(&self) -> DotAgentsSkillStore {
+        let ws_root: PathBuf = self.get_engine().workspace_root();
+        let user_home: Option<PathBuf> = self
+            .active_persistent_home_dir()
+            .or_else(DotAgentsSkillStore::default_user_home);
+        let sources_path: PathBuf = self
+            .active_persistent_data_dir()
+            .join(SKILL_SOURCES_FILE_NAME);
+        DotAgentsSkillStore::new(ws_root, user_home, sources_path)
+    }
+
+    /// Deletes locally downloaded weight artifacts for catalog voice model `model_id` and refreshes live voice status signals.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Catalog voice model identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<bool, String>` - `Ok(true)` when files were removed, `Ok(false)` when absent, or an error for unknown model IDs or I/O failures.
+    pub fn delete_voice_model(&self, model_id: &str) -> Result<bool, String> {
+        let removed: bool = self.voice_engine().delete_model(model_id)?;
+        self.refresh_voice_status();
+        Ok(removed)
+    }
+
+    /// Applies the decoded result of a non-blocking distributed signaling `/health` probe onto reactive state signals and logs.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Normalized signaling server base URL that was probed.
+    /// - `Result<SignalHealthResponse, String>` - Decoded health response or HTTP/transport diagnostic error.
+    pub fn apply_signal_health_probe_result(
+        &self,
+        server_url: &str,
+        outcome: Result<SignalHealthResponse, String>,
+    ) {
+        match outcome {
+            Ok(health) => {
+                let notice: String = format!(
+                    "{SIGNAL_HEALTH_OK_PREFIX}{server_url} ({}, {} nets / {} nodes)",
+                    health.get_protocol(),
+                    health.get_active_networks(),
+                    health.get_active_nodes()
+                );
+                let _: bool = self.get_signal_last_health().set(Some(health));
+                let _: bool = self
+                    .get_signal_status_notice()
+                    .set_if_changed(notice.clone());
+                self.push_log(LogLevel::Info, LOG_SRC_PEER, notice);
+                Context::notify_frame_needed();
+            }
+            Err(err_msg) => {
+                let notice: String = format!("{SIGNAL_HEALTH_ERR_PREFIX}{err_msg}");
+                let _: bool = self.get_signal_last_health().set(None);
+                let _: bool = self
+                    .get_signal_status_notice()
+                    .set_if_changed(notice.clone());
+                self.push_log(LogLevel::Warn, LOG_SRC_PEER, notice);
+                Context::notify_frame_needed();
+            }
+        }
+    }
+
+    /// Probes a distributed signaling server's `/api/signal/v1/health` endpoint asynchronously off the UI thread, updating `signal_last_health` and `signal_status_notice` on completion.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Target signaling server base URL (`http://` or `https://`).
+    ///
+    /// # Returns
+    ///
+    /// - `Result<String, String>` - Normalized server URL once the non-blocking probe starts, or a validation error.
+    pub fn probe_signal_health_async(&self, server_url: &str) -> Result<String, String> {
+        let clean_url: String = server_url.trim().trim_end_matches('/').to_string();
+        let valid_scheme: bool =
+            clean_url.starts_with(SIGNAL_SCHEME_HTTP) || clean_url.starts_with(SIGNAL_SCHEME_HTTPS);
+        if clean_url.is_empty() || !valid_scheme {
+            return Err(CC_SIG_ERR_INVALID_SERVER.to_string());
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let (tx, rx): (Sender<VoiceAsyncEvent>, Receiver<VoiceAsyncEvent>) = channel();
+            {
+                let Self {
+                    pending_voice_rxs, ..
+                } = self;
+                pending_voice_rxs.borrow_mut().push(rx);
+            }
+            let bg_url: String = clean_url.clone();
+            let _: JoinHandle<()> = spawn(move || {
+                let outcome: Result<SignalHealthResponse, String> =
+                    SignalMeshClient::fetch_health(&bg_url);
+                let _: Result<(), SendError<VoiceAsyncEvent>> =
+                    tx.send(VoiceAsyncEvent::SignalHealthChecked {
+                        server_url: bg_url,
+                        outcome,
+                    });
+            });
+            Context::notify_frame_needed();
+        }
+        #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+        {
+            web_signal_probe_health_async(self.clone(), clean_url.clone());
+        }
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        {
+            let _: bool = self
+                .get_signal_status_notice()
+                .set_if_changed(CC_NOTICE_SIGNAL_HEALTH_GUEST.to_string());
+        }
+        Ok(clean_url)
     }
 
     /// Constructs a JSON object [`Value`] from an iterator of static-key `(key, value)` pairs without inline string key repetition.
@@ -24108,18 +24549,20 @@ impl AgentClientState {
     ///
     /// # Returns
     ///
-    /// - `Option<AudioCaptureFrame>` - Next captured PCM frame when available.
-    #[must_use]
+    /// - `Result<Option<AudioCaptureFrame>, AudioCaptureError>` - `Ok(Some(frame))` when PCM samples are ready, `Ok(None)` when active with no frame queued yet, or `Err(AudioCaptureError)` when capture cannot start or fails.
     pub fn read_platform_mic_pcm_frame(
         cfg: AudioInputConfig,
         max_samples: usize,
-    ) -> Option<AudioCaptureFrame> {
-        if !PlatformAudioBridge::audio_capture_is_active()
-            && !PlatformAudioBridge::audio_capture_start(cfg)
-        {
-            return None;
+    ) -> Result<Option<AudioCaptureFrame>, AudioCaptureError> {
+        match PlatformAudioBridge::audio_capture_read_pcm(max_samples) {
+            Err(AudioCaptureError::NotStarted) => {
+                if !PlatformAudioBridge::audio_capture_start(cfg) {
+                    return Err(AudioCaptureError::NotStarted);
+                }
+                PlatformAudioBridge::audio_capture_read_pcm(max_samples)
+            }
+            other => other,
         }
-        PlatformAudioBridge::audio_capture_read_pcm(max_samples)
     }
 
     /// Synchronizes the reactive voice-call audio route and speaker state from `euv::PlatformAudioBridge::audio_route_current()`.
@@ -30857,7 +31300,7 @@ impl AgentClientState {
             VISION_MIME_JPEG,
             raw_bytes,
             decoded_preview,
-            LiveVisionFrame::current_epoch_secs(),
+            current_epoch_secs(),
         ) else {
             let _: bool = self.get_vision_capture_busy().set_if_changed(false);
             return false;
@@ -30987,7 +31430,7 @@ impl AgentClientState {
             let _: bool = self.poll_live_vision_capture();
         }
         let allow_sync_desktop_capture: bool = !self.has_mobile_vision_callback();
-        let now_secs: u64 = LiveVisionFrame::current_epoch_secs();
+        let now_secs: u64 = current_epoch_secs();
         let mut out: Vec<LlmMediaAttachment> = Vec::new();
         for (active, source) in [
             (cam_on, VisionCaptureSource::Camera),
@@ -31191,6 +31634,7 @@ impl AgentClientState {
                     | ClientControlAction::PeerA2aControl { .. }
                     | ClientControlAction::ExtensionsControl { .. }
                     | ClientControlAction::SignalMeshControl { .. }
+                    | ClientControlAction::ModelsAdmin { .. }
             );
             if mutates_local {
                 return Err(self.t_state(I18N_KEY_STATE_ERR_REMOTE_LOCAL_CFG_BLOCKED));
@@ -31200,6 +31644,7 @@ impl AgentClientState {
             ClientControlAction::CreateThread {
                 title,
                 initial_message,
+                execution_target: _,
             } => {
                 let label: String = title
                     .as_deref()
@@ -35621,6 +36066,10 @@ impl AgentClientState {
                 CC_SIG_KEY_RELAY_LOG,
                 json!(self.get_signal_relay_log().get_untracked().len()),
             ),
+            (
+                CC_SIG_KEY_LAST_HEALTH,
+                json!(self.get_signal_last_health().get_untracked()),
+            ),
         ])
     }
 
@@ -35824,8 +36273,8 @@ impl AgentClientState {
     /// # Arguments
     ///
     /// - `&HotUpdateLiveStatus` - Live CLI hot-update status received over `GUEST_CHANNEL_UPDATER_SYNC`.
-    pub fn apply_guest_hot_update_status(&self, status: &HotUpdateLiveStatus) {
-        let server_url: &str = status.get_server_url().trim();
+    pub fn apply_guest_hot_update_status(&self, hot_status: &HotUpdateLiveStatus) {
+        let server_url: &str = hot_status.get_server_url().trim();
         if !server_url.is_empty()
             && self
                 .get_hot_update_url_input()
@@ -35837,19 +36286,19 @@ impl AgentClientState {
                 .get_hot_update_url_input()
                 .set_if_changed(server_url.to_string());
         }
-        let last_err: &str = status.get_last_error().trim();
-        let seq: u64 = status.get_active_release_seq();
+        let last_err: &str = hot_status.get_last_error().trim();
+        let seq: u64 = hot_status.get_active_release_seq();
         let next_label: String = if !last_err.is_empty() {
             format!("{HOT_UPDATE_STATUS_ERROR_PREFIX}{last_err}")
-        } else if seq > 0 && status.get_connected() {
+        } else if seq > 0 && hot_status.get_connected() {
             format!("{HOT_UPDATE_STATUS_APPLIED_PREFIX}r{seq}")
-        } else if status.get_connected() && status.get_sse_live() {
+        } else if hot_status.get_connected() && hot_status.get_sse_live() {
             if server_url.is_empty() {
                 HOT_UPDATE_STATUS_CONNECTED_PREFIX.trim().to_string()
             } else {
                 format!("{HOT_UPDATE_STATUS_CONNECTED_PREFIX}{server_url}")
             }
-        } else if status.get_connected() {
+        } else if hot_status.get_connected() {
             if server_url.is_empty() {
                 HOT_UPDATE_STATUS_DISCONNECTED.to_string()
             } else {

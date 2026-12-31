@@ -43,7 +43,7 @@ mod workspace;
 use std::os::unix::fs::symlink;
 use std::{
     env, process,
-    sync::{Mutex, MutexGuard, PoisonError, atomic::AtomicU64},
+    sync::{Mutex, MutexGuard, PoisonError, WaitTimeoutResult, atomic::AtomicU64},
 };
 
 use super::*;

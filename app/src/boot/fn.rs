@@ -472,10 +472,10 @@ pub(crate) fn create_agent_guest_app(
             ThemeMode::Light
         });
     app_cfg.set_window(window_cfg);
-    let backend: Box<dyn PlatformBackend> = Box::new(
-        HeadlessPlatform::emulating(platform, init_scale, safe_area)
-            .with_system_dark_mode(init.get_dark_mode()),
-    );
+    let mut headless: HeadlessPlatform =
+        HeadlessPlatform::emulating(platform, init_scale, safe_area);
+    headless.set_system_dark_mode(init.get_dark_mode());
+    let backend: Box<dyn PlatformBackend> = Box::new(headless);
     let mut app: App = App::with_platform(app_cfg, backend)?;
     let phys_w: u32 = ((init_w as f64) * (init_scale as f64)).round().max(1.0) as u32;
     let phys_h: u32 = ((init_h as f64) * (init_scale as f64)).round().max(1.0) as u32;

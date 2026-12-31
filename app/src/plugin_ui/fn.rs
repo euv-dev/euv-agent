@@ -734,6 +734,7 @@ fn mount_minimal_voice_view(state: &AgentClientState, tokens: ThemeTokens) -> No
                     tokens: cur_tok
                     outline()
                     small()
+                    disabled: true
                     on_click: on_mic
                 }
             }

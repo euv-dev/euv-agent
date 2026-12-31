@@ -675,6 +675,26 @@ fn desktop_screen_share_collect_captures_real_frame_when_cache_empty_or_stale() 
     .expect("headless app should mount");
 
     assert!(state.toggle_screen_share());
+    if let Err(err_msg) = LiveVisionFrame::capture_screen_frame() {
+        assert!(
+            err_msg.contains("Screen Recording") || err_msg == ERR_VISION_SCREEN_CAPTURE_FAILED,
+            "unexpected macOS screen capture failure: {err_msg}"
+        );
+        let expected_banner: &str = t(
+            state.active_locale_untracked(),
+            I18N_KEY_STATE_MSG_VISION_UNAVAILABLE,
+        );
+        let deadline: Instant = Instant::now() + Duration::from_secs(4);
+        while Instant::now() < deadline
+            && state.get_status_banner().get_untracked() != expected_banner
+        {
+            let _: bool = state.poll_live_vision_capture();
+            sleep(Duration::from_millis(25));
+        }
+        assert_eq!(state.get_status_banner().get_untracked(), expected_banner);
+        let _: bool = state.toggle_screen_share();
+        return;
+    }
     let deadline: Instant = Instant::now() + Duration::from_secs(4);
     while Instant::now() < deadline && state.get_live_screen_frame().get_untracked().is_none() {
         let _: bool = state.poll_live_vision_capture();

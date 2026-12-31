@@ -210,6 +210,7 @@ fn recursive_subagent_tree_zero_focus_steal_and_cycle_safe_cascade_delete() {
             ClientControlAction::CreateThread {
                 title: Some("Helper Thread".to_string()),
                 initial_message: Some("Ready to assist.".to_string()),
+                execution_target: None,
             },
         )
         .unwrap();
@@ -996,19 +997,37 @@ fn unified_v0741_platform_audio_bridge_monotonic_clock_and_platform_kind_parity(
         None,
         None,
     );
-    assert!(AgentClientState::read_platform_mic_pcm_frame(mic_cfg, 160).is_none());
+    assert_eq!(
+        AgentClientState::read_platform_mic_pcm_frame(mic_cfg, 160),
+        Err(AudioCaptureError::NotStarted)
+    );
     PlatformAudioBridge::clear_hooks();
-    assert!(AgentClientState::read_platform_mic_pcm_frame(mic_cfg, 160).is_none());
+    assert_eq!(
+        AgentClientState::read_platform_mic_pcm_frame(mic_cfg, 160),
+        Err(AudioCaptureError::NotStarted)
+    );
+    PlatformAudioBridge::audio_capture_enable_fallback_loopback(true);
+    assert_eq!(
+        AgentClientState::read_platform_mic_pcm_frame(mic_cfg, 160),
+        Ok(None)
+    );
     PlatformAudioBridge::audio_capture_push_fallback_frame(AudioCaptureFrame::new(
         16_000,
         1,
         vec![42i16; 320],
         7,
     ));
-    let captured: AudioCaptureFrame =
-        AgentClientState::read_platform_mic_pcm_frame(mic_cfg, 128).expect("captured pcm frame");
+    let captured: AudioCaptureFrame = AgentClientState::read_platform_mic_pcm_frame(mic_cfg, 128)
+        .expect("captured pcm result")
+        .expect("captured pcm frame");
     assert_eq!(captured.get_samples_i16().len(), 128);
+    PlatformAudioBridge::audio_capture_report_error(AudioCaptureError::Disconnected);
+    assert_eq!(
+        AgentClientState::read_platform_mic_pcm_frame(mic_cfg, 128),
+        Err(AudioCaptureError::Disconnected)
+    );
     PlatformAudioBridge::audio_capture_stop();
+    PlatformAudioBridge::audio_capture_enable_fallback_loopback(false);
     PlatformAudioBridge::clear_hooks();
     VoiceEngineHandle::register_platform_audio_output_route_hooks(None, None);
     let _: AudioOutputRoute = VoiceEngineHandle::set_audio_output_route(AudioOutputRoute::Speaker);

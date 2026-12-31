@@ -11,14 +11,7 @@ use super::*;
 /// - `DotAgentsSkillStore` - Skill store scoped to the active workspace and persistent home.
 #[must_use]
 fn skill_store_for_state(state: &AgentClientState) -> DotAgentsSkillStore {
-    let ws_root: PathBuf = state.get_engine().workspace_root();
-    let user_home: Option<PathBuf> = state
-        .active_persistent_home_dir()
-        .or_else(DotAgentsSkillStore::default_user_home);
-    let sources_path: PathBuf = state
-        .active_persistent_data_dir()
-        .join(SKILL_SOURCES_FILE_NAME);
-    DotAgentsSkillStore::new(ws_root, user_home, sources_path)
+    state.dot_agents_skill_store()
 }
 
 /// Resolves `(idle_bg, hover_bg, fg, border_col)` for a skills pill button from `pal` and `tone`.
@@ -1502,6 +1495,7 @@ pub(crate) fn render_skills_manager_section(
                 tokens: live_tok
                 ghost()
                 small()
+                disabled: is_busy
                 style: fetch_btn_style
                 on_click: on_fetch
             }

@@ -7193,3 +7193,132 @@ fn openai_chat_forwards_user_request_params_verbatim_and_strips_rejected_prompt_
     ));
     let _: Result<(), io::Error> = fs::remove_dir_all(&root);
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn openai_chat_auto_rewrites_rejected_max_tokens_to_max_completion_tokens_and_caches() {
+    let root: PathBuf = make_temp_dir("llm-oai-max-tokens-compat");
+    let engine: AgentRuntimeEngine = AgentRuntimeEngine::create(
+        root.clone(),
+        None,
+        DevicePlatform::MacOs,
+        PermissionMode::AutoSafe,
+    );
+    let (mock_url, reqs, srv): (String, Arc<RwLock<Vec<String>>>, JoinHandle<()>) =
+        spawn_status_recording_mock_server(vec![
+            (
+                400,
+                r#"{"error":{"message":"Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead."}}"#.to_string(),
+            ),
+            (
+                200,
+                json!({"choices":[{"message":{"role":"assistant","content":"rewritten turn 1 ok"}}],"usage":{"prompt_tokens":30,"completion_tokens":8}}).to_string(),
+            ),
+            (
+                200,
+                json!({"choices":[{"message":{"role":"assistant","content":"cached turn 2 ok"}}],"usage":{"prompt_tokens":32,"completion_tokens":9}}).to_string(),
+            ),
+        ]);
+    let mut profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "oai-max-tokens-live".to_string(),
+        "OpenAI Legacy Max Tokens".to_string(),
+        ProviderWireApi::OpenAiChat,
+        format!("{mock_url}/v1"),
+        "sk-compat".to_string(),
+        "gpt-5-compat-test".to_string(),
+    );
+    let _: Option<Value> = profile
+        .get_mut_request_params()
+        .insert(JKEY_MAX_TOKENS.to_string(), json!(4096));
+    let turn1: LlmAgentTurnResult = run_agent_turn(
+        &engine,
+        &profile,
+        &[LlmChatMessage::new(LlmMessageRole::User, "hi".to_string())],
+    )
+    .expect("turn 1 should retry with max_completion_tokens after HTTP 400");
+    assert_eq!(turn1.get_assistant_markdown(), "rewritten turn 1 ok");
+    let turn2: LlmAgentTurnResult = run_agent_turn(
+        &engine,
+        &profile,
+        &[LlmChatMessage::new(
+            LlmMessageRole::User,
+            "second".to_string(),
+        )],
+    )
+    .expect("turn 2 should proactively rewrite max_tokens from cache");
+    assert_eq!(turn2.get_assistant_markdown(), "cached turn 2 ok");
+    srv.join().unwrap();
+    let recorded: Vec<String> = reqs.blocking_read().clone();
+    assert_eq!(recorded.len(), 3);
+    let r0: Value = from_str::<Value>(&recorded[0]).unwrap();
+    let r1: Value = from_str::<Value>(&recorded[1]).unwrap();
+    let r2: Value = from_str::<Value>(&recorded[2]).unwrap();
+    assert_eq!(r0[JKEY_MAX_TOKENS], json!(4096));
+    assert!(r0.get(JKEY_MAX_COMPLETION_TOKENS).is_none());
+    assert!(r1.get(JKEY_MAX_TOKENS).is_none());
+    assert_eq!(r1[JKEY_MAX_COMPLETION_TOKENS], json!(4096));
+    assert!(r2.get(JKEY_MAX_TOKENS).is_none());
+    assert_eq!(r2[JKEY_MAX_COMPLETION_TOKENS], json!(4096));
+    let mut both_payload: Value = json!({"max_tokens": 2048, "max_completion_tokens": 8192});
+    ProviderStepResponse::apply_cached_provider_param_compat(&profile, &mut both_payload);
+    assert!(both_payload.get(JKEY_MAX_TOKENS).is_none());
+    assert_eq!(both_payload[JKEY_MAX_COMPLETION_TOKENS], json!(8192));
+    let resp_profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "oai-max-output-unit".to_string(),
+        "OpenAI Max Output".to_string(),
+        ProviderWireApi::OpenAiResponses,
+        format!("{mock_url}/v1"),
+        "sk-compat".to_string(),
+        "gpt-5-responses-test".to_string(),
+    );
+    let mut resp_payload: Value = json!({"max_tokens": 1024});
+    assert!(ProviderStepResponse::try_mutate_payload_for_param_error(
+        &resp_profile,
+        &mut resp_payload,
+        "Upstream HTTP 400: Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_output_tokens' instead."
+    ));
+    assert!(resp_payload.get(JKEY_MAX_TOKENS).is_none());
+    assert_eq!(resp_payload[JKEY_MAX_OUTPUT_TOKENS], json!(1024));
+    let mut resp_cached_payload: Value = json!({"max_tokens": 512});
+    ProviderStepResponse::apply_cached_provider_param_compat(
+        &resp_profile,
+        &mut resp_cached_payload,
+    );
+    assert!(resp_cached_payload.get(JKEY_MAX_TOKENS).is_none());
+    assert_eq!(resp_cached_payload[JKEY_MAX_OUTPUT_TOKENS], json!(512));
+    assert!(detect_max_tokens_replacement_key("Upstream HTTP 500: internal error").is_none());
+    assert!(
+        detect_max_tokens_replacement_key("Upstream HTTP 400: Unsupported parameter: 'max_tokens'")
+            .is_none()
+    );
+    assert!(
+        detect_max_tokens_replacement_key(
+            "Upstream HTTP 400: max_tokens and max_completion_tokens note"
+        )
+        .is_none()
+    );
+    let schemas: Vec<Value> = build_client_control_tool_schemas();
+    let compact_schema: &Value = schemas
+        .iter()
+        .find(|t: &&Value| {
+            t.pointer("/function/name").and_then(Value::as_str) == Some(TOOL_CLIENT_COMPACT_CONTEXT)
+        })
+        .expect("client_compact_context schema");
+    assert!(
+        compact_schema
+            .pointer("/function/parameters/properties/keep_ratio_pct")
+            .is_some()
+    );
+    assert!(
+        compact_schema
+            .pointer("/function/parameters/properties/keep_recent_turns")
+            .is_none()
+    );
+    assert!(schemas.iter().any(|t: &Value| {
+        t.pointer("/function/name").and_then(Value::as_str) == Some(TOOL_CLIENT_SNAPSHOT)
+    }));
+    assert!(schemas.iter().any(|t: &Value| {
+        t.pointer("/function/name").and_then(Value::as_str) == Some(TOOL_CLIENT_MODELS_ADMIN)
+    }));
+    let _: Result<(), io::Error> = fs::remove_dir_all(&root);
+}

@@ -72,14 +72,19 @@ fn scheduled_agent_task_deserializes_legacy_json_with_long_run_defaults_and_clam
     assert_eq!(decoded.get_last_duration_ms(), 0);
     assert_eq!(decoded.get_consecutive_failures(), 0);
     assert!(decoded.get_run_history().is_empty());
-    let created: ScheduledAgentTask = ScheduledAgentTask::new(
+    let mut raw_created: ScheduledAgentTask = ScheduledAgentTask::new(
         "sched-2".to_string(),
         "Long Build".to_string(),
         "run full audit".to_string(),
         600,
         true,
-    )
-    .with_long_run_policy(2, 99, 1, ScheduleOverlapPolicy::QueueOne);
+    );
+    let _: &mut ScheduledAgentTask = raw_created
+        .set_timeout_secs(2)
+        .set_max_retries(99)
+        .set_retry_backoff_secs(1)
+        .set_overlap_policy(ScheduleOverlapPolicy::QueueOne);
+    let created: ScheduledAgentTask = raw_created.sanitized();
     assert_eq!(created.get_timeout_secs(), SCHEDULE_TIMEOUT_MIN_SECS);
     assert_eq!(created.get_max_retries(), SCHEDULE_MAX_RETRIES_MAX);
     assert_eq!(
@@ -116,15 +121,18 @@ fn scheduled_agent_task_record_run_caps_history_at_ten_and_events_roundtrip_json
         true,
     );
     for idx in 1..=12u64 {
-        let rec: ScheduledTaskRunRecord = ScheduledTaskRunRecord::new(
+        let mut rec: ScheduledTaskRunRecord = ScheduledTaskRunRecord::new(
             format!("run-{idx}"),
             "sched-ring".to_string(),
             "10:00:00".to_string(),
             "10:00:01".to_string(),
             idx * 100,
             ScheduledTaskRunState::Succeeded,
-        )
-        .with_details(0, format!("output #{idx}"), None);
+        );
+        let _: &mut ScheduledTaskRunRecord = rec
+            .set_retry_attempt(0)
+            .set_output_preview(format!("output #{idx}"))
+            .set_error(None);
         assert_eq!(rec.error_ref(), None);
         task.record_run(rec);
     }
@@ -132,15 +140,18 @@ fn scheduled_agent_task_record_run_caps_history_at_ten_and_events_roundtrip_json
     assert_eq!(task.get_run_history()[0].get_run_id(), "run-3");
     assert_eq!(task.get_run_history()[9].get_run_id(), "run-12");
     assert_eq!(task.get_last_duration_ms(), 1_200);
-    let failed_rec: ScheduledTaskRunRecord = ScheduledTaskRunRecord::new(
+    let mut failed_rec: ScheduledTaskRunRecord = ScheduledTaskRunRecord::new(
         "run-13".to_string(),
         "sched-ring".to_string(),
         "10:01:00".to_string(),
         "10:01:10".to_string(),
         10_000,
         ScheduledTaskRunState::TimedOut,
-    )
-    .with_details(1, String::new(), Some("timed out".to_string()));
+    );
+    let _: &mut ScheduledTaskRunRecord = failed_rec
+        .set_retry_attempt(1)
+        .set_output_preview(String::new())
+        .set_error(Some("timed out".to_string()));
     assert_eq!(failed_rec.error_ref(), Some("timed out"));
     let events: Vec<ScheduleEngineEvent> = vec![
         ScheduleEngineEvent::Started {
