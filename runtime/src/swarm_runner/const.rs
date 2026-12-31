@@ -77,7 +77,6 @@ pub(crate) const ERR_SUBAGENT_MAX_ROUNDS_EXCEEDED: &str =
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const ERR_SWARM_INVALID_MEMBER_NAME: &str =
     "swarm worker name must be a single safe directory basename";
-
 pub(crate) const ERR_SUBAGENT_TOKEN_BUDGET_EXCEEDED: &str =
     "sub-agent exceeded token_budget guardrail";
 

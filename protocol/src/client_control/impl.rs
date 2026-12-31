@@ -296,6 +296,123 @@ impl ClientPreferencesPatch {
         *output_level
     }
 
+    /// Returns the optional reduced-motion accessibility override.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<bool>` - Requested reduced-motion flag when specified.
+    #[must_use]
+    pub fn try_get_reduced_motion(&self) -> Option<bool> {
+        let Self { reduced_motion, .. } = self;
+        *reduced_motion
+    }
+
+    /// Returns the optional streaming prompt dispatch mode override.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<SendDispatchMode>` - Requested prompt dispatch mode when specified.
+    #[must_use]
+    pub fn try_get_send_dispatch_mode(&self) -> Option<SendDispatchMode> {
+        let Self {
+            send_dispatch_mode, ..
+        } = self;
+        *send_dispatch_mode
+    }
+
+    /// Returns the optional default left sidebar open state override.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<bool>` - Requested left sidebar default open state when specified.
+    #[must_use]
+    pub fn try_get_default_left_pane_open(&self) -> Option<bool> {
+        let Self {
+            default_left_pane_open,
+            ..
+        } = self;
+        *default_left_pane_open
+    }
+
+    /// Returns the optional default right Code Explorer open state override.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<bool>` - Requested right explorer default open state when specified.
+    #[must_use]
+    pub fn try_get_default_right_pane_open(&self) -> Option<bool> {
+        let Self {
+            default_right_pane_open,
+            ..
+        } = self;
+        *default_right_pane_open
+    }
+
+    /// Returns the optional workspace root allowlist override.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&[String]>` - Requested allowed workspace root list when specified.
+    #[must_use]
+    pub fn try_get_allowed_workspace_roots(&self) -> Option<&[String]> {
+        let Self {
+            allowed_workspace_roots,
+            ..
+        } = self;
+        allowed_workspace_roots.as_deref()
+    }
+
+    /// Returns the optional fail-closed OS sandbox isolation requirement override.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<bool>` - Requested OS isolation requirement flag when specified.
+    #[must_use]
+    pub fn try_get_sandbox_require_os_isolation(&self) -> Option<bool> {
+        let Self {
+            sandbox_require_os_isolation,
+            ..
+        } = self;
+        *sandbox_require_os_isolation
+    }
+
+    /// Returns the optional CLI hot-update server base URL override.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&str>` - Requested hot-update server URL when specified.
+    #[must_use]
+    pub fn try_get_hot_update_url(&self) -> Option<&str> {
+        let Self { hot_update_url, .. } = self;
+        hot_update_url.as_deref()
+    }
+
+    /// Returns the optional CLI hot-update project identifier override.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&str>` - Requested hot-update project identifier when specified.
+    #[must_use]
+    pub fn try_get_hot_update_project(&self) -> Option<&str> {
+        let Self {
+            hot_update_project, ..
+        } = self;
+        hot_update_project.as_deref()
+    }
+
+    /// Returns the optional CLI hot-update release channel override.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&str>` - Requested hot-update release channel when specified.
+    #[must_use]
+    pub fn try_get_hot_update_channel(&self) -> Option<&str> {
+        let Self {
+            hot_update_channel, ..
+        } = self;
+        hot_update_channel.as_deref()
+    }
+
     /// Applies all populated fields from this patch onto `prefs` and returns the sanitized result.
     ///
     /// # Arguments
@@ -355,6 +472,33 @@ impl ClientPreferencesPatch {
         }
         if let Some(level) = self.try_get_output_level() {
             let _: &mut UserPreferences = next.set_output_level(level);
+        }
+        if let Some(reduced) = self.try_get_reduced_motion() {
+            let _: &mut UserPreferences = next.set_reduced_motion(reduced);
+        }
+        if let Some(dispatch) = self.try_get_send_dispatch_mode() {
+            let _: &mut UserPreferences = next.set_send_dispatch_mode(dispatch);
+        }
+        if let Some(left_open) = self.try_get_default_left_pane_open() {
+            let _: &mut UserPreferences = next.set_default_left_pane_open(left_open);
+        }
+        if let Some(right_open) = self.try_get_default_right_pane_open() {
+            let _: &mut UserPreferences = next.set_default_right_pane_open(right_open);
+        }
+        if let Some(roots) = self.try_get_allowed_workspace_roots() {
+            let _: &mut UserPreferences = next.set_allowed_workspace_roots(roots.to_vec());
+        }
+        if let Some(require_os) = self.try_get_sandbox_require_os_isolation() {
+            let _: &mut UserPreferences = next.set_sandbox_require_os_isolation(require_os);
+        }
+        if let Some(url) = self.try_get_hot_update_url() {
+            let _: &mut UserPreferences = next.set_hot_update_url(url.to_string());
+        }
+        if let Some(project) = self.try_get_hot_update_project() {
+            let _: &mut UserPreferences = next.set_hot_update_project(project.to_string());
+        }
+        if let Some(channel) = self.try_get_hot_update_channel() {
+            let _: &mut UserPreferences = next.set_hot_update_channel(channel.to_string());
         }
         next.sanitized()
     }
@@ -533,6 +677,8 @@ impl ClientControlAction {
                 | TOOL_CLIENT_EXTENSIONS
                 | TOOL_CLIENT_UI
                 | TOOL_CLIENT_SIGNAL_MESH
+                | TOOL_CLIENT_SNAPSHOT
+                | TOOL_CLIENT_MODELS_ADMIN
         )
     }
 
@@ -589,6 +735,8 @@ impl ClientControlAction {
             Self::ExtensionsControl { .. } => TOOL_CLIENT_EXTENSIONS,
             Self::UiControl { .. } => TOOL_CLIENT_UI,
             Self::SignalMeshControl { .. } => TOOL_CLIENT_SIGNAL_MESH,
+            Self::SnapshotControl { .. } => TOOL_CLIENT_SNAPSHOT,
+            Self::ModelsAdmin { .. } => TOOL_CLIENT_MODELS_ADMIN,
         }
     }
 
@@ -626,9 +774,12 @@ impl ClientControlAction {
                 let title: Option<String> = Self::opt_non_empty_str(&obj, CC_KEY_TITLE);
                 let initial_message: Option<String> =
                     Self::opt_non_empty_str(&obj, CC_KEY_INITIAL_MESSAGE);
+                let execution_target: Option<String> =
+                    Self::opt_non_empty_str(&obj, CC_KEY_EXECUTION_TARGET);
                 Ok(Self::CreateThread {
                     title,
                     initial_message,
+                    execution_target,
                 })
             }
             TOOL_CLIENT_SCHEDULE_LIST => Ok(Self::ScheduleList),
@@ -734,9 +885,22 @@ impl ClientControlAction {
                 Ok(Self::SetPermissionMode { mode })
             }
             TOOL_CLIENT_COMPACT_CONTEXT => {
-                let keep_recent_turns: Option<usize> =
-                    Self::opt_usize(&obj, CC_KEY_KEEP_RECENT_TURNS)?;
-                Ok(Self::CompactContext { keep_recent_turns })
+                let keep_ratio_pct: Option<u8> = match obj.get(CC_KEY_KEEP_RATIO_PCT) {
+                    None | Some(serde_json::Value::Null) => None,
+                    Some(val) => {
+                        let Some(pct) = val.as_u64() else {
+                            return Err(format!(
+                                "field `{CC_KEY_KEEP_RATIO_PCT}` must be an integer"
+                            ));
+                        };
+                        let clamped: u8 = (pct.min(u64::from(u8::MAX)) as u8).clamp(
+                            MIN_AUTO_COMPACT_KEEP_RATIO_PCT,
+                            MAX_AUTO_COMPACT_KEEP_RATIO_PCT,
+                        );
+                        Some(clamped)
+                    }
+                };
+                Ok(Self::CompactContext { keep_ratio_pct })
             }
             TOOL_CLIENT_VOICE_SPEAK => {
                 let text: String = Self::require_non_empty_str(&obj, CC_KEY_TEXT)?;
@@ -845,11 +1009,13 @@ impl ClientControlAction {
                 let audio_route: Option<String> = Self::opt_non_empty_str(&obj, CC_KEY_AUDIO_ROUTE);
                 let endpointing_mode: Option<String> =
                     Self::opt_non_empty_str(&obj, CC_KEY_ENDPOINTING_MODE);
+                let model_id: Option<String> = Self::opt_non_empty_str(&obj, CC_KEY_MODEL_ID);
                 Ok(Self::VoiceCallControl {
                     op,
                     thread_id,
                     audio_route,
                     endpointing_mode,
+                    model_id,
                 })
             }
             TOOL_CLIENT_UPDATE => {
@@ -884,6 +1050,7 @@ impl ClientControlAction {
                 let peer_id: Option<String> = Self::opt_non_empty_str(&obj, CC_KEY_PEER_ID);
                 let peer_name: Option<String> = Self::opt_non_empty_str(&obj, CC_KEY_PEER_NAME);
                 let peer_url: Option<String> = Self::opt_non_empty_str(&obj, CC_KEY_PEER_URL);
+                let uri: Option<String> = Self::opt_non_empty_str(&obj, CC_KEY_URI);
                 Ok(Self::PeerA2aControl {
                     op,
                     bind_addr,
@@ -891,22 +1058,36 @@ impl ClientControlAction {
                     peer_id,
                     peer_name,
                     peer_url,
+                    uri,
                 })
             }
             TOOL_CLIENT_SESSION_CONTROL => {
                 let op: String = Self::require_non_empty_str(&obj, CC_KEY_OP)?;
                 let thread_id: Option<String> = Self::opt_non_empty_str(&obj, CC_KEY_THREAD_ID);
                 let max_subagents: Option<usize> = Self::opt_usize(&obj, CC_KEY_MAX_SUBAGENTS)?;
+                let message_id: Option<String> = Self::opt_non_empty_str(&obj, CC_KEY_MESSAGE_ID);
+                let path: Option<String> = Self::opt_non_empty_str(&obj, CC_KEY_PATH);
                 Ok(Self::SessionControl {
                     op,
                     thread_id,
                     max_subagents,
+                    message_id,
+                    path,
                 })
             }
             TOOL_CLIENT_EXTENSIONS => {
                 let op: String = Self::require_non_empty_str(&obj, CC_KEY_OP)?;
                 let id: Option<String> = Self::opt_non_empty_str(&obj, CC_KEY_ID);
-                Ok(Self::ExtensionsControl { op, id })
+                let scope: Option<String> = Self::opt_non_empty_str(&obj, CC_KEY_SCOPE);
+                let url: Option<String> = Self::opt_non_empty_str(&obj, CC_KEY_URL);
+                let content: Option<String> = Self::opt_non_empty_str(&obj, CC_KEY_CONTENT);
+                Ok(Self::ExtensionsControl {
+                    op,
+                    id,
+                    scope,
+                    url,
+                    content,
+                })
             }
             TOOL_CLIENT_UI => {
                 let op: String = Self::require_non_empty_str(&obj, CC_KEY_OP)?;
@@ -946,6 +1127,21 @@ impl ClientControlAction {
                     target_role,
                     message,
                 })
+            }
+            TOOL_CLIENT_SNAPSHOT => {
+                let op: String = Self::require_non_empty_str(&obj, CC_KEY_OP)?;
+                let label: Option<String> = Self::opt_non_empty_str(&obj, CC_KEY_LABEL);
+                let selector: Option<String> = Self::opt_non_empty_str(&obj, CC_KEY_SELECTOR);
+                Ok(Self::SnapshotControl {
+                    op,
+                    label,
+                    selector,
+                })
+            }
+            TOOL_CLIENT_MODELS_ADMIN => {
+                let op: String = Self::require_non_empty_str(&obj, CC_KEY_OP)?;
+                let profile_id: Option<String> = Self::opt_non_empty_str(&obj, CC_KEY_PROFILE_ID);
+                Ok(Self::ModelsAdmin { op, profile_id })
             }
             other => Err(format!("unknown client control tool `{other}`")),
         }
@@ -1448,6 +1644,68 @@ impl ClientControlAction {
                 }
             };
             let _: &mut ClientPreferencesPatch = patch.set_output_level(Some(parsed_lvl));
+        }
+        if let Some(reduced) = Self::opt_bool(obj, CC_KEY_REDUCED_MOTION)? {
+            let _: &mut ClientPreferencesPatch = patch.set_reduced_motion(Some(reduced));
+        }
+        if let Some(raw_dispatch) = Self::opt_non_empty_str(obj, CC_KEY_SEND_DISPATCH_MODE) {
+            let lower: String = raw_dispatch.to_ascii_lowercase();
+            let parsed_dispatch: SendDispatchMode = match lower.as_str() {
+                CC_DISPATCH_QUEUE => SendDispatchMode::Queue,
+                CC_DISPATCH_INTERRUPT => SendDispatchMode::Interrupt,
+                _ => {
+                    return Err(format!(
+                        "invalid send_dispatch_mode `{raw_dispatch}`; expected `queue` or `interrupt`"
+                    ));
+                }
+            };
+            let _: &mut ClientPreferencesPatch =
+                patch.set_send_dispatch_mode(Some(parsed_dispatch));
+        }
+        if let Some(left_open) = Self::opt_bool(obj, CC_KEY_DEFAULT_LEFT_PANE_OPEN)? {
+            let _: &mut ClientPreferencesPatch = patch.set_default_left_pane_open(Some(left_open));
+        }
+        if let Some(right_open) = Self::opt_bool(obj, CC_KEY_DEFAULT_RIGHT_PANE_OPEN)? {
+            let _: &mut ClientPreferencesPatch =
+                patch.set_default_right_pane_open(Some(right_open));
+        }
+        if let Some(roots) = Self::opt_string_list(obj, CC_KEY_ALLOWED_WORKSPACE_ROOTS)? {
+            let _: &mut ClientPreferencesPatch = patch.set_allowed_workspace_roots(Some(roots));
+        }
+        if let Some(require_os) = Self::opt_bool(obj, CC_KEY_SANDBOX_REQUIRE_OS_ISOLATION)? {
+            let _: &mut ClientPreferencesPatch =
+                patch.set_sandbox_require_os_isolation(Some(require_os));
+        }
+        if let Some(val) = obj.get(CC_KEY_HOT_UPDATE_URL)
+            && !val.is_null()
+        {
+            let Some(url) = val.as_str() else {
+                return Err(format!("field `{CC_KEY_HOT_UPDATE_URL}` must be a string"));
+            };
+            let _: &mut ClientPreferencesPatch =
+                patch.set_hot_update_url(Some(url.trim().to_string()));
+        }
+        if let Some(val) = obj.get(CC_KEY_HOT_UPDATE_PROJECT)
+            && !val.is_null()
+        {
+            let Some(project) = val.as_str() else {
+                return Err(format!(
+                    "field `{CC_KEY_HOT_UPDATE_PROJECT}` must be a string"
+                ));
+            };
+            let _: &mut ClientPreferencesPatch =
+                patch.set_hot_update_project(Some(project.trim().to_string()));
+        }
+        if let Some(val) = obj.get(CC_KEY_HOT_UPDATE_CHANNEL)
+            && !val.is_null()
+        {
+            let Some(channel) = val.as_str() else {
+                return Err(format!(
+                    "field `{CC_KEY_HOT_UPDATE_CHANNEL}` must be a string"
+                ));
+            };
+            let _: &mut ClientPreferencesPatch =
+                patch.set_hot_update_channel(Some(channel.trim().to_string()));
         }
         Ok(Self::UpdatePreferences(patch))
     }

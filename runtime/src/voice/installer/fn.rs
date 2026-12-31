@@ -1926,6 +1926,75 @@ pub(crate) fn download_voice_model(
     Err(ERR_VOICE_WASM_UNSUPPORTED.to_string())
 }
 
+/// Deletes locally downloaded weight files and extracted directories for catalog model `spec` under `models_dir`.
+///
+/// # Arguments
+///
+/// - `&BuiltInVoiceModelSpec` - Catalog specification identifying the model directory and filename.
+/// - `&Path` - Root local voice models directory (`~/.euv-agent/models/voice/`).
+///
+/// # Returns
+///
+/// - `Result<bool, String>` - `Ok(true)` when at least one local file or directory was removed, `Ok(false)` when already absent, or an I/O error diagnostic.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn delete_voice_model(
+    spec: &BuiltInVoiceModelSpec,
+    models_dir: &Path,
+) -> Result<bool, String> {
+    let mut removed: bool = false;
+    let model_dir: PathBuf = models_dir.join(spec.get_id().as_str());
+    if model_dir.is_dir() {
+        fs::remove_dir_all(&model_dir).map_err(|err: io::Error| {
+            format!(
+                "failed to remove voice model directory `{}`: {err}",
+                model_dir.display()
+            )
+        })?;
+        removed = true;
+    } else if model_dir.exists() {
+        fs::remove_file(&model_dir).map_err(|err: io::Error| {
+            format!(
+                "failed to remove voice model artifact `{}`: {err}",
+                model_dir.display()
+            )
+        })?;
+        removed = true;
+    }
+    let filename: &str = spec.get_filename().as_str();
+    if !filename.is_empty() {
+        let flat: PathBuf = models_dir.join(filename);
+        if flat.is_file() {
+            fs::remove_file(&flat).map_err(|err: io::Error| {
+                format!(
+                    "failed to remove voice model weight `{}`: {err}",
+                    flat.display()
+                )
+            })?;
+            removed = true;
+        }
+    }
+    Ok(removed)
+}
+
+/// WebAssembly stub returning `Ok(false)` because local filesystem voice weights are not persisted on disk.
+///
+/// # Arguments
+///
+/// - `&BuiltInVoiceModelSpec` - Ignored specification on WebAssembly.
+/// - `&Path` - Ignored destination directory on WebAssembly.
+///
+/// # Returns
+///
+/// - `Result<bool, String>` - Always `Ok(false)` on WebAssembly.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn delete_voice_model(
+    spec: &BuiltInVoiceModelSpec,
+    models_dir: &Path,
+) -> Result<bool, String> {
+    let _: (&BuiltInVoiceModelSpec, &Path) = (spec, models_dir);
+    Ok(false)
+}
+
 /// Downloads and extracts the portable cross-platform `sherpa-onnx` voice runner binary (`sherpa-onnx-offline-tts` & `sherpa-onnx-offline`) into `bin_dir` if not already installed.
 ///
 /// # Arguments

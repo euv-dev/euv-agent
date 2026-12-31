@@ -89,25 +89,6 @@ impl AnalyticsPlugin {
         }
     }
 
-    /// Returns current UTC Unix epoch seconds on native hosts or `0` on WebAssembly.
-    ///
-    /// # Returns
-    ///
-    /// - `u64` - Current Unix timestamp in seconds.
-    fn current_epoch_secs() -> u64 {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map(|dur: Duration| dur.as_secs())
-                .unwrap_or(0)
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            0
-        }
-    }
-
     /// Builds `MetricGrid` and `DataTable` dynamic UI blocks summarizing `snap`.
     ///
     /// # Arguments
@@ -236,9 +217,11 @@ impl AgentPlugin for AnalyticsPlugin {
             } else {
                 (AnalyticsGranularity::Day, None)
             };
-        let snap: AnalyticsDashboardSnapshot =
-            self.store()
-                .aggregate(granularity, Self::current_epoch_secs(), model_filter);
+        let snap: AnalyticsDashboardSnapshot = self.store().aggregate(
+            granularity,
+            AgentRuntimeEngine::current_epoch_secs(),
+            model_filter,
+        );
         let summary: String = format!(
             "Session Analytics ({}): {} total tokens ({} prompt / {} completion) across {} turn(s) and {} thread(s).",
             snap.get_granularity().label(),
@@ -283,9 +266,11 @@ impl AgentPlugin for AnalyticsPlugin {
         let model_filter: Option<&str> = parsed
             .get(ANALYTICS_JSON_KEY_MODEL_ID)
             .and_then(Value::as_str);
-        let snap: AnalyticsDashboardSnapshot =
-            self.store()
-                .aggregate(granularity, Self::current_epoch_secs(), model_filter);
+        let snap: AnalyticsDashboardSnapshot = self.store().aggregate(
+            granularity,
+            AgentRuntimeEngine::current_epoch_secs(),
+            model_filter,
+        );
         let json_out: String = to_string(&snap).unwrap_or_else(|_| "{}".to_string());
         Some(PluginToolCallResult::new(true, json_out))
     }

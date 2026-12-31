@@ -33,15 +33,17 @@ fn scheduler_pure_parallel_batch_achieves_real_wall_clock_speedup() {
             ToolScheduleConfig::default(),
             &cancel,
             |idx: usize| {
+                let task_start: Instant = Instant::now();
                 sleep(Duration::from_millis(60));
-                (idx * 10, 60, false)
+                let elapsed: u64 = task_start.elapsed().as_millis().max(1) as u64;
+                (idx * 10, elapsed, false)
             },
             |idx: usize| (idx * 10, 60, false),
         );
     assert_eq!(outputs, vec![Some(0), Some(10), Some(20), Some(30)]);
     assert_eq!(stats.get_executed_calls(), 4);
     assert!(stats.get_max_parallelism_observed() >= 2);
-    assert!(stats.get_wall_duration_ms() < 180);
+    assert!(stats.get_wall_duration_ms().saturating_mul(2) < stats.get_sum_tool_duration_ms());
     assert!(stats.get_saved_ms() > 0);
 }
 
@@ -149,6 +151,8 @@ fn scheduler_hybrid_dag_avoids_head_of_line_blocking_and_enforces_hazards_and_mc
     assert_eq!(plan.get_nodes()[8].get_dependencies(), &vec![6]);
 
     let timeline: Mutex<Vec<(usize, &'static str, u128)>> = Mutex::new(Vec::new());
+    let node2_done: Mutex<Option<u128>> = Mutex::new(None);
+    let node2_cv: Condvar = Condvar::new();
     let origin: Instant = Instant::now();
     let cancel: AtomicBool = AtomicBool::new(false);
     let (outputs, stats): (Vec<Option<usize>>, ToolScheduleStats) =
@@ -157,6 +161,7 @@ fn scheduler_hybrid_dag_avoids_head_of_line_blocking_and_enforces_hazards_and_mc
             ToolScheduleConfig::new(6, 2, true),
             &cancel,
             |idx: usize| {
+                let task_start: Instant = Instant::now();
                 let dur: u64 = match idx {
                     0 => 130,
                     1 => 15,
@@ -171,12 +176,36 @@ fn scheduler_hybrid_dag_avoids_head_of_line_blocking_and_enforces_hazards_and_mc
                     .lock()
                     .unwrap()
                     .push((idx, "start", origin.elapsed().as_millis()));
-                sleep(Duration::from_millis(dur));
-                timeline
-                    .lock()
-                    .unwrap()
-                    .push((idx, "end", origin.elapsed().as_millis()));
-                (idx, dur, false)
+                if idx == 0 {
+                    let wait_guard: MutexGuard<'_, Option<u128>> = node2_done.lock().unwrap();
+                    let (done_guard, _): (MutexGuard<'_, Option<u128>>, WaitTimeoutResult) =
+                        node2_cv
+                            .wait_timeout_while(
+                                wait_guard,
+                                Duration::from_millis(500),
+                                |ts: &mut Option<u128>| ts.is_none(),
+                            )
+                            .unwrap();
+                    let done_ts_opt: Option<u128> = *done_guard;
+                    drop(done_guard);
+                    if let Some(done_ts) = done_ts_opt {
+                        while origin.elapsed().as_millis() <= done_ts {
+                            sleep(Duration::from_millis(2));
+                        }
+                    }
+                } else {
+                    sleep(Duration::from_millis(dur));
+                }
+                let end_ts: u128 = origin.elapsed().as_millis();
+                timeline.lock().unwrap().push((idx, "end", end_ts));
+                if idx == 2 {
+                    let mut done_guard: MutexGuard<'_, Option<u128>> = node2_done.lock().unwrap();
+                    *done_guard = Some(end_ts);
+                    drop(done_guard);
+                    node2_cv.notify_all();
+                }
+                let elapsed: u64 = task_start.elapsed().as_millis().max(1) as u64;
+                (idx, elapsed, false)
             },
             |idx: usize| (idx, 1, false),
         );

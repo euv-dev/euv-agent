@@ -1427,8 +1427,9 @@ fn agent_defaults_to_system_theme_and_updates_dynamically_without_restart() {
         .set_render(RenderConfig::default());
     let mut app_cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = app_cfg.set_window(window_cfg);
-    let backend: Box<dyn PlatformBackend> =
-        Box::new(HeadlessPlatform::default().with_system_dark_mode(true));
+    let mut headless: HeadlessPlatform = HeadlessPlatform::default();
+    headless.set_system_dark_mode(true);
+    let backend: Box<dyn PlatformBackend> = Box::new(headless);
     let mut app: App = App::with_platform(app_cfg, backend).unwrap();
     let state: AgentClientState = AgentClientState::initialize(
         ws.clone(),

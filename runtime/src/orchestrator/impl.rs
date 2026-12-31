@@ -718,22 +718,6 @@ impl WorkflowNodeOutput {
             set_flags: BTreeMap::new(),
         }
     }
-
-    /// Sets a boolean workflow context flag upon success.
-    ///
-    /// # Arguments
-    ///
-    /// - `String` - Flag key.
-    /// - `bool` - Flag value.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated output.
-    #[must_use]
-    pub fn with_flag(mut self, key: String, value: bool) -> Self {
-        let _: Option<bool> = self.get_mut_set_flags().insert(key, value);
-        self
-    }
 }
 
 /// Safe optional accessors for [`WorkflowNodeRecord`].
@@ -904,42 +888,6 @@ impl WorkflowExecutionContext {
     pub fn cancel_notifier(&self) -> Arc<Notify> {
         let Self { cancel_notify, .. } = self;
         Arc::clone(cancel_notify)
-    }
-}
-
-/// Builder helpers for [`WorkflowSchedulerConfig`].
-impl WorkflowSchedulerConfig {
-    /// Overrides the global maximum concurrency ceiling (clamped to `>= 1`).
-    ///
-    /// # Arguments
-    ///
-    /// - `usize` - Maximum simultaneously running nodes.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated configuration.
-    #[must_use]
-    pub fn with_global_concurrency(mut self, limit: usize) -> Self {
-        let _: &mut WorkflowLimits = self
-            .get_mut_limits()
-            .set_max_global_concurrency(limit.max(1));
-        self
-    }
-
-    /// Sets an explicit concurrency ceiling for a named lane (clamped to `>= 1`).
-    ///
-    /// # Arguments
-    ///
-    /// - `String` - Lane identifier.
-    /// - `usize` - Maximum concurrent nodes in that lane.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated configuration.
-    #[must_use]
-    pub fn with_lane_limit(mut self, lane: String, limit: usize) -> Self {
-        let _: Option<usize> = self.get_mut_lane_limits().insert(lane, limit.max(1));
-        self
     }
 }
 

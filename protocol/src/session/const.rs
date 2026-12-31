@@ -90,7 +90,6 @@ pub(crate) const PROMPT_REFRESH_GROUP_ADDED_TOOLS: &str = "added tools";
 pub(crate) const PROMPT_REFRESH_GROUP_REMOVED_TOOLS: &str = "removed tools";
 pub(crate) const PROMPT_REFRESH_GROUP_ADDED_SKILLS: &str = "added skills";
 pub(crate) const PROMPT_REFRESH_GROUP_REMOVED_SKILLS: &str = "removed skills";
-
 pub(crate) const OVERLAP_LABEL_SKIP: &str = "Skip";
 pub(crate) const OVERLAP_LABEL_QUEUE: &str = "Queue";
 pub(crate) const RUN_STATE_LABEL_FAILED: &str = "Failed";

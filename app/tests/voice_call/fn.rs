@@ -931,6 +931,7 @@ fn voice_call_pcm_frame_processing_disconnect_reconnect_and_self_control_actions
                 thread_id: None,
                 audio_route: None,
                 endpointing_mode: None,
+                model_id: None,
             })
             .is_ok()
     );
@@ -941,6 +942,7 @@ fn voice_call_pcm_frame_processing_disconnect_reconnect_and_self_control_actions
                 thread_id: None,
                 audio_route: None,
                 endpointing_mode: Some("balanced".to_string()),
+                model_id: None,
             })
             .is_ok()
     );
@@ -984,6 +986,7 @@ fn voice_call_pcm_frame_processing_disconnect_reconnect_and_self_control_actions
                 peer_id: None,
                 peer_name: None,
                 peer_url: None,
+                uri: None,
             })
             .is_ok()
     );
@@ -993,6 +996,8 @@ fn voice_call_pcm_frame_processing_disconnect_reconnect_and_self_control_actions
                 op: "set_max_subagents".to_string(),
                 thread_id: None,
                 max_subagents: Some(3),
+                message_id: None,
+                path: None,
             })
             .is_ok()
     );
@@ -1001,6 +1006,9 @@ fn voice_call_pcm_frame_processing_disconnect_reconnect_and_self_control_actions
             .execute_client_control_action(ClientControlAction::ExtensionsControl {
                 op: "list_skills".to_string(),
                 id: None,
+                scope: None,
+                url: None,
+                content: None,
             })
             .is_ok()
     );
@@ -1047,6 +1055,7 @@ fn voice_call_pcm_frame_processing_disconnect_reconnect_and_self_control_actions
                 thread_id: None,
                 audio_route: route.map(str::to_string),
                 endpointing_mode: ep.map(str::to_string),
+                model_id: None,
             });
         assert_eq!(res.is_ok(), expect_ok);
     }
@@ -1146,6 +1155,7 @@ fn voice_call_pcm_frame_processing_disconnect_reconnect_and_self_control_actions
                 peer_id: pid.map(str::to_string),
                 peer_name: None,
                 peer_url: purl.map(str::to_string),
+                uri: None,
             });
         assert_eq!(res.is_ok(), expect_ok);
     }
@@ -1162,6 +1172,8 @@ fn voice_call_pcm_frame_processing_disconnect_reconnect_and_self_control_actions
                 op: op.to_string(),
                 thread_id: None,
                 max_subagents: max_sub,
+                message_id: None,
+                path: None,
             });
         assert_eq!(res.is_ok(), expect_ok);
     }
@@ -1177,6 +1189,9 @@ fn voice_call_pcm_frame_processing_disconnect_reconnect_and_self_control_actions
             state.execute_client_control_action(ClientControlAction::ExtensionsControl {
                 op: op.to_string(),
                 id: id.map(str::to_string),
+                scope: None,
+                url: None,
+                content: None,
             });
         assert_eq!(res.is_ok(), expect_ok);
     }
@@ -1314,24 +1329,28 @@ fn voice_call_pcm_barge_in_speculative_native_mic_and_client_control_coverage() 
             thread_id: Some(tid.clone()),
             audio_route: None,
             endpointing_mode: None,
+            model_id: None,
         },
         ClientControlAction::VoiceCallControl {
             op: "restore".to_string(),
             thread_id: Some(tid.clone()),
             audio_route: None,
             endpointing_mode: None,
+            model_id: None,
         },
         ClientControlAction::VoiceCallControl {
             op: "end".to_string(),
             thread_id: Some(tid.clone()),
             audio_route: None,
             endpointing_mode: None,
+            model_id: None,
         },
         ClientControlAction::VoiceCallControl {
             op: "set_audio_route".to_string(),
             thread_id: None,
             audio_route: None,
             endpointing_mode: None,
+            model_id: None,
         },
         ClientControlAction::UpdateControl {
             op: "download".to_string(),
@@ -1364,6 +1383,7 @@ fn voice_call_pcm_barge_in_speculative_native_mic_and_client_control_coverage() 
             peer_id: None,
             peer_name: None,
             peer_url: None,
+            uri: None,
         },
         ClientControlAction::PeerA2aControl {
             op: "stop_peer_host".to_string(),
@@ -1372,6 +1392,7 @@ fn voice_call_pcm_barge_in_speculative_native_mic_and_client_control_coverage() 
             peer_id: None,
             peer_name: None,
             peer_url: None,
+            uri: None,
         },
         ClientControlAction::PeerA2aControl {
             op: "start_a2a_server".to_string(),
@@ -1380,6 +1401,7 @@ fn voice_call_pcm_barge_in_speculative_native_mic_and_client_control_coverage() 
             peer_id: None,
             peer_name: None,
             peer_url: None,
+            uri: None,
         },
         ClientControlAction::PeerA2aControl {
             op: "add_a2a_peer".to_string(),
@@ -1388,6 +1410,7 @@ fn voice_call_pcm_barge_in_speculative_native_mic_and_client_control_coverage() 
             peer_id: None,
             peer_name: Some("p1".to_string()),
             peer_url: Some("http://127.0.0.1:1".to_string()),
+            uri: None,
         },
         ClientControlAction::PeerA2aControl {
             op: "probe_peer".to_string(),
@@ -1396,6 +1419,7 @@ fn voice_call_pcm_barge_in_speculative_native_mic_and_client_control_coverage() 
             peer_id: Some("p1".to_string()),
             peer_name: None,
             peer_url: None,
+            uri: None,
         },
         ClientControlAction::PeerA2aControl {
             op: "stop_a2a_server".to_string(),
@@ -1404,6 +1428,7 @@ fn voice_call_pcm_barge_in_speculative_native_mic_and_client_control_coverage() 
             peer_id: None,
             peer_name: None,
             peer_url: None,
+            uri: None,
         },
     ] {
         let _: Result<Value, String> = state.execute_client_control_action(action);

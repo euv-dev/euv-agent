@@ -534,6 +534,7 @@ fn slash_commands_and_client_control_actions_cover_state_transitions_determinist
         .execute_client_control_action(ClientControlAction::CreateThread {
             title: Some("Audit Thread".to_string()),
             initial_message: Some("Bootstrap note".to_string()),
+            execution_target: None,
         })
         .unwrap();
     let tid: String = created
@@ -638,11 +639,22 @@ fn slash_commands_and_client_control_actions_cover_state_transitions_determinist
             mode: PermissionMode::AutoSafe,
         })
         .unwrap();
-    let _: Value = state
+    let compact_out: Value = state
         .execute_client_control_action(ClientControlAction::CompactContext {
-            keep_recent_turns: Some(2),
+            keep_ratio_pct: Some(25),
         })
         .unwrap();
+    assert_eq!(
+        compact_out.get("keep_ratio_pct").and_then(Value::as_u64),
+        Some(25)
+    );
+    assert_eq!(
+        state
+            .get_user_preferences()
+            .get_untracked()
+            .get_auto_compact_keep_ratio_pct(),
+        25
+    );
     let _: Value = state
         .execute_client_control_action(ClientControlAction::VoiceStop)
         .unwrap();

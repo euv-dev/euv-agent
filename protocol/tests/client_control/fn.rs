@@ -27,10 +27,11 @@ fn parses_all_client_control_tool_calls_and_executes_bridge() {
         ),
         (
             TOOL_CLIENT_CREATE_THREAD,
-            r#"{"title":"Release Audit","initial_message":"Start audit"}"#,
+            r#"{"title":"Release Audit","initial_message":"Start audit","execution_target":"remote:pc-1"}"#,
             ClientControlAction::CreateThread {
                 title: Some("Release Audit".to_string()),
                 initial_message: Some("Start audit".to_string()),
+                execution_target: Some("remote:pc-1".to_string()),
             },
         ),
         (
@@ -145,9 +146,9 @@ fn parses_all_client_control_tool_calls_and_executes_bridge() {
         ),
         (
             TOOL_CLIENT_COMPACT_CONTEXT,
-            r#"{"keep_recent_turns":6}"#,
+            r#"{"keep_ratio_pct":25}"#,
             ClientControlAction::CompactContext {
-                keep_recent_turns: Some(6),
+                keep_ratio_pct: Some(25),
             },
         ),
         (
@@ -423,4 +424,224 @@ fn parses_client_upsert_model_generic_request_params_and_custom_headers() {
         r#"/api.example.com/v1","model_id":"m1","custom_headers":{"X-Bad":123}}"#
     );
     assert!(ClientControlAction::from_tool_call(TOOL_CLIENT_UPSERT_MODEL, bad_headers).is_err());
+}
+
+#[test]
+fn parses_compact_keep_ratio_clamping_snapshots_models_admin_and_extended_controls() {
+    let clamped_low: ClientControlAction =
+        ClientControlAction::from_tool_call(TOOL_CLIENT_COMPACT_CONTEXT, r#"{"keep_ratio_pct":2}"#)
+            .unwrap();
+    assert_eq!(
+        clamped_low,
+        ClientControlAction::CompactContext {
+            keep_ratio_pct: Some(MIN_AUTO_COMPACT_KEEP_RATIO_PCT),
+        }
+    );
+    let clamped_high: ClientControlAction = ClientControlAction::from_tool_call(
+        TOOL_CLIENT_COMPACT_CONTEXT,
+        r#"{"keep_ratio_pct":95}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        clamped_high,
+        ClientControlAction::CompactContext {
+            keep_ratio_pct: Some(MAX_AUTO_COMPACT_KEEP_RATIO_PCT),
+        }
+    );
+    assert!(
+        ClientControlAction::from_tool_call(
+            TOOL_CLIENT_COMPACT_CONTEXT,
+            r#"{"keep_ratio_pct":"bad"}"#
+        )
+        .is_err()
+    );
+    assert!(ClientControlAction::is_client_control_tool(
+        TOOL_CLIENT_SNAPSHOT
+    ));
+    let snap: ClientControlAction = ClientControlAction::from_tool_call(
+        TOOL_CLIENT_SNAPSHOT,
+        r#"{"op":"create","label":"pre-refactor","selector":"latest"}"#,
+    )
+    .unwrap();
+    assert_eq!(snap.tool_name(), TOOL_CLIENT_SNAPSHOT);
+    assert_eq!(
+        snap,
+        ClientControlAction::SnapshotControl {
+            op: "create".to_string(),
+            label: Some("pre-refactor".to_string()),
+            selector: Some("latest".to_string()),
+        }
+    );
+    assert!(ClientControlAction::from_tool_call(TOOL_CLIENT_SNAPSHOT, "{}").is_err());
+    assert!(ClientControlAction::is_client_control_tool(
+        TOOL_CLIENT_MODELS_ADMIN
+    ));
+    let models_admin: ClientControlAction = ClientControlAction::from_tool_call(
+        TOOL_CLIENT_MODELS_ADMIN,
+        r#"{"op":"fetch_models","profile_id":"openai-gpt5"}"#,
+    )
+    .unwrap();
+    assert_eq!(models_admin.tool_name(), TOOL_CLIENT_MODELS_ADMIN);
+    assert_eq!(
+        models_admin,
+        ClientControlAction::ModelsAdmin {
+            op: "fetch_models".to_string(),
+            profile_id: Some("openai-gpt5".to_string()),
+        }
+    );
+    assert!(ClientControlAction::from_tool_call(TOOL_CLIENT_MODELS_ADMIN, "{}").is_err());
+    let voice_install: ClientControlAction = ClientControlAction::from_tool_call(
+        TOOL_CLIENT_VOICE_CALL,
+        r#"{"op":"install_model","model_id":"local-whisper-tiny"}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        voice_install,
+        ClientControlAction::VoiceCallControl {
+            op: "install_model".to_string(),
+            thread_id: None,
+            audio_route: None,
+            endpointing_mode: None,
+            model_id: Some("local-whisper-tiny".to_string()),
+        }
+    );
+    let peer_pair: ClientControlAction = ClientControlAction::from_tool_call(
+        TOOL_CLIENT_PEER_A2A,
+        concat!(r#"{"op":"pair_uri","uri":"euv-pair:/"#, r#"/v1?id=pc-1"}"#),
+    )
+    .unwrap();
+    assert_eq!(
+        peer_pair,
+        ClientControlAction::PeerA2aControl {
+            op: "pair_uri".to_string(),
+            bind_addr: None,
+            token: None,
+            peer_id: None,
+            peer_name: None,
+            peer_url: None,
+            uri: Some(concat!("euv-pair:/", "/v1?id=pc-1").to_string()),
+        }
+    );
+    let session_attach: ClientControlAction = ClientControlAction::from_tool_call(
+        TOOL_CLIENT_SESSION_CONTROL,
+        r#"{"op":"attach_file","message_id":"msg-9","path":"/tmp/spec.md"}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        session_attach,
+        ClientControlAction::SessionControl {
+            op: "attach_file".to_string(),
+            thread_id: None,
+            max_subagents: None,
+            message_id: Some("msg-9".to_string()),
+            path: Some("/tmp/spec.md".to_string()),
+        }
+    );
+    let ext_skill: ClientControlAction = ClientControlAction::from_tool_call(
+        TOOL_CLIENT_EXTENSIONS,
+        concat!(
+            r#"{"op":"install_skill","id":"demo","scope":"workspace","url":"https:/"#,
+            r#"/example.com/SKILL.md","content":"---\nname: demo\n---\n"}"#
+        ),
+    )
+    .unwrap();
+    assert_eq!(
+        ext_skill,
+        ClientControlAction::ExtensionsControl {
+            op: "install_skill".to_string(),
+            id: Some("demo".to_string()),
+            scope: Some("workspace".to_string()),
+            url: Some(concat!("https:/", "/example.com/SKILL.md").to_string()),
+            content: Some("---\nname: demo\n---".to_string()),
+        }
+    );
+    let extended_prefs_json: &str = concat!(
+        r#"{"reduced_motion":true,"send_dispatch_mode":"interrupt","#,
+        r#""default_left_pane_open":false,"default_right_pane_open":true,"#,
+        r#""allowed_workspace_roots":["/tmp/a","/tmp/b"],"sandbox_require_os_isolation":true,"#,
+        r#""hot_update_url":"https:/"#,
+        r#"/updates.example.com/","hot_update_project":"custom-agent","hot_update_channel":"beta"}"#
+    );
+    let prefs_action: ClientControlAction =
+        ClientControlAction::from_tool_call(TOOL_CLIENT_UPDATE_PREFERENCES, extended_prefs_json)
+            .unwrap();
+    let ClientControlAction::UpdatePreferences(patch) = prefs_action else {
+        panic!("expected UpdatePreferences");
+    };
+    assert_eq!(patch.try_get_reduced_motion(), Some(true));
+    assert_eq!(
+        patch.try_get_send_dispatch_mode(),
+        Some(SendDispatchMode::Interrupt)
+    );
+    assert_eq!(patch.try_get_default_left_pane_open(), Some(false));
+    assert_eq!(patch.try_get_default_right_pane_open(), Some(true));
+    assert_eq!(
+        patch.try_get_allowed_workspace_roots(),
+        Some(["/tmp/a".to_string(), "/tmp/b".to_string()].as_slice())
+    );
+    assert_eq!(patch.try_get_sandbox_require_os_isolation(), Some(true));
+    assert_eq!(
+        patch.try_get_hot_update_url(),
+        Some(concat!("https:/", "/updates.example.com/"))
+    );
+    assert_eq!(patch.try_get_hot_update_project(), Some("custom-agent"));
+    assert_eq!(patch.try_get_hot_update_channel(), Some("beta"));
+    let applied: UserPreferences = patch.apply_to_preferences(&UserPreferences::default());
+    assert!(applied.get_reduced_motion());
+    assert_eq!(
+        applied.get_send_dispatch_mode(),
+        SendDispatchMode::Interrupt
+    );
+    assert!(!applied.get_default_left_pane_open());
+    assert!(applied.get_default_right_pane_open());
+    assert_eq!(
+        applied.get_allowed_workspace_roots(),
+        &vec!["/tmp/a".to_string(), "/tmp/b".to_string()]
+    );
+    assert!(applied.get_sandbox_require_os_isolation());
+    assert_eq!(
+        applied.get_hot_update_url(),
+        concat!("https:/", "/updates.example.com")
+    );
+    assert_eq!(applied.get_hot_update_project(), "custom-agent");
+    assert_eq!(applied.get_hot_update_channel(), "beta");
+    let clear_hot: ClientControlAction = ClientControlAction::from_tool_call(
+        TOOL_CLIENT_UPDATE_PREFERENCES,
+        r#"{"hot_update_url":"","send_dispatch_mode":"queue"}"#,
+    )
+    .unwrap();
+    let ClientControlAction::UpdatePreferences(clear_patch) = clear_hot else {
+        panic!("expected UpdatePreferences");
+    };
+    let cleared: UserPreferences = clear_patch.apply_to_preferences(&applied);
+    assert_eq!(cleared.get_hot_update_url(), "");
+    assert_eq!(cleared.get_send_dispatch_mode(), SendDispatchMode::Queue);
+    assert!(
+        ClientControlAction::from_tool_call(
+            TOOL_CLIENT_UPDATE_PREFERENCES,
+            r#"{"send_dispatch_mode":"bogus"}"#
+        )
+        .is_err()
+    );
+    assert!(
+        ClientControlAction::from_tool_call(
+            TOOL_CLIENT_UPDATE_PREFERENCES,
+            r#"{"hot_update_url":123}"#
+        )
+        .is_err()
+    );
+    assert!(
+        ClientControlAction::from_tool_call(
+            TOOL_CLIENT_UPDATE_PREFERENCES,
+            r#"{"hot_update_project":false}"#
+        )
+        .is_err()
+    );
+    assert!(
+        ClientControlAction::from_tool_call(
+            TOOL_CLIENT_UPDATE_PREFERENCES,
+            r#"{"hot_update_channel":[]}"#
+        )
+        .is_err()
+    );
 }

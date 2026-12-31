@@ -249,7 +249,7 @@ fn term_level_accent_color(level: LogLevel, pal: ThemePalette) -> Color {
     match level {
         LogLevel::Trace | LogLevel::Debug => pal.get_border(),
         LogLevel::Info => pal.get_primary(),
-        LogLevel::Warn | LogLevel::Error => tone_bg,
+        LogLevel::Warn | LogLevel::Error | LogLevel::Custom(_) => tone_bg,
     }
 }
 

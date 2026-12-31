@@ -228,15 +228,18 @@ pub(crate) fn finalize_task_run(
             SCHEDULER_STATUS_CANCELLED,
         ),
     };
-    let record: ScheduledTaskRunRecord = ScheduledTaskRunRecord::new(
+    let mut record: ScheduledTaskRunRecord = ScheduledTaskRunRecord::new(
         run_id.clone(),
         task_id.clone(),
         dispatch.started_at.clone(),
         finished_at,
         duration_ms,
         state,
-    )
-    .with_details(retry_attempt, preview, error_opt.clone());
+    );
+    let _: &mut ScheduledTaskRunRecord = record
+        .set_retry_attempt(retry_attempt)
+        .set_output_preview(preview)
+        .set_error(error_opt.clone());
     let mut guard: RwLockWriteGuard<'_, ScheduleEngineInner> = write_engine_inner(inner);
     if let Some(handles) = guard.active_runs.get_mut(task_id.as_str()) {
         handles.retain(|h: &ActiveRunHandle| h.run_id.as_str() != run_id.as_str());

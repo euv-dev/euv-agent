@@ -929,9 +929,6 @@ pub(crate) const CHAT_MSG_ACTION_HEIGHT_DESKTOP_PX: f32 = 26.0;
 /// Logical height in pixels for the per-message Read Aloud action pill on compact mobile viewports (`28px`).
 pub(crate) const CHAT_MSG_ACTION_HEIGHT_MOBILE_PX: f32 = 28.0;
 
-/// Horizontal message inset in logical pixels (`0.0` so chat bubbles, code blocks, and actions span the full available message area width without side indentation).
-pub(crate) const CHAT_MSG_AVATAR_GUTTER_PX: f32 = 0.0;
-
 /// Viewport width threshold in logical pixels below which chat bubbles tighten inner padding.
 pub(crate) const CHAT_MSG_ULTRA_NARROW_VIEWPORT_PX: f32 = 360.0;
 

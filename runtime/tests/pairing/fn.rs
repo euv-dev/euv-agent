@@ -143,7 +143,7 @@ fn paired_pcs_store_atomic_persistence_and_local_helpers_work() {
         "euv-agent".to_string(),
         "gpt-5.4".to_string(),
     );
-    let now: u64 = QrCodeMatrix::current_epoch_secs();
+    let now: u64 = AgentRuntimeEngine::current_epoch_secs();
     let _: &mut PairedPcProfile = peer.set_paired_at_epoch_secs(now);
     let _: &mut PairedPcProfile = peer.set_last_seen_epoch_secs(now);
     let _: &mut PairedPcProfile = peer.set_online(true);

@@ -1467,6 +1467,9 @@ pub struct AgentClientState {
     /// Latest human-readable distributed signaling status or diagnostic message.
     #[get(type(copy))]
     pub(crate) signal_status_notice: Signal<String>,
+    /// Latest decoded distributed signaling server `/health` response updated asynchronously.
+    #[get(type(copy))]
+    pub(crate) signal_last_health: Signal<Option<SignalHealthResponse>>,
     /// Active distributed signaling network identifier (`net-...`).
     #[get(type(copy))]
     pub(crate) signal_network_id: Signal<String>,

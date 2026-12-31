@@ -52,6 +52,33 @@ pub struct ClientPreferencesPatch {
     /// Optional Chat timeline output display level (`ai_only`, `tool_calls`, or `full_process`).
     #[get(skip)]
     pub(crate) output_level: Option<ChatOutputLevel>,
+    /// Optional reduced-motion accessibility preference.
+    #[get(skip)]
+    pub(crate) reduced_motion: Option<bool>,
+    /// Optional prompt dispatch mode while streaming (`queue` or `interrupt`).
+    #[get(skip)]
+    pub(crate) send_dispatch_mode: Option<SendDispatchMode>,
+    /// Optional desktop left sidebar default open state.
+    #[get(skip)]
+    pub(crate) default_left_pane_open: Option<bool>,
+    /// Optional desktop/tablet right Code Explorer default open state.
+    #[get(skip)]
+    pub(crate) default_right_pane_open: Option<bool>,
+    /// Optional explicit allowlist of canonical parent directories permitted as workspace roots.
+    #[get(skip)]
+    pub(crate) allowed_workspace_roots: Option<Vec<String>>,
+    /// Optional fail-closed OS sandbox isolation requirement flag.
+    #[get(skip)]
+    pub(crate) sandbox_require_os_isolation: Option<bool>,
+    /// Optional configured CLI hot-update server base URL.
+    #[get(skip)]
+    pub(crate) hot_update_url: Option<String>,
+    /// Optional configured CLI hot-update project identifier.
+    #[get(skip)]
+    pub(crate) hot_update_project: Option<String>,
+    /// Optional configured CLI hot-update release channel name.
+    #[get(skip)]
+    pub(crate) hot_update_channel: Option<String>,
 }
 
 /// Partial update payload applied to persisted [`VoiceConfig`] via `client_voice_config`.

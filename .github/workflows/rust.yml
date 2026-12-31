@@ -725,7 +725,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python3 -m pip install --user --break-system-packages cargo-zigbuild || python3 -m pip install --user cargo-zigbuild
+          for i in 1 2 3; do
+            if python3 -m pip install --user --break-system-packages cargo-zigbuild || python3 -m pip install --user cargo-zigbuild; then
+              break
+            fi
+            [ "$i" -lt 3 ] && sleep "$((i * 5))"
+          done
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           "$HOME/.local/bin/cargo-zigbuild" --version
 
@@ -1047,7 +1052,7 @@ jobs:
             "ios-arm64:aarch64-apple-ios:true" \
             "ios-sim-x86_64:x86_64-apple-ios:false"; do
             IFS=':' read -r LABEL TARGET CLEAN <<< "${entry}"
-            STAGE_DIR="dist/ios-${LABEL}"
+            STAGE_DIR="dist/${LABEL}"
             ASSET_NAME="EuvAgent-${VERSION}-${LABEL}.tar.gz"
             cargo build --release --target "${TARGET}" -p euv-agent-app --lib
             mkdir -p "${STAGE_DIR}" dist/release-assets

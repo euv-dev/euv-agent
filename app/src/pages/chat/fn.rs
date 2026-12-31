@@ -16,22 +16,6 @@ fn current_scene_root_width(tree: &SceneTree) -> f32 {
         .unwrap_or(0.0)
 }
 
-/// Computes symmetric `(left_gutter, right_gutter)` horizontal insets (`0.0, 0.0`) so chat message bubbles, code blocks, and action bars utilize the full available width without side indentation.
-///
-/// # Arguments
-///
-/// - `f32` - Active scene root width in logical pixels (retained for responsive signature stability).
-/// - `bool` - `true` for right-aligned user messages, `false` for left-aligned assistant/system messages.
-///
-/// # Returns
-///
-/// - `(f32, f32)` - Zero horizontal `(left_gutter, right_gutter)` padding values in logical pixels.
-#[must_use]
-fn chat_message_horizontal_gutters(root_w: f32, is_user: bool) -> (f32, f32) {
-    let _: (f32, bool) = (root_w, is_user);
-    (CHAT_MSG_AVATAR_GUTTER_PX, CHAT_MSG_AVATAR_GUTTER_PX)
-}
-
 /// Enables interactive text selection and copy across a mounted chat message bubble and any embedded `EuvCodeBlock` code bodies while keeping headers, buttons, and line-number gutters non-selectable, reusing caller-owned scratch vectors to avoid per-node allocations.
 ///
 /// # Arguments
@@ -236,14 +220,12 @@ fn align_chat_message_bubble_with_author(msg_root: NodeId, role: ChatRole) {
         return;
     };
     let is_ultra_narrow: bool = root_w > 0.0 && root_w < CHAT_MSG_ULTRA_NARROW_VIEWPORT_PX;
-    let (left_gutter, right_gutter): (f32, f32) = chat_message_horizontal_gutters(root_w, is_user);
     let host_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Width::Max(Length::Percent(100.0))
         Width::Min(Length::Number(0.0))
         Flex::Direction(FlexDirection::Column)
         Flex::AlignItems(if is_user { AlignItems::End } else { AlignItems::Start })
-        Space::Padding(Edges::new(0.0, right_gutter, 0.0, left_gutter))
         Flex::Shrink(FlexFactor::None)
         Paint::Background(COLOR_TRANSPARENT)
     };
@@ -758,74 +740,6 @@ pub(crate) fn chat_scroll_can_advance_down_with_threshold(
         CHAT_UNREAD_PILL_THRESHOLD_PX
     };
     max_scroll_y > margin && (max_scroll_y - scroll_y).max(0.0) > margin
-}
-
-/// Returns `true` when any node in `roots` contains a currently visible fullscreen `NodeKind::Portal` (`z_index >= Z_INDEX_FULLSCREEN`).
-///
-/// # Arguments
-///
-/// - `&SceneTree` - Active retained scene tree.
-/// - `&[NodeId]` - Candidate ancestor subtree root handles.
-///
-/// # Returns
-///
-/// - `bool` - `true` when at least one active visible fullscreen portal is nested beneath `roots`.
-#[must_use]
-fn tree_has_visible_fullscreen_portal_in_subtrees(tree: &SceneTree, roots: &[NodeId]) -> bool {
-    if roots.is_empty() {
-        return false;
-    }
-    for &portal_id in tree.portal_nodes().iter() {
-        let Some(pnode) = tree.get_node(portal_id) else {
-            continue;
-        };
-        let pstyle: &Style = pnode.style_ref();
-        if pstyle.get_layout().get_display() == Display::None
-            || pstyle.get_paint().get_opacity() <= 0.0
-            || pstyle.get_layout().get_z_index() < Z_INDEX_FULLSCREEN
-            || !tree.has_children(portal_id)
-        {
-            continue;
-        }
-        let mut cursor: Option<NodeId> = Some(portal_id);
-        while let Some(cur_id) = cursor {
-            if roots.contains(&cur_id) {
-                return true;
-            }
-            cursor = tree.get_node(cur_id).and_then(SceneNode::parent_id);
-        }
-    }
-    false
-}
-
-/// Reparents any outgoing child of `host` that currently owns an active visible fullscreen portal into `parking_host` so `replace_children_safe` or hiding `host` never closes the user's fullscreen viewer.
-///
-/// # Arguments
-///
-/// - `&SceneHandle` - Active scene handle.
-/// - `NodeId` - Source container whose children are about to be replaced or hidden.
-/// - `NodeId` - Always-visible zero-size parking container retaining live fullscreen owners until dismissed.
-/// - `&[NodeId]` - Replacement children that will remain mounted under `host`.
-fn park_fullscreen_subtrees_from_host(
-    scene: &SceneHandle,
-    host: NodeId,
-    parking_host: NodeId,
-    keep_children: &[NodeId],
-) {
-    scene.with_write(
-        |tree: &mut SceneTree| {
-            let outgoing: Vec<NodeId> = tree
-                .children_iter(host)
-                .filter(|cid: &NodeId| !keep_children.contains(cid))
-                .collect();
-            for child_id in outgoing.into_iter() {
-                if tree_has_visible_fullscreen_portal_in_subtrees(tree, &[child_id]) {
-                    tree.append_child(parking_host, child_id);
-                }
-            }
-        },
-        (),
-    );
 }
 
 /// Schedules a coalesced post-layout check to sync measured top chrome heights and clear stale jump-to-latest state.
@@ -1516,7 +1430,11 @@ fn extract_call_record_outcome_preview(record: &AgentCallRecord) -> Option<Strin
     if raw_line.is_empty() {
         return None;
     }
-    let clipped: String = truncate_topology_text(&raw_line, CHAT_CALL_OUTCOME_PREVIEW_MAX_CHARS);
+    let clipped: String =
+        collapse_single_line_summary(&raw_line, CHAT_CALL_OUTCOME_PREVIEW_MAX_CHARS);
+    if clipped.is_empty() {
+        return None;
+    }
     let prefix: &str = if record.get_status() == AgentCallStatus::Failed {
         CHAT_CALL_OUTCOME_ERR_PREFIX
     } else {
@@ -4647,7 +4565,7 @@ fn mount_call_record_branch(
         Text::Weight(FontWeight::SemiBold)
         Text::Color(pal.get_foreground())
         Flex::Grow(if has_detail { FlexFactor::None } else { FlexFactor::One })
-        Flex::Shrink(if has_detail { FlexFactor::None } else { FlexFactor::One })
+        Flex::Shrink(if has_detail { FlexFactor::Number(0.001) } else { FlexFactor::One })
         Width::Min(Length::Number(0.0))
         Layout::Overflow(Overflow::Hidden)
         Text::Overflow(TextOverflow::Ellipsis)
@@ -4658,7 +4576,7 @@ fn mount_call_record_branch(
         Text::Size(Length::Number(11.5))
         Text::Color(pal.get_muted_foreground())
         Flex::Grow(FlexFactor::One)
-        Flex::Shrink(FlexFactor::One)
+        Flex::Shrink(FlexFactor::Number(10.0))
         Width::Min(Length::Number(0.0))
         Layout::Overflow(Overflow::Hidden)
         Text::Overflow(TextOverflow::Ellipsis)
@@ -4833,7 +4751,7 @@ fn mount_call_record_branch(
             &owned_record.display_target(),
             CHAT_CALL_HEADER_DETAIL_MAX_CHARS,
         );
-        let meta_caption: String = if owned_record.get_timestamp().trim().is_empty() {
+        let raw_meta_caption: String = if owned_record.get_timestamp().trim().is_empty() {
             format!(
                 "{cat_display}{CHAT_CALL_TARGET_SEP}{}{CHAT_CALL_TARGET_SEP}{compact_target}",
                 owned_record.get_source_label()
@@ -4845,6 +4763,10 @@ fn mount_call_record_branch(
                 owned_record.get_timestamp()
             )
         };
+        let meta_caption: String = collapse_single_line_summary(
+            &raw_meta_caption,
+            CHAT_CALL_HEADER_DETAIL_MAX_CHARS.saturating_mul(2),
+        );
         let meta_style: Style = style! {
             Width::Size(Length::Percent(100.0))
             Width::Min(Length::Number(0.0))
@@ -5864,11 +5786,6 @@ fn mount_chat_message_action_bar(
     } else {
         None
     };
-    let bar_root_w: f32 = Context::current()
-        .get_scene()
-        .with_read(current_scene_root_width, 0.0);
-    let (bar_left_gutter, bar_right_gutter): (f32, f32) =
-        chat_message_horizontal_gutters(bar_root_w, is_user);
     let init_bar_opacity: Opacity = if init_active {
         Opacity::Opaque
     } else {
@@ -5886,7 +5803,6 @@ fn mount_chat_message_action_bar(
         Flex::AlignItems(AlignItems::Center)
         Flex::JustifyContent(if is_user { JustifyContent::End } else { JustifyContent::Start })
         Space::Gap(Length::Number(4.0))
-        Space::Padding(Edges::new(0.0, bar_right_gutter, 0.0, bar_left_gutter))
         Flex::Shrink(FlexFactor::None)
         Paint::Opacity(init_bar_opacity)
         Interact::PointerEvents(init_bar_pe)
@@ -6442,7 +6358,6 @@ pub(crate) fn split_streaming_markdown_and_openui_cached(
 /// # Arguments
 ///
 /// - `Signal<String>` - Raw streaming Markdown text signal.
-/// - `bool` - `true` when the host is mounted directly below an `EuvChatMessage` and needs avatar-column horizontal gutters.
 /// - `&AgentClientState` - Shared reactive client state.
 /// - `ThemeTokens` - Active live design tokens.
 ///
@@ -6452,7 +6367,6 @@ pub(crate) fn split_streaming_markdown_and_openui_cached(
 #[must_use]
 fn mount_streaming_openui_host(
     raw_sig: Signal<String>,
-    apply_avatar_gutter: bool,
     state: &AgentClientState,
     tokens: ThemeTokens,
 ) -> (Signal<String>, NodeId) {
@@ -6462,21 +6376,10 @@ fn mount_streaming_openui_host(
     let init_has_blocks: bool = !init_blocks.is_empty();
     let prose_sig: Signal<String> = Signal::new(init_prose);
     let blocks_sig: Signal<Vec<DynamicUiBlock>> = Signal::new(init_blocks);
-    let host_pad: Edges = if apply_avatar_gutter {
-        let root_w: f32 = Context::current()
-            .get_scene()
-            .with_read(current_scene_root_width, 0.0);
-        let (left_gutter, right_gutter): (f32, f32) =
-            chat_message_horizontal_gutters(root_w, false);
-        Edges::new(0.0, right_gutter, 0.0, left_gutter)
-    } else {
-        Edges::default()
-    };
     let host_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Column)
         Space::Gap(Length::Number(SPACE_SM))
-        Space::Padding(host_pad)
         Flex::Shrink(FlexFactor::None)
         if init_has_blocks { Layout::Display(Display::Flex) } else { Layout::Display(Display::None) }
     };
@@ -6592,7 +6495,7 @@ fn mount_timeline_continuation_bubble_reactive(
     let geo: ThemeGeometry = tokens.get_geometry();
     let card_surf: SurfaceColors = pal.surface(SurfaceRole::Card);
     let (prose_sig, openui_host): (Signal<String>, NodeId) =
-        mount_streaming_openui_host(content_sig, false, state, tokens);
+        mount_streaming_openui_host(content_sig, state, tokens);
     let st_copy: AgentClientState = state.clone();
     let md_node: NodeId = view! {
         EuvStreamingMarkdown {
@@ -6610,7 +6513,6 @@ fn mount_timeline_continuation_bubble_reactive(
         .get_scene()
         .with_read(current_scene_root_width, 0.0);
     let is_ultra_narrow: bool = root_w > 0.0 && root_w < CHAT_MSG_ULTRA_NARROW_VIEWPORT_PX;
-    let (left_gutter, right_gutter): (f32, f32) = chat_message_horizontal_gutters(root_w, false);
     let bubble_pad: Edges = if is_ultra_narrow {
         Edges::new(10.0, 10.0, 10.0, 10.0)
     } else {
@@ -6637,7 +6539,6 @@ fn mount_timeline_continuation_bubble_reactive(
         Flex::Direction(FlexDirection::Column)
         Flex::AlignItems(AlignItems::Start)
         Space::Gap(Length::Number(SPACE_SM))
-        Space::Padding(Edges::new(0.0, right_gutter, 0.0, left_gutter))
         Flex::Shrink(FlexFactor::None)
         Paint::Background(COLOR_TRANSPARENT)
     };
@@ -12360,7 +12261,6 @@ pub(crate) fn render_chat_panel(
                                         let (prose_sig, openui_host): (Signal<String>, NodeId) =
                                             mount_streaming_openui_host(
                                                 seg_content_sig,
-                                                true,
                                                 &st_live_copy,
                                                 live_tok,
                                             );
@@ -14870,7 +14770,7 @@ pub(crate) fn render_chat_panel(
         Flex::Shrink(FlexFactor::None)
     };
     let init_stream_right_pad: f32 = if is_compact {
-        init_lane_pad
+        init_lane_pad.max(COMPACT_SCROLLBAR_GUTTER_PX)
     } else {
         init_lane_pad.max(DESKTOP_SCROLLBAR_GUTTER_PX)
     };
@@ -16224,7 +16124,7 @@ pub(crate) fn render_chat_panel(
                 safe.get_bottom().max(0.0),
             );
             let next_right_pad: f32 = if is_compact {
-                lane_pad
+                lane_pad.max(COMPACT_SCROLLBAR_GUTTER_PX)
             } else {
                 lane_pad.max(DESKTOP_SCROLLBAR_GUTTER_PX)
             };
@@ -16916,14 +16816,20 @@ fn animate_top_inspector_popover(
             tree.mark_dirty(inspector_popover_host, dirty_all);
         }
         let pop_in: NodeTransition = {
-            let mut item_val: NodeTransition =
-                NodeTransition::for_node(inspector_popover_host).with_duration(MOTION_POPOVER_SECS);
-            let _: &mut NodeTransition = item_val.set_easing(MOTION_EASE_ENTER);
+            let mut item_val: NodeTransition = NodeTransition::for_node(inspector_popover_host);
+            let _: &mut NodeTransition = item_val
+                .set_duration(MOTION_POPOVER_SECS)
+                .set_easing(MOTION_EASE_ENTER)
+                .set_from_opacity(start_op)
+                .set_to_opacity(1.0)
+                .set_from_tx(start_tx)
+                .set_to_tx(0.0)
+                .set_from_ty(start_ty)
+                .set_to_ty(0.0)
+                .set_from_scale(start_sc)
+                .set_to_scale(1.0);
             item_val
-        }
-        .with_opacity(start_op, 1.0)
-        .with_offset(Point::new(start_tx, start_ty), Point::new(0.0, 0.0))
-        .with_scale(start_sc, 1.0);
+        };
         tree.start_transition(pop_in);
     } else {
         let was_open: bool = tree
@@ -16976,16 +16882,19 @@ fn animate_top_inspector_popover(
             tree.mark_dirty(inspector_popover_host, DIRTY_PAINT);
         }
         let pop_out: NodeTransition = {
-            let mut item_val: NodeTransition =
-                NodeTransition::for_node(inspector_popover_host).with_duration(MOTION_POPOVER_SECS);
-            let _: &mut NodeTransition = item_val.set_easing(MOTION_EASE_EXIT);
-            item_val = item_val.with_opacity(cur_op, 0.0);
-            item_val = item_val.with_offset(
-                Point::new(cur_tx, cur_ty),
-                Point::new(0.0, MOTION_POPOVER_OFFSET_Y_PX),
-            );
-            item_val = item_val.with_scale(cur_sc, MOTION_POPOVER_FROM_SCALE);
-            let _: &mut NodeTransition = item_val.set_hide_on_complete(true);
+            let mut item_val: NodeTransition = NodeTransition::for_node(inspector_popover_host);
+            let _: &mut NodeTransition = item_val
+                .set_duration(MOTION_POPOVER_SECS)
+                .set_easing(MOTION_EASE_EXIT)
+                .set_from_opacity(cur_op)
+                .set_to_opacity(0.0)
+                .set_from_tx(cur_tx)
+                .set_to_tx(0.0)
+                .set_from_ty(cur_ty)
+                .set_to_ty(MOTION_POPOVER_OFFSET_Y_PX)
+                .set_from_scale(cur_sc)
+                .set_to_scale(MOTION_POPOVER_FROM_SCALE)
+                .set_hide_on_complete(true);
             item_val
         };
         tree.start_transition(pop_out);

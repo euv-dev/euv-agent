@@ -349,16 +349,6 @@ impl LiveVisionFrame {
         capture_live_screen_frame()
     }
 
-    /// Returns the current Unix epoch timestamp in seconds (or `0` on WebAssembly).
-    ///
-    /// # Returns
-    ///
-    /// - `u64` - Whole seconds elapsed since the Unix epoch.
-    #[must_use]
-    pub fn current_epoch_secs() -> u64 {
-        current_vision_epoch_secs()
-    }
-
     /// Decodes an RFC 4648 base64 string (ignoring ASCII whitespace and optional `data:...;base64,` prefix) into raw bytes.
     ///
     /// # Arguments

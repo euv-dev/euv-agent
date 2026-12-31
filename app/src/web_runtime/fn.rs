@@ -4593,7 +4593,7 @@ pub(crate) fn web_signal_send_message(msg: &SignalClientMessage) -> Result<(), S
 ///
 /// - `AgentClientState` - Reactive client state receiving decoded `SignalServerMessage` frames.
 /// - `&str` - Resolved `ws://` or `wss://` signaling WebSocket endpoint URL.
-/// - `SignalClientMessage` - Initial handshake message (`CreateNetwork`, `JoinNetwork`, or `ReconnectNode`).
+/// - `SignalClientMessage` - Initial handshake message (`CreateNetwork`, `JoinNetwork`, or `Auth`).
 ///
 /// # Returns
 ///
@@ -4694,4 +4694,36 @@ pub(crate) fn web_signal_connect_and_send(
         }
     });
     Ok(())
+}
+
+/// Probes a distributed signaling server's `/api/signal/v1/health` endpoint asynchronously over browser `fetch()` without blocking the UI thread.
+///
+/// # Arguments
+///
+/// - `AgentClientState` - Reactive client state updated with the decoded health snapshot or diagnostic.
+/// - `String` - Normalized signaling server base URL (`http://` or `https://`).
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) fn web_signal_probe_health_async(state: AgentClientState, server_url: String) {
+    spawn_local(async move {
+        let url: String = format!(
+            "{}{SIGNAL_HEALTH_HTTP_PATH}",
+            server_url.trim_end_matches('/')
+        );
+        let outcome: Result<SignalHealthResponse, String> =
+            match web_fetch_response(WEB_HTTP_GET, &url, &[], None, None).await {
+                Ok(resp) => {
+                    let status: u16 = resp.status();
+                    let body: String = web_response_text(&resp).await.unwrap_or_default();
+                    if !(200..300).contains(&status) {
+                        Err(format!("HTTP {status} from `{url}`: {body}"))
+                    } else {
+                        from_str::<SignalHealthResponse>(&body).map_err(|err: Error| {
+                            format!("invalid health JSON from `{url}`: {err}")
+                        })
+                    }
+                }
+                Err(err_msg) => Err(err_msg),
+            };
+        state.apply_signal_health_probe_result(&server_url, outcome);
+    });
 }

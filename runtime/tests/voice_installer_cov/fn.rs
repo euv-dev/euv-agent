@@ -295,6 +295,43 @@ fn voice_default_paths_and_save_config_error_branches() {
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
+fn voice_engine_delete_model_removes_nested_and_flat_artifacts_and_validates_id() {
+    let dir: PathBuf = make_temp_dir("voice-delete-model-cov");
+    let handle: VoiceEngineHandle = VoiceEngineHandle::new(VoiceConfig::default(), dir.clone());
+    assert!(handle.delete_model("unknown-model-id").is_err());
+    assert!(!handle.delete_model(VOICE_MODEL_ID_WHISPER_TINY).unwrap());
+    let spec: BuiltInVoiceModelSpec = find_voice_model_spec(VOICE_MODEL_ID_WHISPER_TINY).unwrap();
+    let nested_dir: PathBuf = dir.join(spec.get_id().as_str());
+    fs::create_dir_all(&nested_dir).unwrap();
+    fs::write(nested_dir.join(spec.get_filename().as_str()), b"weights").unwrap();
+    fs::write(dir.join(spec.get_filename().as_str()), b"flat").unwrap();
+    handle.refresh_runners();
+    assert!(
+        handle
+            .status()
+            .get_installed_model_ids()
+            .iter()
+            .any(|id: &String| id == VOICE_MODEL_ID_WHISPER_TINY)
+    );
+    assert!(handle.delete_model(VOICE_MODEL_ID_WHISPER_TINY).unwrap());
+    assert!(!nested_dir.exists());
+    assert!(!dir.join(spec.get_filename().as_str()).exists());
+    assert!(
+        !handle
+            .status()
+            .get_installed_model_ids()
+            .iter()
+            .any(|id: &String| id == VOICE_MODEL_ID_WHISPER_TINY)
+    );
+    let file_artifact: PathBuf = dir.join(spec.get_id().as_str());
+    fs::write(&file_artifact, b"stray-file").unwrap();
+    assert!(handle.delete_model(VOICE_MODEL_ID_WHISPER_TINY).unwrap());
+    assert!(!file_artifact.exists());
+    let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
 fn voice_prepare_spoken_text_and_cjk_edge_cases() {
     assert!(text_contains_cjk("\u{3400}"));
     assert!(text_contains_cjk("\u{4E2D}"));

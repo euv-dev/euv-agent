@@ -2019,6 +2019,8 @@ fn computer_use_permission_helpers_app_matching_and_lock_free_dispatch_work() {
     assert_eq!(normalize_cu_role_name("AXButton"), "AXButton");
     assert_eq!(normalize_cu_role_name("scroll_bar"), "scroll_bar");
     assert_eq!(normalize_cu_role_name(""), "");
+    assert_eq!(normalize_cu_role_name("你Button"), "你_button");
+    assert_eq!(normalize_cu_role_name("😀TextField"), "😀_text_field");
     assert_eq!(build_cu_selector("Button", ""), "button");
     assert!(ComputerUsePlugin::is_computer_use_tool(
         TOOL_COMPUTER_USE_LIST_APPS

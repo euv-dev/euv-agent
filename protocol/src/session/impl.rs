@@ -121,7 +121,7 @@ impl ScheduledTaskRunState {
     }
 }
 
-/// Safe non-panicking accessors and builder helpers for [`ScheduledTaskRunRecord`].
+/// Safe non-panicking accessors for [`ScheduledTaskRunRecord`].
 impl ScheduledTaskRunRecord {
     /// Returns the optional error diagnostic message without panicking when absent.
     ///
@@ -132,31 +132,6 @@ impl ScheduledTaskRunRecord {
     pub fn error_ref(&self) -> Option<&str> {
         let Self { error, .. } = self;
         error.as_deref()
-    }
-
-    /// Attaches retry metadata, output preview, and optional error diagnostics to this run record.
-    ///
-    /// # Arguments
-    ///
-    /// - `u32` - Zero-based retry attempt index.
-    /// - `String` - Human-readable run output preview.
-    /// - `Option<String>` - Optional error diagnostic message.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Enriched run record.
-    #[must_use]
-    pub fn with_details(
-        mut self,
-        retry_attempt: u32,
-        output_preview: String,
-        error: Option<String>,
-    ) -> Self {
-        let _: &mut Self = self
-            .set_retry_attempt(retry_attempt)
-            .set_output_preview(output_preview)
-            .set_error(error);
-        self
     }
 }
 
@@ -214,34 +189,6 @@ impl ScheduledAgentTask {
             ..
         } = self;
         dedicated_thread_id.as_deref()
-    }
-
-    /// Applies clamped long-running execution policy settings to this task in a fluent builder style.
-    ///
-    /// # Arguments
-    ///
-    /// - `u64` - Requested wall-clock timeout in seconds (clamped to `10..=86400`).
-    /// - `u32` - Requested maximum retries (clamped to `0..=5`).
-    /// - `u64` - Requested base retry backoff in seconds (clamped to `5..=3600`).
-    /// - `ScheduleOverlapPolicy` - Overlap policy for overlapping ticks.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated scheduled task with clamped long-running policy fields.
-    #[must_use]
-    pub fn with_long_run_policy(
-        mut self,
-        timeout_secs: u64,
-        max_retries: u32,
-        retry_backoff_secs: u64,
-        overlap_policy: ScheduleOverlapPolicy,
-    ) -> Self {
-        let _: &mut Self = self
-            .set_timeout_secs(clamp_schedule_timeout_secs(timeout_secs))
-            .set_max_retries(clamp_schedule_max_retries(max_retries))
-            .set_retry_backoff_secs(clamp_schedule_retry_backoff_secs(retry_backoff_secs))
-            .set_overlap_policy(overlap_policy);
-        self
     }
 
     /// Appends a completed [`ScheduledTaskRunRecord`] while maintaining the 10-entry ring buffer cap and `last_duration_ms`.

@@ -1031,7 +1031,7 @@ pub(crate) fn build_paired_pc_profile_from_claim(
     payload: &PeerPairingPayload,
     claim: &RemotePairClaimResponse,
 ) -> PairedPcProfile {
-    let now_secs: u64 = QrCodeMatrix::current_epoch_secs();
+    let now_secs: u64 = current_epoch_secs();
     let resolved_id: String = if !claim.get_device_id().trim().is_empty() {
         claim.get_device_id().trim().to_string()
     } else if !payload.get_device_id().trim().is_empty() {
@@ -5012,4 +5012,75 @@ pub(crate) fn save_paired_pcs_to_kv(
         .map_err(|err: Error| format!("serialize guest paired PCs failed: {err}"))?;
     let _: bool = kv.set(GUEST_KV_KEY_PAIRED_PCS, &json_text);
     Ok(())
+}
+
+/// Returns `true` when any active visible fullscreen overlay portal lives inside any subtree rooted at `roots`.
+///
+/// # Arguments
+///
+/// - `&SceneTree` - Retained scene tree containing active portal nodes.
+/// - `&[NodeId]` - Candidate subtree root node handles to check.
+///
+/// # Returns
+///
+/// - `bool` - `true` when at least one active visible fullscreen portal is nested beneath `roots`.
+#[must_use]
+pub(crate) fn tree_has_visible_fullscreen_portal_in_subtrees(
+    tree: &SceneTree,
+    roots: &[NodeId],
+) -> bool {
+    if roots.is_empty() {
+        return false;
+    }
+    for &portal_id in tree.portal_nodes().iter() {
+        let Some(pnode) = tree.get_node(portal_id) else {
+            continue;
+        };
+        let pstyle: &Style = pnode.style_ref();
+        if pstyle.get_layout().get_display() == Display::None
+            || pstyle.get_paint().get_opacity() <= 0.0
+            || pstyle.get_layout().get_z_index() < Z_INDEX_FULLSCREEN
+            || !tree.has_children(portal_id)
+        {
+            continue;
+        }
+        let mut cursor: Option<NodeId> = Some(portal_id);
+        while let Some(cur_id) = cursor {
+            if roots.contains(&cur_id) {
+                return true;
+            }
+            cursor = tree.get_node(cur_id).and_then(SceneNode::parent_id);
+        }
+    }
+    false
+}
+
+/// Reparents any outgoing child of `host` that currently owns an active visible fullscreen portal into `parking_host` so `replace_children_safe` or hiding `host` never closes the user's fullscreen viewer.
+///
+/// # Arguments
+///
+/// - `&SceneHandle` - Active scene handle.
+/// - `NodeId` - Source container whose children are about to be replaced or hidden.
+/// - `NodeId` - Always-visible zero-size parking container retaining live fullscreen owners until dismissed.
+/// - `&[NodeId]` - Replacement children that will remain mounted under `host`.
+pub(crate) fn park_fullscreen_subtrees_from_host(
+    scene: &SceneHandle,
+    host: NodeId,
+    parking_host: NodeId,
+    keep_children: &[NodeId],
+) {
+    scene.with_write(
+        |tree: &mut SceneTree| {
+            let outgoing: Vec<NodeId> = tree
+                .children_iter(host)
+                .filter(|cid: &NodeId| !keep_children.contains(cid))
+                .collect();
+            for child_id in outgoing.into_iter() {
+                if tree_has_visible_fullscreen_portal_in_subtrees(tree, &[child_id]) {
+                    tree.append_child(parking_host, child_id);
+                }
+            }
+        },
+        (),
+    );
 }

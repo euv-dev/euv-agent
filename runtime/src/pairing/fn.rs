@@ -795,31 +795,6 @@ pub(crate) fn build_local_pairing_payload(
     )
 }
 
-/// Returns the current Unix epoch timestamp in seconds (`0` on WebAssembly).
-///
-/// # Returns
-///
-/// - `u64` - Whole seconds elapsed since `UNIX_EPOCH`.
-#[cfg(not(target_arch = "wasm32"))]
-#[must_use]
-pub(crate) fn current_pairing_epoch_secs() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|dur: Duration| dur.as_secs())
-        .unwrap_or(0)
-}
-
-/// Returns `0` on WebAssembly where `SystemTime::now` is unavailable.
-///
-/// # Returns
-///
-/// - `u64` - Always `0` on WebAssembly.
-#[cfg(target_arch = "wasm32")]
-#[must_use]
-pub(crate) fn current_pairing_epoch_secs() -> u64 {
-    0
-}
-
 /// Loads persisted paired PC profiles from `path`, returning an empty store when absent or unreadable.
 ///
 /// # Arguments

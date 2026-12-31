@@ -300,3 +300,5 @@ pub(crate) const PROFILE_FIELD_CONTEXT_WINDOW: &str = "context_window";
 pub(crate) const PROFILE_FIELD_REQUEST_PARAMS: &str = "request_params";
 pub(crate) const PROFILE_FIELD_CUSTOM_HEADERS: &str = "custom_headers";
 pub(crate) const PROFILE_FIELD_PRICING: &str = "pricing";
+pub(crate) const OPENAI_API_HOST_MARKER: &str = "api.openai.com";
+pub(crate) const OPENAI_COMPLETION_TOKENS_MODEL_PREFIXES: [&str; 4] = ["gpt-5", "o1", "o3", "o4"];

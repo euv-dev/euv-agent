@@ -5595,74 +5595,6 @@ pub(crate) fn mount_center_stage(
     stage_node
 }
 
-/// Returns `true` when any node in `roots` contains a currently visible fullscreen `NodeKind::Portal` (`z_index >= Z_INDEX_FULLSCREEN`).
-///
-/// # Arguments
-///
-/// - `&SceneTree` - Active retained scene tree.
-/// - `&[NodeId]` - Candidate ancestor subtree root handles.
-///
-/// # Returns
-///
-/// - `bool` - `true` when at least one active visible fullscreen portal is nested beneath `roots`.
-#[must_use]
-fn shell_subtrees_have_visible_fullscreen_portal(tree: &SceneTree, roots: &[NodeId]) -> bool {
-    if roots.is_empty() {
-        return false;
-    }
-    for &portal_id in tree.portal_nodes().iter() {
-        let Some(pnode) = tree.get_node(portal_id) else {
-            continue;
-        };
-        let pstyle: &Style = pnode.style_ref();
-        if pstyle.get_layout().get_display() == Display::None
-            || pstyle.get_paint().get_opacity() <= 0.0
-            || pstyle.get_layout().get_z_index() < Z_INDEX_FULLSCREEN
-            || !tree.has_children(portal_id)
-        {
-            continue;
-        }
-        let mut cursor: Option<NodeId> = Some(portal_id);
-        while let Some(cur_id) = cursor {
-            if roots.contains(&cur_id) {
-                return true;
-            }
-            cursor = tree.get_node(cur_id).and_then(SceneNode::parent_id);
-        }
-    }
-    false
-}
-
-/// Reparents any outgoing child of `host` that currently owns an active visible fullscreen portal into `parking_host` so rebuilding the export preview never closes fullscreen.
-///
-/// # Arguments
-///
-/// - `&SceneHandle` - Active scene handle.
-/// - `NodeId` - Source container whose children are about to be replaced.
-/// - `NodeId` - Always-visible zero-size parking container retaining live fullscreen owners until dismissed.
-/// - `&[NodeId]` - Replacement children that will remain mounted under `host`.
-fn park_shell_fullscreen_subtrees_from_host(
-    scene: &SceneHandle,
-    host: NodeId,
-    parking_host: NodeId,
-    keep_children: &[NodeId],
-) {
-    scene.with_write(
-        |tree: &mut SceneTree| {
-            let outgoing: Vec<NodeId> = tree
-                .children_iter(host)
-                .filter(|cid: &NodeId| !keep_children.contains(cid))
-                .collect();
-            for child_id in outgoing.into_iter() {
-                if shell_subtrees_have_visible_fullscreen_portal(tree, &[child_id]) {
-                    tree.append_child(parking_host, child_id);
-                }
-            }
-        },
-        (),
-    );
-}
-
 /// Mounts the responsive Export Conversation modal body with format selector (Markdown / JSON), live privacy redaction summary, scrollable redacted preview, Copy, Save to File, and Share actions.
 ///
 /// # Arguments
@@ -5930,7 +5862,7 @@ fn mount_export_modal_body(state: &AgentClientState, tokens: ThemeTokens) -> Nod
         Effect::new(move || {
             let next_children: Vec<NodeId> =
                 Context::with(ctx_export.clone(), &build_export_content);
-            park_shell_fullscreen_subtrees_from_host(
+            park_fullscreen_subtrees_from_host(
                 &sc_export,
                 content_host,
                 fs_parking_host,
@@ -6305,9 +6237,10 @@ fn dispatch_unified_system_back(
                             0.0,
                             ThemeTokens::motion_duration(MOTION_STANDARD_SECS),
                             true,
-                        )
-                        .with_delay(APP_DOUBLE_BACK_TOAST_HOLD_SECS);
-                        let _: &mut NodeTransition = item_val.set_easing(MOTION_EASE_EXIT);
+                        );
+                        let _: &mut NodeTransition = item_val
+                            .set_delay(APP_DOUBLE_BACK_TOAST_HOLD_SECS)
+                            .set_easing(MOTION_EASE_EXIT);
                         item_val
                     });
                 }

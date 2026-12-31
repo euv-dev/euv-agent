@@ -30,13 +30,9 @@ pub(crate) const VOICE_PART_EXT: &str = "part";
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VOICE_PART_MANIFEST_EXT: &str = "part.json";
-
 pub(crate) const VOICE_LANG_ZH_CN: &str = "zh-CN";
-
 pub(crate) const VOICE_LANG_ZH_TW: &str = "zh-TW";
-
 pub(crate) const VOICE_LANG_EN_US: &str = "en-US";
-
 pub(crate) const VOICE_LANG_JA_JP: &str = "ja-JP";
 /// BCP-47 language tag for Korean.
 pub(crate) const VOICE_LANG_KO_KR: &str = "ko-KR";
@@ -47,34 +43,22 @@ pub(crate) const VOICE_LANG_DE_DE: &str = "de-DE";
 /// BCP-47 language tag for Spanish.
 pub(crate) const VOICE_LANG_ES_ES: &str = "es-ES";
 pub(crate) const VOICE_LANG_YUE: &str = "yue";
-
 pub(crate) const VOICE_SIZE_CLOUD_API: &str = "Cloud API";
-
 pub(crate) const VOICE_SIZE_SYSTEM_NATIVE: &str = "Built-in";
-
 pub(crate) const VOICE_SIZE_BREEZE2_TW: &str = "118 MB";
-
 pub(crate) const VOICE_SIZE_KOKORO_V1: &str = "326 MB";
-
 pub(crate) const VOICE_SIZE_PIPER_ZH: &str = "63 MB";
-
 pub(crate) const VOICE_SIZE_PIPER_EN: &str = "63 MB";
-
 pub(crate) const VOICE_SIZE_MATCHA_ZH_EN: &str = "88 MB";
 /// Footprint badge for Cohere Transcribe 2.0 Nano Q4_K_M GGUF weights.
 pub(crate) const VOICE_SIZE_COHERE_NANO_Q4: &str = "319 MB";
 /// Footprint badge for Cohere Transcribe 2.0 Nano Q8_0 GGUF weights.
 pub(crate) const VOICE_SIZE_COHERE_NANO_Q8: &str = "503 MB";
 pub(crate) const VOICE_SIZE_SENSEVOICE_SMALL: &str = "228 MB";
-
 pub(crate) const VOICE_SIZE_WHISPER_TINY: &str = "75 MB";
-
 pub(crate) const VOICE_SIZE_WHISPER_BASE: &str = "142 MB";
-
 pub(crate) const VOICE_SIZE_WHISPER_SMALL: &str = "466 MB";
-
 pub(crate) const VOICE_NAME_BREEZE2_TW: &str = "Breeze2 Taiwan Female ONNX (zh-TW)";
-
 pub(crate) const VOICE_DESC_BREEZE2_TW: &str = "Default authentic Taiwanese female Mandarin (zh-TW) neural VITS TTS distilled from BreezyVoice with Bopomofo phonemes, supporting both Traditional and Simplified Chinese via persistent warm sherpa-onnx.";
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -97,49 +81,29 @@ pub(crate) const VOICE_CPPJIEBA_DICT_FILES: [&str; 5] = [
     "idf.utf8",
     "stop_words.utf8",
 ];
-
 pub(crate) const VOICE_NAME_KOKORO_V1: &str = "Kokoro-82M Multi-Lang ONNX";
-
 pub(crate) const VOICE_DESC_KOKORO_V1: &str = "Open-source Apache-2.0 bilingual Chinese + English studio neural TTS executed locally via warm sherpa-onnx across macOS, Linux, and Windows.";
-
 pub(crate) const VOICE_URL_KOKORO_V1: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-multi-lang-v1_0.tar.bz2";
-
 pub(crate) const VOICE_FILE_KOKORO_V1: &str = "kokoro-v1.0-multi.onnx";
-
 pub(crate) const VOICE_NAME_PIPER_ZH: &str = "Piper Chinese Huayan ONNX";
-
 pub(crate) const VOICE_DESC_PIPER_ZH: &str = "Ultra-fast MIT-licensed lightweight CPU Chinese neural TTS (zh_CN-huayan-medium) executed locally via sherpa-onnx-offline-tts or piper.";
-
 pub(crate) const VOICE_URL_PIPER_ZH: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-zh_CN-huayan-medium.tar.bz2";
-
 pub(crate) const VOICE_FILE_PIPER_ZH: &str = "zh_CN-huayan-medium.onnx";
-
 pub(crate) const VOICE_NAME_PIPER_EN: &str = "Piper English Lessac ONNX";
-
 pub(crate) const VOICE_DESC_PIPER_EN: &str = "Ultra-fast MIT-licensed lightweight CPU English neural TTS (en_US-lessac-medium) executed locally via sherpa-onnx-offline-tts or piper.";
-
 pub(crate) const VOICE_URL_PIPER_EN: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_US-lessac-medium.tar.bz2";
-
 pub(crate) const VOICE_FILE_PIPER_EN: &str = "en_US-lessac-medium.onnx";
-
 pub(crate) const VOICE_NAME_MATCHA_ZH_EN: &str = "Matcha-Icefall ZH+EN ONNX";
-
 pub(crate) const VOICE_DESC_MATCHA_ZH_EN: &str = "Compact Apache-2.0 Chinese+English neural flow-matching TTS executed locally via sherpa-onnx-offline-tts.";
-
 pub(crate) const VOICE_URL_MATCHA_ZH_EN: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/matcha-icefall-zh-en.tar.bz2";
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VOICE_URL_MATCHA_VOCODER: &str =
     "https://github.com/k2-fsa/sherpa-onnx/releases/download/vocoder-models/vocos-22khz-univ.onnx";
-
 pub(crate) const VOICE_FILE_MATCHA_ZH_EN: &str = "matcha-zh-en.onnx";
-
 pub(crate) const VOICE_NAME_API_TTS: &str = "OpenAI-Compatible Audio Speech";
-
 pub(crate) const VOICE_DESC_API_TTS: &str = "Optional OpenAI-compatible /v1/audio/speech endpoint (supports self-hosted Kokoro/OpenAI-Edge servers or cloud APIs).";
-
 pub(crate) const VOICE_NAME_SYSTEM_NATIVE: &str = "Browser / OS Native Speech (Instant)";
-
 pub(crate) const VOICE_DESC_SYSTEM_NATIVE: &str = "Zero-download instant speech synthesis using browser Web Speech API on Web, macOS say, Windows SAPI, Linux espeak-ng/spd-say, or mobile native bridge.";
 /// Display title for built-in Cohere Transcribe 2.0 Nano Q4_K_M STT.
 pub(crate) const VOICE_NAME_COHERE_NANO_Q4: &str = "Cohere Transcribe 2.0 Nano (Built-in Q4_K_M)";
@@ -150,33 +114,20 @@ pub(crate) const VOICE_NAME_COHERE_NANO_Q8: &str = "Cohere Transcribe 2.0 Nano (
 /// Description for built-in Cohere Transcribe 2.0 Nano Q8_0 STT.
 pub(crate) const VOICE_DESC_COHERE_NANO_Q8: &str = "Studio-precision Apache-2.0 Cohere Transcribe 2.0 Nano Q8_0 pure-Rust in-process STT (14 languages, single self-contained GGUF checkpoint) with zero external runner dependencies.";
 pub(crate) const VOICE_NAME_SENSEVOICE_SMALL: &str = "SenseVoice-Small int8 ONNX";
-
 pub(crate) const VOICE_DESC_SENSEVOICE_SMALL: &str = "Default open-source Apache-2.0 FunASR SenseVoice-Small int8 ONNX real-time bilingual ZH/EN/JA/YUE CPU STT via sherpa-onnx-offline.";
-
 pub(crate) const VOICE_NAME_WHISPER_TINY: &str = "Whisper Tiny (Local GGML)";
-
 pub(crate) const VOICE_DESC_WHISPER_TINY: &str = "Ultra-fast 75 MB MIT-licensed multilingual Whisper Tiny GGML weights executed locally via whisper-cli / whisper.cpp.";
-
 pub(crate) const VOICE_NAME_WHISPER_BASE: &str = "Whisper Base (Local GGML)";
-
 pub(crate) const VOICE_DESC_WHISPER_BASE: &str = "Balanced 142 MB MIT-licensed multilingual Whisper Base GGML weights executed locally via whisper-cli / whisper.cpp.";
-
 pub(crate) const VOICE_URL_WHISPER_BASE: &str =
     "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin";
-
 pub(crate) const VOICE_FILE_WHISPER_BASE: &str = "ggml-base.bin";
-
 pub(crate) const VOICE_NAME_WHISPER_SMALL: &str = "Whisper Small (Local GGML)";
-
 pub(crate) const VOICE_DESC_WHISPER_SMALL: &str = "High-accuracy 466 MB MIT-licensed multilingual Whisper Small GGML weights for technical Chinese and English dictation.";
-
 pub(crate) const VOICE_URL_WHISPER_SMALL: &str =
     "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin";
-
 pub(crate) const VOICE_FILE_WHISPER_SMALL: &str = "ggml-small.bin";
-
 pub(crate) const VOICE_NAME_API_STT: &str = "OpenAI-Compatible Transcriptions";
-
 pub(crate) const VOICE_DESC_API_STT: &str = "Optional OpenAI-compatible /v1/audio/transcriptions endpoint (supports self-hosted Whisper/SenseVoice servers or cloud APIs).";
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -261,11 +212,8 @@ pub(crate) const VOICE_CMD_CURL: &str = "curl";
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VOICE_ASSET_DICT_DIR: &str = "dict";
-
 pub(crate) const VOICE_ASSET_MODEL_ONNX: &str = "model.onnx";
-
 pub(crate) const VOICE_ASSET_MODEL_INT8_ONNX: &str = "model.int8.onnx";
-
 pub(crate) const VOICE_ASSET_EXT_ONNX: &str = "onnx";
 /// File extension for self-contained GGUF voice model checkpoints.
 pub(crate) const VOICE_ASSET_EXT_GGUF: &str = "gguf";

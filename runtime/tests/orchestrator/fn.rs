@@ -200,11 +200,9 @@ fn orchestrator_parallel_fan_out_fan_in_priority_and_lane_cap() {
             }
             Ok(WorkflowNodeOutput::text(id))
         });
-    let engine: WorkflowEngine = WorkflowEngine::new(
-        graph,
-        WorkflowSchedulerConfig::default().with_global_concurrency(1),
-    )
-    .unwrap();
+    let mut single_cfg: WorkflowSchedulerConfig = WorkflowSchedulerConfig::default();
+    let _: &mut WorkflowLimits = single_cfg.get_mut_limits().set_max_global_concurrency(1);
+    let engine: WorkflowEngine = WorkflowEngine::new(graph, single_cfg).unwrap();
     let snap: WorkflowSnapshot = engine.run_blocking(exec);
     assert_eq!(snap.get_status(), WorkflowStatus::Succeeded);
     assert_eq!(snap.get_progress_percent(), 100);
@@ -255,9 +253,9 @@ fn orchestrator_parallel_fan_out_fan_in_priority_and_lane_cap() {
             let _: usize = ta.fetch_sub(1, Ordering::SeqCst);
             Ok(WorkflowNodeOutput::text("ok".to_string()))
         });
-    let cfg: WorkflowSchedulerConfig = WorkflowSchedulerConfig::default()
-        .with_global_concurrency(4)
-        .with_lane_limit("gpu".to_string(), 2);
+    let mut cfg: WorkflowSchedulerConfig = WorkflowSchedulerConfig::default();
+    let _: &mut WorkflowLimits = cfg.get_mut_limits().set_max_global_concurrency(4);
+    let _: Option<usize> = cfg.get_mut_lane_limits().insert("gpu".to_string(), 2);
     let lane_engine: WorkflowEngine = WorkflowEngine::new(lane_graph, cfg).unwrap();
     let lane_snap: WorkflowSnapshot = lane_engine.run_blocking(lane_exec);
     assert_eq!(lane_snap.get_status(), WorkflowStatus::Succeeded);
@@ -343,10 +341,12 @@ fn orchestrator_retry_backoff_conditions_and_fallback() {
                     if n < 2 {
                         return Err("transient".to_string());
                     }
-                    Ok(
-                        WorkflowNodeOutput::json("recovered".to_string(), json!({"ok": true}))
-                            .with_flag("ready".to_string(), true),
-                    )
+                    let mut recovered: WorkflowNodeOutput =
+                        WorkflowNodeOutput::json("recovered".to_string(), json!({"ok": true}));
+                    let _: Option<bool> = recovered
+                        .get_mut_set_flags()
+                        .insert("ready".to_string(), true);
+                    Ok(recovered)
                 }
                 "primary" | "soft_fail" => Err("boom".to_string()),
                 other => Ok(WorkflowNodeOutput::text(format!("done:{other}"))),
@@ -578,11 +578,9 @@ fn orchestrator_timeout_cancellation_and_pause_resume() {
         let _: &mut WorkflowNode = item_val.set_dependencies(vec!["step1".to_string()]);
         item_val
     });
-    let p_engine: WorkflowEngine = WorkflowEngine::new(
-        p_graph,
-        WorkflowSchedulerConfig::default().with_global_concurrency(1),
-    )
-    .unwrap();
+    let mut pause_cfg: WorkflowSchedulerConfig = WorkflowSchedulerConfig::default();
+    let _: &mut WorkflowLimits = pause_cfg.get_mut_limits().set_max_global_concurrency(1);
+    let p_engine: WorkflowEngine = WorkflowEngine::new(p_graph, pause_cfg).unwrap();
     let p_engine_bg: WorkflowEngine = p_engine.clone();
     let step2_ran: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
     let step2_flag: Arc<AtomicBool> = Arc::clone(&step2_ran);
@@ -641,11 +639,9 @@ fn orchestrator_checkpoint_and_restore_round_trip() {
             let _: &mut WorkflowNode = item_val.set_dependencies(vec!["s2".to_string()]);
             item_val
         });
-    let engine: WorkflowEngine = WorkflowEngine::new(
-        graph,
-        WorkflowSchedulerConfig::default().with_global_concurrency(1),
-    )
-    .unwrap();
+    let mut ckpt_cfg: WorkflowSchedulerConfig = WorkflowSchedulerConfig::default();
+    let _: &mut WorkflowLimits = ckpt_cfg.get_mut_limits().set_max_global_concurrency(1);
+    let engine: WorkflowEngine = WorkflowEngine::new(graph, ckpt_cfg).unwrap();
     let engine_cb: WorkflowEngine = engine.clone();
     let exec_1: SharedWorkflowExecutor =
         WorkflowSyncFnExecutor::shared(move |ctx: WorkflowExecutionContext| {

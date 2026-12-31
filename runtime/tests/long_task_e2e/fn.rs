@@ -810,27 +810,39 @@ fn live_long_running_background_scheduler_stress_concurrency_coalescing_timeout_
         "run checkpointed pipeline".to_string(),
         60,
         true,
-    )
-    .with_long_run_policy(60, 2, 15, ScheduleOverlapPolicy::SkipIfRunning);
-    let _: &mut ScheduledAgentTask = task_a.set_next_run_epoch_secs(1_000);
+    );
+    let _: &mut ScheduledAgentTask = task_a
+        .set_timeout_secs(60)
+        .set_max_retries(2)
+        .set_retry_backoff_secs(15)
+        .set_overlap_policy(ScheduleOverlapPolicy::SkipIfRunning)
+        .set_next_run_epoch_secs(1_000);
     let mut task_b: ScheduledAgentTask = ScheduledAgentTask::new(
         "stress-coalesce".to_string(),
         "Coalesce Stress".to_string(),
         "run coalesced pipeline".to_string(),
         60,
         true,
-    )
-    .with_long_run_policy(60, 1, 15, ScheduleOverlapPolicy::QueueOne);
-    let _: &mut ScheduledAgentTask = task_b.set_next_run_epoch_secs(1_000);
+    );
+    let _: &mut ScheduledAgentTask = task_b
+        .set_timeout_secs(60)
+        .set_max_retries(1)
+        .set_retry_backoff_secs(15)
+        .set_overlap_policy(ScheduleOverlapPolicy::QueueOne)
+        .set_next_run_epoch_secs(1_000);
     let mut task_c: ScheduledAgentTask = ScheduledAgentTask::new(
         "stress-retry".to_string(),
         "Retry Stress".to_string(),
         "run flaky pipeline".to_string(),
         300,
         true,
-    )
-    .with_long_run_policy(10, 2, 20, ScheduleOverlapPolicy::SkipIfRunning);
-    let _: &mut ScheduledAgentTask = task_c.set_next_run_epoch_secs(1_000);
+    );
+    let _: &mut ScheduledAgentTask = task_c
+        .set_timeout_secs(10)
+        .set_max_retries(2)
+        .set_retry_backoff_secs(20)
+        .set_overlap_policy(ScheduleOverlapPolicy::SkipIfRunning)
+        .set_next_run_epoch_secs(1_000);
     engine.sync_tasks(vec![task_a, task_b, task_c]);
     let b_started: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
     let b_release: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
@@ -857,7 +869,7 @@ fn live_long_running_background_scheduler_stress_concurrency_coalescing_timeout_
                     } else {
                         "ckpt-run-0".to_string()
                     };
-                    Ok(ScheduleRunOutput::with_checkpoint(
+                    Ok(ScheduleRunOutput::new(
                         "checkpointed ok".to_string(),
                         next_ckpt,
                     ))
@@ -895,7 +907,7 @@ fn live_long_running_background_scheduler_stress_concurrency_coalescing_timeout_
                         Ok(ScheduleRunOutput::from_text("timed out worker".to_string()))
                     } else {
                         ctx.emit_progress("retry attempt 2 recovered".to_string());
-                        Ok(ScheduleRunOutput::with_checkpoint(
+                        Ok(ScheduleRunOutput::new(
                             "recovered on retry 2".to_string(),
                             "retry-recovered".to_string(),
                         ))
@@ -999,7 +1011,7 @@ fn live_long_running_background_scheduler_stress_concurrency_coalescing_timeout_
         let epoch: u64 = 5_000 + run_idx * 100;
         let _: Vec<String> = engine.poll_due_tasks(epoch, move |ctx: ScheduleRunContext| {
             ctx.emit_progress(format!("ring run {run_idx}"));
-            Ok(ScheduleRunOutput::with_checkpoint(
+            Ok(ScheduleRunOutput::new(
                 format!("ring output {run_idx}"),
                 format!("ckpt-run-{run_idx}"),
             ))

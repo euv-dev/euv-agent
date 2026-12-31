@@ -285,6 +285,5 @@ pub(crate) const VCALL_ORB_MUTE_RIBBON_B: Color = Color::rgb(203, 213, 225);
 
 /// Subtle slate specular tint for `Muted` mode.
 pub(crate) const VCALL_ORB_MUTE_SPEC: Color = Color::rgb(226, 232, 240);
-
 pub(crate) const VOICE_MODEL_DOWNLOAD_COUNT_BITS: u32 = 32;
 pub(crate) const VOICE_MODEL_DOWNLOAD_COUNT_MASK: u64 = u32::MAX as u64;
