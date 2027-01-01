@@ -1072,3 +1072,26 @@ fn signaling_close_frame_decodes_rfc6455_reason_presence_updates_and_stop_return
     );
     assert!(topo_after.find_node("node-b").is_some());
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn signaling_ws_rx_buffer_cursor_and_compaction_preserve_frame_boundaries() {
+    let mut rx: WsRxBuffer = WsRxBuffer::from_vec(vec![1u8, 2, 3, 4, 5]);
+    assert_eq!(rx.len(), 5);
+    assert!(!rx.is_empty());
+    assert_eq!(rx.unread(), &[1, 2, 3, 4, 5]);
+    rx.consume(2);
+    assert_eq!(rx.unread(), &[3, 4, 5]);
+    rx.consume(3);
+    assert!(rx.is_empty());
+    let big: Vec<u8> = (0..10_000usize).map(|i: usize| (i & 0xFF) as u8).collect();
+    rx.extend_from_slice(&big);
+    assert_eq!(rx.len(), 10_000);
+    rx.consume(5_100);
+    assert_eq!(rx.len(), 4_900);
+    assert_eq!(rx.unread()[0], (5_100usize & 0xFF) as u8);
+    assert_eq!(rx.unread()[4_899], (9_999usize & 0xFF) as u8);
+    rx.extend_from_slice(&[0xAA, 0xBB]);
+    assert_eq!(rx.len(), 4_902);
+    assert_eq!(&rx.unread()[4_900..], &[0xAA, 0xBB]);
+}

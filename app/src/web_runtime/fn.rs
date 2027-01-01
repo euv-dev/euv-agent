@@ -1797,18 +1797,13 @@ pub(crate) fn web_spawn_remote_pc_llm_turn(
                     arr.copy_to(&mut bytes);
                     pending_bytes.extend_from_slice(&bytes);
                     let mut start: usize = 0;
-                    let mut lines: Vec<Vec<u8>> = Vec::new();
-                    for (idx, &b) in pending_bytes.iter().enumerate() {
-                        if b == b'\n' {
-                            lines.push(pending_bytes[start..=idx].to_vec());
-                            start = idx + 1;
-                        }
-                    }
-                    if start > 0 {
-                        let _: Vec<u8> = pending_bytes.drain(..start).collect();
-                    }
-                    for line_bytes in lines.into_iter() {
-                        let line_str: Cow<'_, str> = String::from_utf8_lossy(&line_bytes);
+                    while let Some(rel_nl) =
+                        pending_bytes[start..].iter().position(|&b: &u8| b == b'\n')
+                    {
+                        let end: usize = start + rel_nl + 1;
+                        let line_str: Cow<'_, str> =
+                            String::from_utf8_lossy(&pending_bytes[start..end]);
+                        start = end;
                         match PeerBridgeClient::consume_remote_sse_line(
                             line_str.as_ref(),
                             &mut |ev: LlmStreamEvent| {
@@ -1825,6 +1820,11 @@ pub(crate) fn web_spawn_remote_pc_llm_turn(
                                 break;
                             }
                         }
+                    }
+                    if start > 0 {
+                        let remaining: usize = pending_bytes.len().saturating_sub(start);
+                        pending_bytes.copy_within(start.., 0);
+                        pending_bytes.truncate(remaining);
                     }
                     if terminal_outcome.is_some() {
                         break;

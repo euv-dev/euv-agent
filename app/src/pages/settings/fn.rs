@@ -5034,9 +5034,10 @@ fn mount_host_pc_qr_section(state: &AgentClientState, tokens: ThemeTokens) -> No
             Space::Gap(Length::Number(SPACE_SM))
         };
         let content_row: NodeId = if let Some(matrix) = active_matrix_opt {
-            let cur_vp_w: f32 = Context::current().get_viewport_size().get().get_width();
-            let qr_canvas_px: f32 = if cur_vp_w > 0.0 {
-                SET_QR_CANVAS_PX.min((cur_vp_w - 136.0).max(160.0))
+            let vp_qr_sig: Signal<Size> = Context::current().get_viewport_size();
+            let init_vp_w: f32 = vp_qr_sig.get_untracked().get_width();
+            let qr_canvas_px: f32 = if init_vp_w > 0.0 {
+                SET_QR_CANVAS_PX.min((init_vp_w - 136.0).max(160.0))
             } else {
                 SET_QR_CANVAS_PX
             };
@@ -5048,6 +5049,48 @@ fn mount_host_pc_qr_section(state: &AgentClientState, tokens: ThemeTokens) -> No
             let paint_qr = move |bounds: Rect, dl: &mut DisplayList| {
                 draw_qr_matrix_canvas(&matrix, bounds, dl);
             };
+            let qr_canvas_node: NodeId = view! {
+                canvas {
+                    style: canvas_style
+                    painter: paint_qr
+                }
+            };
+            let last_qr_px: Cell<i32> = Cell::new(qr_canvas_px.round() as i32);
+            let ctx_qr: Context = Context::current();
+            let scene_qr: SceneHandle = ctx_qr.get_scene().clone();
+            let (qr_resize_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+                Effect::new(move || {
+                    let w: f32 = vp_qr_sig.get().get_width();
+                    let next_px: f32 = if w > 0.0 {
+                        SET_QR_CANVAS_PX.min((w - 136.0).max(160.0))
+                    } else {
+                        SET_QR_CANVAS_PX
+                    };
+                    let next_rounded: i32 = next_px.round() as i32;
+                    if last_qr_px.replace(next_rounded) == next_rounded {
+                        return;
+                    }
+                    scene_qr.with_write(
+                        |tree: &mut SceneTree| {
+                            if let Some(node) = tree.get_node_mut(qr_canvas_node) {
+                                let _: &mut LayoutStyle = node
+                                    .get_mut_style()
+                                    .get_mut_layout()
+                                    .set_width(Length::Number(next_px))
+                                    .set_height(Length::Number(next_px));
+                                tree.mark_dirty(qr_canvas_node, DIRTY_LAYOUT | DIRTY_PAINT);
+                            }
+                        },
+                        (),
+                    );
+                })
+            });
+            ctx_qr.get_scene().with_write(
+                |tree: &mut SceneTree| {
+                    tree.attach_scope(qr_canvas_node, qr_resize_scope);
+                },
+                (),
+            );
             let qr_frame_style: Style = style! {
                 Width::Size(Length::FitContent)
                 Width::Max(Length::Percent(100.0))
@@ -5064,10 +5107,7 @@ fn mount_host_pc_qr_section(state: &AgentClientState, tokens: ThemeTokens) -> No
                     style: qr_frame_style
                     role: A11yRole::Image
                     a11y_label: t(loc, I18N_KEY_SETTINGS_A11Y_QR_CANVAS).to_string()
-                    canvas {
-                        style: canvas_style
-                        painter: paint_qr
-                    }
+                    { qr_canvas_node }
                 }
             };
             view! {
@@ -8023,9 +8063,12 @@ pub(crate) fn render_settings_modal_body(state: &AgentClientState, tokens: Theme
     let theme_pref_sig: Signal<ThemeModePreference> = state.get_theme().get_mode_preference();
     let sys_dark_sig: Signal<bool> = Context::current().get_system_prefers_dark();
     let vp_size_sig: Signal<Size> = Context::current().get_viewport_size();
-    let vp_sig: Signal<WorkspaceViewportMode> = Signal::new(AgentClientState::classify_viewport(
-        vp_size_sig.get_untracked().get_width(),
-    ));
+    let vp_mode_memo: Memo<WorkspaceViewportMode> =
+        Memo::new(move || AgentClientState::classify_viewport(vp_size_sig.get().get_width()));
+    let narrow_mobile_memo: Memo<bool> = Memo::new(move || {
+        let w: f32 = vp_size_sig.get().get_width();
+        AgentClientState::classify_viewport(w) == WorkspaceViewportMode::Mobile && w < 360.0
+    });
     let st_dark: AgentClientState = state.clone();
     let st_output_level: AgentClientState = state.clone();
     let st_persona: AgentClientState = state.clone();
@@ -8043,11 +8086,6 @@ pub(crate) fn render_settings_modal_body(state: &AgentClientState, tokens: Theme
     let sync_tc_write: Rc<Cell<usize>> = Rc::clone(&last_synced_tc);
     let sync_sub_write: Rc<Cell<usize>> = Rc::clone(&last_synced_sub);
     let (settings_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
-        let _: Effect = Effect::new(move || {
-            let next_vp: WorkspaceViewportMode =
-                AgentClientState::classify_viewport(vp_size_sig.get().get_width());
-            let _: bool = vp_sig.set_if_changed(next_vp);
-        });
         let _: Effect = Effect::new(move || {
             let prefs: UserPreferences = prefs_sig.get();
             let _: bool = output_level_idx.set_if_changed(prefs.get_output_level().to_index());
@@ -8189,43 +8227,158 @@ pub(crate) fn render_settings_modal_body(state: &AgentClientState, tokens: Theme
     let st_layout: AgentClientState = state.clone();
     let build_responsive_layout = move || -> Vec<NodeId> {
         let cur_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
-        let cur_vp: WorkspaceViewportMode = vp_sig.get();
+        let cur_vp: WorkspaceViewportMode = vp_mode_memo.get();
         let is_desktop: bool = cur_vp == WorkspaceViewportMode::Desktop;
-        let cur_vp_w: f32 = Context::current().get_viewport_size().get().get_width();
-        let is_narrow_mobile: bool = cur_vp == WorkspaceViewportMode::Mobile && cur_vp_w < 360.0;
+        let is_narrow_mobile: bool = narrow_mobile_memo.get();
         let is_compact: bool = is_narrow_mobile;
         let st_tabs: AgentClientState = st_layout.clone();
-        let prev_tab: Cell<usize> = Cell::new(active_tab.get_untracked());
-        let build_tab_body = move || -> Vec<NodeId> {
-            let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
-            let tab: usize = active_tab.get();
-            let switched: bool = prev_tab.replace(tab) != tab;
-            let content: NodeId = match tab {
-                1 => mount_models_modal_body(&st_tabs, live_tok),
-                2 => mount_agent_safety_tab(
-                    &st_tabs,
-                    live_tok,
-                    persona_draft,
-                    auto_compact_checked,
-                    [
-                        compact_threshold_draft,
-                        compact_keep_ratio_draft,
-                        max_tool_calls_draft,
-                        max_subagents_draft,
-                    ],
-                ),
-                _ => mount_general_tab(&st_tabs, live_tok, mode_pref_sig, output_level_idx),
+        let mount_keep_alive_tab_host = move |scroll_style: Style| -> NodeId {
+            let host_scroll: NodeId = view! {
+                scroll {
+                    style: scroll_style
+                }
             };
-            if switched && st_tabs.get_settings_modal_open().get_untracked() {
-                let reduced_tab: bool = st_tabs.get_reduced_motion().get_untracked();
-                Context::current().get_scene().with_write(
-                    |tree: &mut SceneTree| {
-                        animate_tab_content_enter(tree, content, reduced_tab);
-                    },
-                    (),
-                );
-            }
-            vec![content]
+            let tab_slots: Rc<RefCell<[Option<NodeId>; 3]>> =
+                Rc::new(RefCell::new([None, None, None]));
+            let prev_tab: Cell<Option<usize>> = Cell::new(None);
+            let tab_loc_sig: Signal<AppLocale> = st_tabs.get_active_locale();
+            let last_tab_loc: Cell<AppLocale> = Cell::new(tab_loc_sig.get_untracked());
+            let ctx_tabs: Context = Context::current();
+            let ctx_tabs_eff: Context = ctx_tabs.clone();
+            let scene_tabs: SceneHandle = ctx_tabs.get_scene().clone();
+            let st_eff: AgentClientState = st_tabs.clone();
+            let (tab_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+                Effect::new(move || {
+                    let tab: usize = active_tab.get().min(2);
+                    let cur_loc: AppLocale = tab_loc_sig.get();
+                    if last_tab_loc.replace(cur_loc) != cur_loc {
+                        let stale_tabs: [Option<NodeId>; 3] = tab_slots
+                            .try_borrow_mut()
+                            .map(|mut arr: RefMut<'_, [Option<NodeId>; 3]>| {
+                                let prev: [Option<NodeId>; 3] = *arr;
+                                *arr = [None, None, None];
+                                prev
+                            })
+                            .unwrap_or([None, None, None]);
+                        for old_nid in stale_tabs.into_iter().flatten() {
+                            scene_tabs.remove_and_dispose_child(host_scroll, old_nid);
+                        }
+                    }
+                    let prev_opt: Option<usize> = prev_tab.replace(Some(tab));
+                    let switched: bool = prev_opt.is_some_and(|p: usize| p != tab);
+                    let existing_opt: Option<NodeId> = tab_slots
+                        .try_borrow()
+                        .ok()
+                        .and_then(|arr: Ref<'_, [Option<NodeId>; 3]>| arr[tab])
+                        .filter(|nid: &NodeId| {
+                            scene_tabs
+                                .with_read(|tree: &SceneTree| tree.get_node(*nid).is_some(), false)
+                        });
+                    let mut mounted_new: bool = false;
+                    let target_wrapper: NodeId = if let Some(existing) = existing_opt {
+                        existing
+                    } else {
+                        mounted_new = true;
+                        let (child_scope, wrapper): (Scope, NodeId) =
+                            ReactiveRuntime::untracked(|| {
+                                Scope::run(|_: Scope| {
+                                    Context::with(ctx_tabs_eff.clone(), || {
+                                        let content: NodeId = match tab {
+                                            1 => mount_models_modal_body(&st_eff, cur_tok),
+                                            2 => mount_agent_safety_tab(
+                                                &st_eff,
+                                                cur_tok,
+                                                persona_draft,
+                                                auto_compact_checked,
+                                                [
+                                                    compact_threshold_draft,
+                                                    compact_keep_ratio_draft,
+                                                    max_tool_calls_draft,
+                                                    max_subagents_draft,
+                                                ],
+                                            ),
+                                            _ => mount_general_tab(
+                                                &st_eff,
+                                                cur_tok,
+                                                mode_pref_sig,
+                                                output_level_idx,
+                                            ),
+                                        };
+                                        let wrap_style: Style = style! {
+                                            Width::Size(Length::Percent(100.0))
+                                            Flex::Direction(FlexDirection::Column)
+                                            Flex::Shrink(FlexFactor::None)
+                                        };
+                                        view! {
+                                            column {
+                                                style: wrap_style
+                                                { content }
+                                            }
+                                        }
+                                    })
+                                })
+                            });
+                        scene_tabs.with_write(
+                            |tree: &mut SceneTree| {
+                                tree.attach_scope(wrapper, child_scope);
+                                tree.append_child(host_scroll, wrapper);
+                                let dirty_sub: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                                tree.mark_dirty(host_scroll, dirty_sub | DIRTY_PAINT);
+                            },
+                            (),
+                        );
+                        if let Ok(mut arr) = tab_slots.try_borrow_mut() {
+                            arr[tab] = Some(wrapper);
+                        }
+                        wrapper
+                    };
+                    let snapshot_slots: [Option<NodeId>; 3] = tab_slots
+                        .try_borrow()
+                        .map(|arr: Ref<'_, [Option<NodeId>; 3]>| *arr)
+                        .unwrap_or([None, None, None]);
+                    let play_anim: bool =
+                        switched && st_eff.get_settings_modal_open().get_untracked();
+                    let reduced_tab: bool = st_eff.get_reduced_motion().get_untracked();
+                    scene_tabs.with_write(
+                        |tree: &mut SceneTree| {
+                            let mut disp_changed: bool = mounted_new;
+                            for (idx, slot_opt) in snapshot_slots.iter().enumerate() {
+                                if let Some(nid) = *slot_opt
+                                    && let Some(node) = tree.get_node_mut(nid)
+                                {
+                                    let want: Display = if idx == tab {
+                                        Display::Flex
+                                    } else {
+                                        Display::None
+                                    };
+                                    if node.get_style().get_layout().get_display() != want {
+                                        let _: &mut LayoutStyle =
+                                            node.get_mut_style().get_mut_layout().set_display(want);
+                                        let dirty_sub: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                                        tree.mark_dirty(nid, dirty_sub | DIRTY_PAINT);
+                                        disp_changed = true;
+                                    }
+                                }
+                            }
+                            if disp_changed {
+                                let dirty_sub: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                                tree.mark_dirty(host_scroll, dirty_sub | DIRTY_PAINT);
+                            }
+                            if play_anim {
+                                animate_tab_content_enter(tree, target_wrapper, reduced_tab);
+                            }
+                        },
+                        (),
+                    );
+                })
+            });
+            ctx_tabs.get_scene().with_write(
+                |tree: &mut SceneTree| {
+                    tree.attach_scope(host_scroll, tab_scope);
+                },
+                (),
+            );
+            host_scroll
         };
         let nav_loc_sig: Signal<AppLocale> = st_layout.get_active_locale();
         let build_category_nav = move || -> Vec<NodeId> {
@@ -8299,6 +8452,7 @@ pub(crate) fn render_settings_modal_body(state: &AgentClientState, tokens: Theme
                 Space::Gap(Length::Number(SPACE_MD))
                 Layout::Overflow(Overflow::Hidden)
             };
+            let desktop_content_scroll: NodeId = mount_keep_alive_tab_host(right_scroll_style);
             return vec![view! {
                 row {
                     style: split_row_style
@@ -8306,10 +8460,7 @@ pub(crate) fn render_settings_modal_body(state: &AgentClientState, tokens: Theme
                         style: rail_scroll_style
                         bind_children: build_category_nav
                     }
-                    scroll {
-                        style: right_scroll_style
-                        bind_children: build_tab_body
-                    }
+                    { desktop_content_scroll }
                 }
             }];
         }
@@ -8394,6 +8545,7 @@ pub(crate) fn render_settings_modal_body(state: &AgentClientState, tokens: Theme
                 }
             }
         };
+        let mobile_content_scroll: NodeId = mount_keep_alive_tab_host(mobile_content_scroll_style);
         vec![view! {
             column {
                 style: mobile_col_style
@@ -8404,10 +8556,7 @@ pub(crate) fn render_settings_modal_body(state: &AgentClientState, tokens: Theme
                         style: tab_divider_style
                     }
                 }
-                scroll {
-                    style: mobile_content_scroll_style
-                    bind_children: build_tab_body
-                }
+                { mobile_content_scroll }
             }
         }]
     };

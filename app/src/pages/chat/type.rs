@@ -41,3 +41,10 @@ pub(crate) type ChatLayoutMetrics = (f32, f32, f32, f32);
 
 /// Post-layout chat resync sample pairing [`ChatLayoutMetrics`] with `(can_scroll_down, scroll_dirty, animating)`.
 pub(crate) type ChatLayoutResyncSample = (ChatLayoutMetrics, (bool, bool, bool));
+
+/// Optional persisted `(blocks, reasoning, timeline)` attachments passed into one chat message mount.
+pub(crate) type PersistedMessageExtras<'a> = (
+    Option<&'a Vec<DynamicUiBlock>>,
+    Option<&'a String>,
+    Option<&'a Vec<ChatTimelineSegment>>,
+);

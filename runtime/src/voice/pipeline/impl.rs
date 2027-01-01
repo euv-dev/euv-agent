@@ -254,17 +254,16 @@ impl VoicePhraseAudioCache {
         let inner: VoicePhraseCacheInner = VoicePhraseCacheInner {
             capacity: cap,
             entries: HashMap::with_capacity(cap),
-            lru_order: VecDeque::with_capacity(cap),
-            hits: 0,
-            misses: 0,
         };
         Self {
             inner: Arc::new(RwLock::new(inner)),
             hits_atomic: Arc::new(AtomicU64::new(0)),
+            misses_atomic: Arc::new(AtomicU64::new(0)),
+            access_clock: Arc::new(AtomicU64::new(1)),
         }
     }
 
-    /// Looks up cached raw PCM audio for `(model_id, tts_rate, text)` with 0ms hit latency and updates LRU recency.
+    /// Looks up cached raw PCM audio for `(model_id, tts_rate, text)` with 0ms read-locked hit latency and updates atomic LRU recency.
     ///
     /// # Arguments
     ///
@@ -286,22 +285,20 @@ impl VoicePhraseAudioCache {
             speed_bucket: tts_rate_to_speed_bucket(tts_rate),
             normalized_text: normalized,
         };
-        let mut guard: RwLockWriteGuard<'_, VoicePhraseCacheInner> = self.write_inner();
-        if let Some(found) = guard.entries.get(&key).cloned() {
-            if let Some(pos) = guard
-                .lru_order
-                .iter()
-                .position(|k: &VoicePhraseCacheKey| k == &key)
-            {
-                let _: Option<VoicePhraseCacheKey> = guard.lru_order.remove(pos);
-            }
-            guard.lru_order.push_back(key);
-            guard.hits = guard.hits.saturating_add(1);
-            let Self { hits_atomic, .. } = self;
+        let Self {
+            hits_atomic,
+            misses_atomic,
+            access_clock,
+            ..
+        } = self;
+        let guard: RwLockReadGuard<'_, VoicePhraseCacheInner> = self.read_inner();
+        if let Some((audio, last_tick)) = guard.entries.get(&key) {
+            let tick: u64 = access_clock.fetch_add(1, Ordering::Relaxed);
+            last_tick.store(tick, Ordering::Relaxed);
             let _: u64 = hits_atomic.fetch_add(1, Ordering::Relaxed);
-            Some(found)
+            Some(audio.clone())
         } else {
-            guard.misses = guard.misses.saturating_add(1);
+            let _: u64 = misses_atomic.fetch_add(1, Ordering::Relaxed);
             None
         }
     }
@@ -328,28 +325,32 @@ impl VoicePhraseAudioCache {
             speed_bucket: tts_rate_to_speed_bucket(tts_rate),
             normalized_text: normalized,
         };
+        let Self { access_clock, .. } = self;
+        let tick: u64 = access_clock.fetch_add(1, Ordering::Relaxed);
         let mut guard: RwLockWriteGuard<'_, VoicePhraseCacheInner> = self.write_inner();
-        if guard.entries.contains_key(&key) {
-            if let Some(pos) = guard
-                .lru_order
-                .iter()
-                .position(|k: &VoicePhraseCacheKey| k == &key)
-            {
-                let _: Option<VoicePhraseCacheKey> = guard.lru_order.remove(pos);
-            }
-            let _: Option<CachedPcmAudio> = guard.entries.insert(key.clone(), audio);
-            guard.lru_order.push_back(key);
+        if let Some(slot) = guard.entries.get_mut(&key) {
+            slot.0 = audio;
+            slot.1.store(tick, Ordering::Relaxed);
             return true;
         }
         while guard.entries.len() >= guard.capacity {
-            if let Some(oldest) = guard.lru_order.pop_front() {
-                let _: Option<CachedPcmAudio> = guard.entries.remove(&oldest);
+            let oldest_key: Option<VoicePhraseCacheKey> = guard
+                .entries
+                .iter()
+                .min_by_key(
+                    |(_, (_, ts)): &(&VoicePhraseCacheKey, &(CachedPcmAudio, AtomicU64))| {
+                        ts.load(Ordering::Relaxed)
+                    },
+                )
+                .map(|(k, _): (&VoicePhraseCacheKey, &(CachedPcmAudio, AtomicU64))| k.clone());
+            if let Some(oldest) = oldest_key {
+                let _: Option<(CachedPcmAudio, AtomicU64)> = guard.entries.remove(&oldest);
             } else {
                 break;
             }
         }
-        let _: Option<CachedPcmAudio> = guard.entries.insert(key.clone(), audio);
-        guard.lru_order.push_back(key);
+        let _: Option<(CachedPcmAudio, AtomicU64)> =
+            guard.entries.insert(key, (audio, AtomicU64::new(tick)));
         true
     }
 
@@ -360,8 +361,17 @@ impl VoicePhraseAudioCache {
     /// - `(u64, u64, usize)` - Cumulative hits, cumulative misses, and current cached entry count.
     #[must_use]
     pub fn stats(&self) -> (u64, u64, usize) {
+        let Self {
+            hits_atomic,
+            misses_atomic,
+            ..
+        } = self;
         let guard: RwLockReadGuard<'_, VoicePhraseCacheInner> = self.read_inner();
-        (guard.hits, guard.misses, guard.entries.len())
+        (
+            hits_atomic.load(Ordering::Relaxed),
+            misses_atomic.load(Ordering::Relaxed),
+            guard.entries.len(),
+        )
     }
 
     /// Returns cumulative 0ms cache hit count for HUD telemetry.
@@ -379,7 +389,6 @@ impl VoicePhraseAudioCache {
     pub fn clear(&self) {
         let mut guard: RwLockWriteGuard<'_, VoicePhraseCacheInner> = self.write_inner();
         guard.entries.clear();
-        guard.lru_order.clear();
     }
 
     /// Acquires a shared read guard over the phrase cache.

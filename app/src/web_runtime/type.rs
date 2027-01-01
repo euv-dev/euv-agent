@@ -10,18 +10,6 @@ pub type WebAudioMeterSource = VoiceAudioMeterSource;
 #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub type WebActiveThreadRunMap = Rc<RefCell<BTreeMap<String, WebActiveThreadRun>>>;
 
-/// Snapshot tuple emitted by one WebAssembly incremental stream event (`text`, `reasoning`, `calls`, `blocks`, `timeline`, `tool_hint`, `elapsed_secs`).
-#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
-pub(crate) type WebStreamTickSnapshot = (
-    String,
-    String,
-    Vec<AgentCallRecord>,
-    Vec<DynamicUiBlock>,
-    Vec<ChatTimelineSegment>,
-    String,
-    u64,
-);
-
 /// Control tuple `(cancel_flag, abort_ctrl, epoch_meta)` passed into one WebAssembly streaming LLM request.
 #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) type WebStreamControl<'a> = (

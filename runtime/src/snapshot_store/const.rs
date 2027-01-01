@@ -27,6 +27,14 @@ pub(crate) const SNAPSHOT_FALLBACK_THREAD_STEM: &str = "thread";
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const SNAPSHOT_FILE_EXT: &str = "json";
 
+/// Number of per-thread snapshot I/O lock shards eliminating cross-thread write contention.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const SNAPSHOT_IO_LOCK_SHARDS: usize = 64;
+
+/// Legacy JSON object prefix distinguishing monolithic `ArchivedTranscriptBundle` archives from append-only NDJSON segment streams.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const TRANSCRIPT_LEGACY_BUNDLE_PREFIX: &str = "{\"version\":";
+
 /// Maximum byte length of a sanitized thread identifier filename stem.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const SNAPSHOT_MAX_STEM_LEN: usize = 96;

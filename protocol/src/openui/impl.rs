@@ -224,28 +224,28 @@ impl<'a> OpenUiTokenCursor<'a> {
 }
 
 /// AST-to-`EuvDynamicNode` compiler helpers for [`OpenUiCompileCtx`].
-impl OpenUiCompileCtx {
-    /// Dereferences hoisted identifier chains up to `MAX_OPENUI_EVAL_DEPTH`.
+impl<'a> OpenUiCompileCtx<'a> {
+    /// Dereferences hoisted identifier chains up to `MAX_OPENUI_EVAL_DEPTH` returning a zero-copy borrowed reference.
     ///
     /// # Arguments
     ///
-    /// - `&OpenUiExpr` - Source expression.
+    /// - `&'a OpenUiExpr` - Source expression.
     /// - `usize` - Current recursion depth.
     ///
     /// # Returns
     ///
-    /// - `Option<OpenUiExpr>` - Resolved expression or `None` when unresolved/cyclic.
-    fn resolve_expr(&self, expr: &OpenUiExpr, depth: usize) -> Option<OpenUiExpr> {
+    /// - `Option<&'a OpenUiExpr>` - Resolved borrowed expression or `None` when unresolved/cyclic.
+    fn resolve_expr(&self, expr: &'a OpenUiExpr, depth: usize) -> Option<&'a OpenUiExpr> {
         if depth >= MAX_OPENUI_EVAL_DEPTH {
             return None;
         }
         let Self { bindings, .. } = self;
         match expr {
             OpenUiExpr::Ident(name) => {
-                let target: &OpenUiExpr = bindings.get(name)?;
+                let target: &'a OpenUiExpr = bindings.get(name)?;
                 self.resolve_expr(target, depth + 1)
             }
-            other => Some(other.clone()),
+            other => Some(other),
         }
     }
 
@@ -253,19 +253,19 @@ impl OpenUiCompileCtx {
     ///
     /// # Arguments
     ///
-    /// - `&OpenUiExpr` - Source expression.
+    /// - `&'a OpenUiExpr` - Source expression.
     /// - `usize` - Current recursion depth.
     ///
     /// # Returns
     ///
     /// - `Option<String>` - Resolved string representation.
-    pub(crate) fn resolve_string(&self, expr: &OpenUiExpr, depth: usize) -> Option<String> {
-        let resolved: OpenUiExpr = self.resolve_expr(expr, depth)?;
+    pub(crate) fn resolve_string(&self, expr: &'a OpenUiExpr, depth: usize) -> Option<String> {
+        let resolved: &'a OpenUiExpr = self.resolve_expr(expr, depth)?;
         match resolved {
-            OpenUiExpr::String(s) => Some(s),
+            OpenUiExpr::String(s) => Some(s.clone()),
             OpenUiExpr::Number(n) => {
-                if (n - n.trunc()).abs() < 1.0e-9 {
-                    Some(format!("{}", n as i64))
+                if (*n - n.trunc()).abs() < 1.0e-9 {
+                    Some(format!("{}", *n as i64))
                 } else {
                     Some(format!("{n}"))
                 }
@@ -279,15 +279,15 @@ impl OpenUiCompileCtx {
     ///
     /// # Arguments
     ///
-    /// - `&OpenUiExpr` - Source expression.
+    /// - `&'a OpenUiExpr` - Source expression.
     /// - `usize` - Current recursion depth.
     ///
     /// # Returns
     ///
     /// - `Option<f64>` - Parsed number.
-    fn resolve_number(&self, expr: &OpenUiExpr, depth: usize) -> Option<f64> {
+    fn resolve_number(&self, expr: &'a OpenUiExpr, depth: usize) -> Option<f64> {
         match self.resolve_expr(expr, depth)? {
-            OpenUiExpr::Number(n) => Some(n),
+            OpenUiExpr::Number(n) => Some(*n),
             OpenUiExpr::String(s) => s.trim().parse::<f64>().ok(),
             _ => None,
         }
@@ -297,15 +297,15 @@ impl OpenUiCompileCtx {
     ///
     /// # Arguments
     ///
-    /// - `&OpenUiExpr` - Source expression.
+    /// - `&'a OpenUiExpr` - Source expression.
     /// - `usize` - Current recursion depth.
     ///
     /// # Returns
     ///
     /// - `Option<bool>` - Resolved boolean.
-    fn resolve_bool(&self, expr: &OpenUiExpr, depth: usize) -> Option<bool> {
+    fn resolve_bool(&self, expr: &'a OpenUiExpr, depth: usize) -> Option<bool> {
         match self.resolve_expr(expr, depth)? {
-            OpenUiExpr::Bool(b) => Some(b),
+            OpenUiExpr::Bool(b) => Some(*b),
             _ => None,
         }
     }
@@ -314,38 +314,38 @@ impl OpenUiCompileCtx {
     ///
     /// # Arguments
     ///
-    /// - `&OpenUiExpr` - Source expression.
+    /// - `&'a OpenUiExpr` - Source expression.
     /// - `usize` - Current recursion depth.
     ///
     /// # Returns
     ///
     /// - `serde_json::Value` - Equivalent JSON value.
-    pub(crate) fn expr_to_json(&self, expr: &OpenUiExpr, depth: usize) -> serde_json::Value {
+    pub(crate) fn expr_to_json(&self, expr: &'a OpenUiExpr, depth: usize) -> serde_json::Value {
         let Some(resolved) = self.resolve_expr(expr, depth) else {
             return serde_json::Value::Null;
         };
         match resolved {
-            OpenUiExpr::String(s) => serde_json::Value::String(s),
-            OpenUiExpr::Number(n) => dynamic_f64_to_json(n),
-            OpenUiExpr::Bool(b) => serde_json::Value::Bool(b),
+            OpenUiExpr::String(s) => serde_json::Value::String(s.clone()),
+            OpenUiExpr::Number(n) => dynamic_f64_to_json(*n),
+            OpenUiExpr::Bool(b) => serde_json::Value::Bool(*b),
             OpenUiExpr::Null => serde_json::Value::Null,
             OpenUiExpr::Array(items) => serde_json::Value::Array(
                 items
                     .iter()
-                    .map(|item: &OpenUiExpr| self.expr_to_json(item, depth + 1))
+                    .map(|item: &'a OpenUiExpr| self.expr_to_json(item, depth + 1))
                     .collect(),
             ),
             OpenUiExpr::Object(map) => {
                 let mut out: Map<String, serde_json::Value> = Map::new();
-                for (k, v) in map {
+                for (k, v) in map.iter() {
                     let _: Option<serde_json::Value> =
-                        out.insert(k, self.expr_to_json(&v, depth + 1));
+                        out.insert(k.clone(), self.expr_to_json(v, depth + 1));
                 }
                 serde_json::Value::Object(out)
             }
-            OpenUiExpr::Ident(id) => serde_json::Value::String(id),
+            OpenUiExpr::Ident(id) => serde_json::Value::String(id.clone()),
             OpenUiExpr::Call { name, .. } | OpenUiExpr::Action { name, .. } => {
-                serde_json::Value::String(name)
+                serde_json::Value::String(name.clone())
             }
         }
     }
@@ -354,22 +354,22 @@ impl OpenUiCompileCtx {
     ///
     /// # Arguments
     ///
-    /// - `&OpenUiExpr` - Array or single child expression.
+    /// - `&'a OpenUiExpr` - Array or single child expression.
     /// - `usize` - Current recursion depth.
     ///
     /// # Returns
     ///
     /// - `Vec<EuvDynamicNode>` - Compiled non-empty child nodes.
-    fn compile_children(&mut self, expr: &OpenUiExpr, depth: usize) -> Vec<EuvDynamicNode> {
+    fn compile_children(&mut self, expr: &'a OpenUiExpr, depth: usize) -> Vec<EuvDynamicNode> {
         let Some(resolved) = self.resolve_expr(expr, depth) else {
             return Vec::new();
         };
         match resolved {
             OpenUiExpr::Array(items) => items
                 .iter()
-                .filter_map(|item: &OpenUiExpr| self.compile_node(item, depth + 1))
+                .filter_map(|item: &'a OpenUiExpr| self.compile_node(item, depth + 1))
                 .collect(),
-            single => self.compile_node(&single, depth + 1).into_iter().collect(),
+            single => self.compile_node(single, depth + 1).into_iter().collect(),
         }
     }
 
@@ -377,13 +377,13 @@ impl OpenUiCompileCtx {
     ///
     /// # Arguments
     ///
-    /// - `&OpenUiExpr` - Action expression (`@ToAssistant`, `@Set`, `@Increment`, `@Toggle`, `@Copy`, `@OpenUrl`, `@Toast`, `@Reset`).
+    /// - `&'a OpenUiExpr` - Action expression (`@ToAssistant`, `@Set`, `@Increment`, `@Toggle`, `@Copy`, `@OpenUrl`, `@Toast`, `@Reset`).
     /// - `usize` - Current recursion depth.
     ///
     /// # Returns
     ///
     /// - `String` - Handler key registered in `self.handlers` (empty if not an action).
-    fn register_action(&mut self, expr: &OpenUiExpr, depth: usize) -> String {
+    fn register_action(&mut self, expr: &'a OpenUiExpr, depth: usize) -> String {
         let Some(resolved) = self.resolve_expr(expr, depth) else {
             return String::new();
         };
@@ -459,16 +459,19 @@ impl OpenUiCompileCtx {
                     .first()
                     .and_then(|a: &OpenUiExpr| self.resolve_string(a, depth + 1))
                     .unwrap_or_default();
-                DynamicLogicOp::RunScript { code }
+                DynamicLogicOp::RunScript {
+                    code,
+                    compiled: CompiledScriptCache::default(),
+                }
             }
             _ => {
                 let Self { handlers, .. } = self;
-                if handlers.contains_key(&name) {
-                    return name;
+                if handlers.contains_key(name) {
+                    return name.clone();
                 }
                 let msg: String = args
                     .first()
-                    .and_then(|a: &OpenUiExpr| self.resolve_string(a, depth + 1))
+                    .and_then(|a: &'a OpenUiExpr| self.resolve_string(a, depth + 1))
                     .unwrap_or_else(|| format!("Action @{name} triggered"));
                 DynamicLogicOp::Toast { message_expr: msg }
             }
@@ -486,11 +489,11 @@ impl OpenUiCompileCtx {
 
     /// Registers top-level named `ident = Script("""...""")` bindings as callable sandboxed handler pipelines before compiling UI nodes.
     pub(crate) fn register_named_script_handlers(&mut self) {
-        let candidates: Vec<(String, OpenUiExpr)> = {
+        let candidates: Vec<(&'a str, &'a OpenUiExpr)> = {
             let Self { bindings, .. } = self;
             bindings
                 .iter()
-                .filter_map(|(name, expr): (&String, &OpenUiExpr)| {
+                .filter_map(|(name, expr): (&'a String, &'a OpenUiExpr)| {
                     if let OpenUiExpr::Call {
                         name: call_name,
                         args,
@@ -498,16 +501,16 @@ impl OpenUiCompileCtx {
                         && call_name.eq_ignore_ascii_case(OPENUI_KW_SCRIPT)
                         && let Some(first_arg) = args.first()
                     {
-                        Some((name.clone(), first_arg.clone()))
+                        Some((name.as_str(), first_arg))
                     } else {
                         None
                     }
                 })
                 .collect()
         };
-        let mut script_pairs: Vec<(String, String)> = Vec::new();
+        let mut script_pairs: Vec<(&'a str, String)> = Vec::new();
         for (name, first_arg) in candidates.into_iter() {
-            if let Some(code) = self.resolve_string(&first_arg, 0)
+            if let Some(code) = self.resolve_string(first_arg, 0)
                 && !code.trim().is_empty()
             {
                 script_pairs.push((name, code));
@@ -515,8 +518,13 @@ impl OpenUiCompileCtx {
         }
         let Self { handlers, .. } = self;
         for (name, code) in script_pairs.into_iter() {
-            let _: Option<Vec<DynamicLogicOp>> =
-                handlers.insert(name, vec![DynamicLogicOp::RunScript { code }]);
+            let _: Option<Vec<DynamicLogicOp>> = handlers.insert(
+                name.to_string(),
+                vec![DynamicLogicOp::RunScript {
+                    code,
+                    compiled: CompiledScriptCache::default(),
+                }],
+            );
         }
     }
 
@@ -524,20 +532,20 @@ impl OpenUiCompileCtx {
     ///
     /// # Arguments
     ///
-    /// - `&OpenUiExpr` - Option map expression for `on_tick`, `on_key`, `on_pointer_down`, or `on_pointer_move`.
+    /// - `&'a OpenUiExpr` - Option map expression for `on_tick`, `on_key`, `on_pointer_down`, or `on_pointer_move`.
     /// - `usize` - Current AST recursion depth.
     ///
     /// # Returns
     ///
     /// - `String` - Registered handler key inside `LiveEuvApp::handlers`, or empty string when omitted.
-    fn resolve_canvas_handler_ref(&mut self, expr: &OpenUiExpr, depth: usize) -> String {
+    fn resolve_canvas_handler_ref(&mut self, expr: &'a OpenUiExpr, depth: usize) -> String {
         if matches!(expr, OpenUiExpr::Action { .. }) {
             return self.register_action(expr, depth);
         }
         if let Some(resolved) = self.resolve_expr(expr, depth) {
             match resolved {
                 OpenUiExpr::Action { .. } => {
-                    return self.register_action(&resolved, depth);
+                    return self.register_action(resolved, depth);
                 }
                 OpenUiExpr::Call { name, args } if name.eq_ignore_ascii_case(OPENUI_KW_SCRIPT) => {
                     let code: String = args
@@ -552,8 +560,13 @@ impl OpenUiCompileCtx {
                         } = self;
                         *next_action_id += 1;
                         let hid: String = format!("openui_script_{}", *next_action_id);
-                        let _: Option<Vec<DynamicLogicOp>> =
-                            handlers.insert(hid.clone(), vec![DynamicLogicOp::RunScript { code }]);
+                        let _: Option<Vec<DynamicLogicOp>> = handlers.insert(
+                            hid.clone(),
+                            vec![DynamicLogicOp::RunScript {
+                                code,
+                                compiled: CompiledScriptCache::default(),
+                            }],
+                        );
                         return hid;
                     }
                 }
@@ -576,6 +589,7 @@ impl OpenUiCompileCtx {
                         hid.clone(),
                         vec![DynamicLogicOp::RunScript {
                             code: trimmed.to_string(),
+                            compiled: CompiledScriptCache::default(),
                         }],
                     );
                     return hid;
@@ -586,31 +600,35 @@ impl OpenUiCompileCtx {
         String::new()
     }
 
-    /// Extracts an optional trailing property map `{...}` from a component call argument list.
+    /// Extracts an optional trailing property map `{...}` from a component call argument list without cloning.
     ///
     /// # Arguments
     ///
-    /// - `&[OpenUiExpr]` - Component call arguments.
+    /// - `&'a [OpenUiExpr]` - Component call arguments.
     /// - `usize` - Current recursion depth.
     ///
     /// # Returns
     ///
-    /// - `BTreeMap<String, OpenUiExpr>` - Extracted options map (empty when absent).
-    fn trailing_options(&self, args: &[OpenUiExpr], depth: usize) -> BTreeMap<String, OpenUiExpr> {
+    /// - `&'a BTreeMap<String, OpenUiExpr>` - Borrowed options map (or shared empty map when absent).
+    fn trailing_options(
+        &self,
+        args: &'a [OpenUiExpr],
+        depth: usize,
+    ) -> &'a BTreeMap<String, OpenUiExpr> {
         args.last()
-            .and_then(|last: &OpenUiExpr| self.resolve_expr(last, depth))
-            .and_then(|expr: OpenUiExpr| match expr {
+            .and_then(|last: &'a OpenUiExpr| self.resolve_expr(last, depth))
+            .and_then(|expr: &'a OpenUiExpr| match expr {
                 OpenUiExpr::Object(map) => Some(map),
                 _ => None,
             })
-            .unwrap_or_default()
+            .unwrap_or_else(|| EMPTY_OPENUI_OPTS.get_or_init(BTreeMap::new))
     }
 
     /// Compiles one OpenUI-Lang expression into a native [`EuvDynamicNode`].
     ///
     /// # Arguments
     ///
-    /// - `&OpenUiExpr` - Source AST expression.
+    /// - `&'a OpenUiExpr` - Source AST expression.
     /// - `usize` - Current recursion depth.
     ///
     /// # Returns
@@ -618,13 +636,13 @@ impl OpenUiCompileCtx {
     /// - `Option<EuvDynamicNode>` - Compiled native node or `None` when unresolved mid-stream.
     pub(crate) fn compile_node(
         &mut self,
-        expr: &OpenUiExpr,
+        expr: &'a OpenUiExpr,
         depth: usize,
     ) -> Option<EuvDynamicNode> {
         if depth >= MAX_OPENUI_EVAL_DEPTH {
             return None;
         }
-        let resolved: OpenUiExpr = match self.resolve_expr(expr, depth) {
+        let resolved: &'a OpenUiExpr = match self.resolve_expr(expr, depth) {
             Some(r) => r,
             None => {
                 let Self { streaming, .. } = self;
@@ -637,12 +655,12 @@ impl OpenUiCompileCtx {
         match resolved {
             OpenUiExpr::String(text) => Some(EuvDynamicNode::Text {
                 id: String::new(),
-                text,
+                text: text.clone(),
                 muted: false,
                 monospace: false,
                 on_click_action: String::new(),
             }),
-            OpenUiExpr::Call { name, args } => self.compile_call(&name, &args, depth),
+            OpenUiExpr::Call { name, args } => self.compile_call(name, args, depth),
             _ => None,
         }
     }
@@ -652,7 +670,7 @@ impl OpenUiCompileCtx {
     /// # Arguments
     ///
     /// - `&str` - Component name (case-insensitive).
-    /// - `&[OpenUiExpr]` - Ordered call arguments.
+    /// - `&'a [OpenUiExpr]` - Ordered call arguments.
     /// - `usize` - Current recursion depth.
     ///
     /// # Returns
@@ -661,10 +679,10 @@ impl OpenUiCompileCtx {
     fn compile_call(
         &mut self,
         name: &str,
-        args: &[OpenUiExpr],
+        args: &'a [OpenUiExpr],
         depth: usize,
     ) -> Option<EuvDynamicNode> {
-        let opts: BTreeMap<String, OpenUiExpr> = self.trailing_options(args, depth);
+        let opts: &'a BTreeMap<String, OpenUiExpr> = self.trailing_options(args, depth);
         let name_lc: String = name.trim().to_ascii_lowercase();
         match name_lc.as_str() {
             "stack" | "column" | "vstack" => {
@@ -767,8 +785,8 @@ impl OpenUiCompileCtx {
                     {
                         let second_is_children: bool = args
                             .get(1)
-                            .and_then(|a: &OpenUiExpr| self.resolve_expr(a, depth))
-                            .is_some_and(|e: OpenUiExpr| {
+                            .and_then(|a: &'a OpenUiExpr| self.resolve_expr(a, depth))
+                            .is_some_and(|e: &'a OpenUiExpr| {
                                 matches!(e, OpenUiExpr::Array(_) | OpenUiExpr::Call { .. })
                             });
                         if second_is_children {
@@ -1005,12 +1023,12 @@ impl OpenUiCompileCtx {
                     .unwrap_or_else(|| "choice".to_string());
                 let options: Vec<String> = args
                     .get(1)
-                    .and_then(|a: &OpenUiExpr| self.resolve_expr(a, depth))
-                    .and_then(|e: OpenUiExpr| match e {
+                    .and_then(|a: &'a OpenUiExpr| self.resolve_expr(a, depth))
+                    .and_then(|e: &'a OpenUiExpr| match e {
                         OpenUiExpr::Array(items) => Some(
                             items
                                 .iter()
-                                .filter_map(|it: &OpenUiExpr| self.resolve_string(it, depth + 1))
+                                .filter_map(|it: &'a OpenUiExpr| self.resolve_string(it, depth + 1))
                                 .collect(),
                         ),
                         _ => None,
@@ -1063,12 +1081,12 @@ impl OpenUiCompileCtx {
                     .unwrap_or_default();
                 let values: Vec<f32> = args
                     .get(2)
-                    .and_then(|a: &OpenUiExpr| self.resolve_expr(a, depth))
-                    .and_then(|e: OpenUiExpr| match e {
+                    .and_then(|a: &'a OpenUiExpr| self.resolve_expr(a, depth))
+                    .and_then(|e: &'a OpenUiExpr| match e {
                         OpenUiExpr::Array(items) => Some(
                             items
                                 .iter()
-                                .filter_map(|it: &OpenUiExpr| self.resolve_number(it, depth + 1))
+                                .filter_map(|it: &'a OpenUiExpr| self.resolve_number(it, depth + 1))
                                 .map(|n: f64| n as f32)
                                 .collect(),
                         ),
@@ -1077,12 +1095,12 @@ impl OpenUiCompileCtx {
                     .unwrap_or_default();
                 let labels: Vec<String> = args
                     .get(3)
-                    .and_then(|a: &OpenUiExpr| self.resolve_expr(a, depth))
-                    .and_then(|e: OpenUiExpr| match e {
+                    .and_then(|a: &'a OpenUiExpr| self.resolve_expr(a, depth))
+                    .and_then(|e: &'a OpenUiExpr| match e {
                         OpenUiExpr::Array(items) => Some(
                             items
                                 .iter()
-                                .filter_map(|it: &OpenUiExpr| self.resolve_string(it, depth + 1))
+                                .filter_map(|it: &'a OpenUiExpr| self.resolve_string(it, depth + 1))
                                 .collect(),
                         ),
                         _ => None,
@@ -1108,12 +1126,12 @@ impl OpenUiCompileCtx {
             "table" => {
                 let columns: Vec<String> = args
                     .first()
-                    .and_then(|a: &OpenUiExpr| self.resolve_expr(a, depth))
-                    .and_then(|e: OpenUiExpr| match e {
+                    .and_then(|a: &'a OpenUiExpr| self.resolve_expr(a, depth))
+                    .and_then(|e: &'a OpenUiExpr| match e {
                         OpenUiExpr::Array(items) => Some(
                             items
                                 .iter()
-                                .filter_map(|it: &OpenUiExpr| self.resolve_string(it, depth + 1))
+                                .filter_map(|it: &'a OpenUiExpr| self.resolve_string(it, depth + 1))
                                 .collect(),
                         ),
                         _ => None,
@@ -1121,17 +1139,17 @@ impl OpenUiCompileCtx {
                     .unwrap_or_default();
                 let rows: Vec<Vec<String>> = args
                     .get(1)
-                    .and_then(|a: &OpenUiExpr| self.resolve_expr(a, depth))
-                    .and_then(|e: OpenUiExpr| match e {
+                    .and_then(|a: &'a OpenUiExpr| self.resolve_expr(a, depth))
+                    .and_then(|e: &'a OpenUiExpr| match e {
                         OpenUiExpr::Array(row_items) => Some(
                             row_items
                                 .iter()
-                                .filter_map(|row_expr: &OpenUiExpr| {
+                                .filter_map(|row_expr: &'a OpenUiExpr| {
                                     match self.resolve_expr(row_expr, depth + 1)? {
                                         OpenUiExpr::Array(cells) => Some(
                                             cells
                                                 .iter()
-                                                .map(|c: &OpenUiExpr| {
+                                                .map(|c: &'a OpenUiExpr| {
                                                     self.resolve_string(c, depth + 2)
                                                         .unwrap_or_default()
                                                 })
@@ -1154,14 +1172,14 @@ impl OpenUiCompileCtx {
                     .unwrap_or_default();
                 let items: Vec<DynamicKeyValue> = args
                     .get(1)
-                    .and_then(|a: &OpenUiExpr| self.resolve_expr(a, depth))
-                    .and_then(|e: OpenUiExpr| match e {
+                    .and_then(|a: &'a OpenUiExpr| self.resolve_expr(a, depth))
+                    .and_then(|e: &'a OpenUiExpr| match e {
                         OpenUiExpr::Object(map) => Some(
-                            map.into_iter()
-                                .map(|(k, v): (String, OpenUiExpr)| {
+                            map.iter()
+                                .map(|(k, v): (&String, &'a OpenUiExpr)| {
                                     let val_s: String =
-                                        self.resolve_string(&v, depth + 1).unwrap_or_default();
-                                    DynamicKeyValue::new(k, val_s)
+                                        self.resolve_string(v, depth + 1).unwrap_or_default();
+                                    DynamicKeyValue::new(k.clone(), val_s)
                                 })
                                 .collect(),
                         ),
@@ -1209,7 +1227,7 @@ impl OpenUiCompileCtx {
                     .and_then(|a: &OpenUiExpr| self.resolve_number(a, depth))
                     .map(|v: f64| (v as f32).clamp(40.0, 640.0))
                     .unwrap_or_else(default_canvas_height_px);
-                let opts: BTreeMap<String, OpenUiExpr> = self.trailing_options(args, depth);
+                let opts: &BTreeMap<String, OpenUiExpr> = self.trailing_options(args, depth);
                 let background: String = opts
                     .get(OPENUI_OPT_BG)
                     .or_else(|| opts.get(OPENUI_OPT_BACKGROUND))
@@ -1417,11 +1435,11 @@ impl OpenUiCompileCtx {
             "steps" | "stepper" => {
                 let items: Vec<String> = args
                     .first()
-                    .and_then(|a: &OpenUiExpr| self.resolve_expr(a, depth))
-                    .and_then(|e: OpenUiExpr| match e {
+                    .and_then(|a: &'a OpenUiExpr| self.resolve_expr(a, depth))
+                    .and_then(|e: &'a OpenUiExpr| match e {
                         OpenUiExpr::Array(vals) => Some(
                             vals.iter()
-                                .filter_map(|v: &OpenUiExpr| self.resolve_string(v, depth + 1))
+                                .filter_map(|v: &'a OpenUiExpr| self.resolve_string(v, depth + 1))
                                 .collect(),
                         ),
                         _ => None,

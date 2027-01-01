@@ -1599,24 +1599,11 @@ fn voice_audio_route_meter_phrase_cache_and_ordered_queue_edges() {
         24_000
     );
     assert!(cache.insert("m", f32::NAN, "nan-rate", a1.clone()));
-    {
-        let mut guard: RwLockWriteGuard<'_, VoicePhraseCacheInner> =
-            safe_rwlock_write(&cache.inner);
-        guard.lru_order.clear();
-    }
     assert!(cache.get("m", 1.0, "first").is_some());
-    {
-        let mut guard: RwLockWriteGuard<'_, VoicePhraseCacheInner> =
-            safe_rwlock_write(&cache.inner);
-        guard.lru_order.clear();
-    }
     assert!(cache.insert("m", 1.0, "first", a1.clone()));
-    {
-        let mut guard: RwLockWriteGuard<'_, VoicePhraseCacheInner> =
-            safe_rwlock_write(&cache.inner);
-        guard.lru_order.clear();
-    }
     assert!(cache.insert("m", 1.0, "fourth", a1.clone()));
+    assert!(cache.get("m", 1.0, "first").is_some());
+    assert!(cache.get("m", 1.0, "fourth").is_some());
     let hits_before_clear: u64 = cache.hits();
     cache.clear();
     assert_eq!(cache.stats().2, 0);

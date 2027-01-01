@@ -67,3 +67,28 @@ pub struct MobileFilesDrawer {
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
 }
+
+/// Visual identity key for reusing mounted VS Code Explorer tree row [`NodeId`]s across directory toggles and filter edits.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct ExplorerRowVisualKey {
+    /// Display basename label.
+    pub(crate) display_name: String,
+    /// Relative parent directory suffix shown in flat search mode.
+    pub(crate) parent_dir: String,
+    /// Tree indentation depth.
+    pub(crate) depth: usize,
+    /// Whether this row represents a directory.
+    pub(crate) is_dir: bool,
+    /// Whether this directory row is currently expanded.
+    pub(crate) is_expanded: bool,
+    /// Git status indicator rendered on this row.
+    pub(crate) status: VscodeGitStatus,
+}
+
+/// Cached mounted row visual key and retained [`NodeId`] for O(1) Explorer row reuse and selection styling.
+pub(crate) struct CachedExplorerRow {
+    /// Visual identity key verifying row content parity.
+    pub(crate) key: ExplorerRowVisualKey,
+    /// Live retained scene node identifier.
+    pub(crate) node_id: NodeId,
+}

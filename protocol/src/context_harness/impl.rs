@@ -238,6 +238,34 @@ impl SessionEventLog {
         estimate_harness_messages_tokens(messages)
     }
 
+    /// Estimates token footprint for a single borrowed [`LlmChatMessage`].
+    ///
+    /// # Arguments
+    ///
+    /// - `&LlmChatMessage` - Single message to measure.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Estimated token count.
+    #[must_use]
+    pub fn estimate_message_tokens(msg: &LlmChatMessage) -> u64 {
+        estimate_harness_message_tokens(msg)
+    }
+
+    /// Estimates total token footprint directly over borrowed [`ProjectedSurfaceMessage`] entries without cloning.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[ProjectedSurfaceMessage]` - Projected surface messages to measure.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Estimated token count.
+    #[must_use]
+    pub fn estimate_surface_tokens(surface: &[ProjectedSurfaceMessage]) -> u64 {
+        estimate_harness_surface_tokens(surface)
+    }
+
     /// Formats an append-only `<system-reminder>` block wrapping `body`.
     ///
     /// # Arguments

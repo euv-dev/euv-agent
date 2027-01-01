@@ -262,20 +262,7 @@ pub(crate) fn format_query_routed_skill_catalog(
             context_window_tokens,
         );
     }
-    let mut router: SparseIndexRouter = SparseIndexRouter::new();
-    for (idx, meta) in discovered.iter().enumerate() {
-        let slot_id: String = idx.to_string();
-        let doc_text: String = format!(
-            "{} {} {} {}",
-            meta.get_id(),
-            meta.get_name(),
-            meta.get_description(),
-            meta.get_vendor().display_name()
-        );
-        router.upsert(&slot_id, &doc_text);
-    }
-    let sparse_hits: Vec<SparseSearchHit> =
-        router.query(clean_query, SKILL_ROUTE_MIN_OVERLAP, discovered.len());
+    let sparse_hits: Vec<SparseSearchHit> = query_cached_skill_router(discovered, clean_query);
     let mut sparse_scores: HashMap<usize, (u16, u16)> = HashMap::with_capacity(sparse_hits.len());
     for hit in sparse_hits.into_iter() {
         if let Ok(idx) = hit.get_id().parse::<usize>() {
@@ -318,6 +305,94 @@ pub(crate) fn format_query_routed_skill_catalog(
         .map(|(meta, _, _, _, _): (&SkillMetadata, bool, u16, u16, f64)| meta)
         .collect();
     format_ranked_skill_catalog_lines(&ordered, context_window_tokens)
+}
+
+/// Computes a deterministic 64-bit FNV-1a fingerprint over `discovered` skill catalog identity fields so [`SparseIndexRouter`] can be reused across identical turns.
+///
+/// # Arguments
+///
+/// - `&[SkillMetadata]` - Ordered discovered skill metadata slice.
+///
+/// # Returns
+///
+/// - `u64` - Deterministic FNV-1a fingerprint of length, id, name, description, and vendor.
+#[must_use]
+fn compute_skill_catalog_fingerprint(discovered: &[SkillMetadata]) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let prime: u64 = 0x0000_0100_0000_01b3;
+    for byte in (discovered.len() as u64).to_le_bytes().iter() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(prime);
+    }
+    for meta in discovered.iter() {
+        let fields: [&str; 4] = [
+            meta.get_id().as_str(),
+            meta.get_name().as_str(),
+            meta.get_description().as_str(),
+            meta.get_vendor().display_name(),
+        ];
+        for field in fields.iter() {
+            for byte in field.as_bytes().iter() {
+                hash ^= u64::from(*byte);
+                hash = hash.wrapping_mul(prime);
+            }
+            hash ^= 0xFF;
+            hash = hash.wrapping_mul(prime);
+        }
+    }
+    hash
+}
+
+/// Queries the cached process-wide [`SparseIndexRouter`] for `discovered`, rebuilding only when the catalog fingerprint changes.
+///
+/// # Arguments
+///
+/// - `&[SkillMetadata]` - Ordered discovered skill metadata descriptors.
+/// - `&str` - Trimmed non-empty user query hint.
+///
+/// # Returns
+///
+/// - `Vec<SparseSearchHit>` - Ranked sparse search hits keyed by stringified slice index.
+#[must_use]
+fn query_cached_skill_router(
+    discovered: &[SkillMetadata],
+    clean_query: &str,
+) -> Vec<SparseSearchHit> {
+    let fp: u64 = compute_skill_catalog_fingerprint(discovered);
+    let cache: &RwLock<Option<CachedSkillRouter>> =
+        SKILL_SPARSE_ROUTER_CACHE.get_or_init(|| RwLock::new(None));
+    {
+        let guard: RwLockReadGuard<'_, Option<CachedSkillRouter>> =
+            AgentSafeSync::rwlock_read(cache);
+        if let Some(cached) = guard.as_ref()
+            && cached.fingerprint == fp
+        {
+            return cached
+                .router
+                .query(clean_query, SKILL_ROUTE_MIN_OVERLAP, discovered.len());
+        }
+    }
+    let mut router: SparseIndexRouter = SparseIndexRouter::new();
+    for (idx, meta) in discovered.iter().enumerate() {
+        let slot_id: String = idx.to_string();
+        let doc_text: String = format!(
+            "{} {} {} {}",
+            meta.get_id(),
+            meta.get_name(),
+            meta.get_description(),
+            meta.get_vendor().display_name()
+        );
+        router.upsert(&slot_id, &doc_text);
+    }
+    let hits: Vec<SparseSearchHit> =
+        router.query(clean_query, SKILL_ROUTE_MIN_OVERLAP, discovered.len());
+    let mut guard: RwLockWriteGuard<'_, Option<CachedSkillRouter>> =
+        AgentSafeSync::rwlock_write(cache);
+    *guard = Some(CachedSkillRouter {
+        fingerprint: fp,
+        router,
+    });
+    hits
 }
 
 /// Formats an already-ranked slice of [`SkillMetadata`] entries within `min(2% * window, 5_000)` tokens, keeping overflow items as bare name+ID bullets.

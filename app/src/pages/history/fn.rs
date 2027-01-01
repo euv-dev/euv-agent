@@ -208,7 +208,7 @@ fn attach_history_thread_row_interaction(
     paint_cfg: HistoryRowPaintConfig,
     hold_ctrl: HistoryHoldControl,
 ) {
-    let (idle_bg, hover_bg, press_bg, border, radius): HistoryRowPaintConfig = paint_cfg;
+    let (idle_bg_cell, hover_bg, press_bg_cell, border, radius): HistoryRowPaintConfig = paint_cfg;
     let (long_press_consumed, hold_timer_id, hold_gen, hold_thread): HistoryHoldControl = hold_ctrl;
     let mut ctx: Context = Context::current();
     let hov_sig: Signal<bool> = Signal::new(false);
@@ -347,11 +347,11 @@ fn attach_history_thread_row_interaction(
             let is_hov: bool = hov_sig.get();
             let is_press: bool = press_sig.get();
             let next_bg: Color = if is_press {
-                press_bg
+                press_bg_cell.get()
             } else if is_hov {
                 hover_bg
             } else {
-                idle_bg
+                idle_bg_cell.get()
             };
             h_scene.with_write(
                 |tree: &mut SceneTree| {
@@ -455,21 +455,96 @@ fn mark_history_nodes_theme_owned(nodes: &[NodeId]) {
     );
 }
 
-/// Builds the status badge pill, metadata line, and accessibility status suffix for a single conversation thread row.
+/// Formats the pure text metadata line and accessibility suffix for a sidebar thread row without allocating any [`SceneNode`]s.
 ///
 /// # Arguments
 ///
-/// - `usize` - Number of messages in the conversation thread.
-/// - `&str` - Last-updated timestamp display label.
-/// - `ThreadRunStatus` - Effective live or persisted thread run status.
-/// - `u64` - Active or last run elapsed duration in seconds.
-/// - `usize` - Number of pending approval gates on this thread.
-/// - `&str` - Active tool or runtime status hint text.
-/// - `(AppLocale, Color, ThemePalette)` - Active UI locale, effective row background color, and live theme palette tokens.
+/// - `usize` - Total message count in the thread.
+/// - `&str` - Formatted updated-at timestamp label.
+/// - `ThreadRunStatus` - Current thread run status.
+/// - `u64` - Elapsed execution duration in seconds.
+/// - `&str` - Active tool status hint.
+/// - `AppLocale` - Active UI locale.
 ///
 /// # Returns
 ///
-/// - `(Option<NodeId>, String, String)` - Optional status badge node, formatted metadata line, and a11y label suffix.
+/// - `(String, String)` - Formatted metadata line and accessibility status suffix.
+#[must_use]
+fn format_thread_status_text(
+    msg_count: usize,
+    updated_at: &str,
+    status: ThreadRunStatus,
+    elapsed_secs: u64,
+    active_hint: &str,
+    locale: AppLocale,
+) -> (String, String) {
+    let elapsed_text: String = format_elapsed_compact(elapsed_secs);
+    let msgs_lbl: &str = t(locale, I18N_KEY_SIDEBAR_MSGS_SUFFIX);
+    let approval_lbl: &str =
+        I18nLabels::thread_run_status(locale, ThreadRunStatus::AwaitingApproval);
+    let running_lbl: &str = I18nLabels::thread_run_status(locale, ThreadRunStatus::Running);
+    let done_lbl: &str = I18nLabels::thread_run_status(locale, ThreadRunStatus::Completed);
+    let failed_lbl: &str = I18nLabels::thread_run_status(locale, ThreadRunStatus::Failed);
+    match status {
+        ThreadRunStatus::AwaitingApproval => {
+            let meta_line: String = if elapsed_secs > 0 {
+                format!("{msg_count} {msgs_lbl} · {elapsed_text} · {approval_lbl}")
+            } else {
+                format!("{msg_count} {msgs_lbl} · {approval_lbl} · {updated_at}")
+            };
+            let a11y_suffix: String = format!(" · {approval_lbl}");
+            (meta_line, a11y_suffix)
+        }
+        ThreadRunStatus::Running => {
+            let trimmed_hint: &str = active_hint.trim();
+            let meta_line: String = if !trimmed_hint.is_empty() {
+                format!("{running_lbl} · {elapsed_text} · {trimmed_hint}")
+            } else {
+                format!("{running_lbl} · {elapsed_text} · {msg_count} {msgs_lbl}")
+            };
+            let a11y_suffix: String = format!(" · {running_lbl} {elapsed_text}");
+            (meta_line, a11y_suffix)
+        }
+        ThreadRunStatus::Completed => {
+            let meta_line: String = if elapsed_secs > 0 {
+                format!("{msg_count} {msgs_lbl} · {elapsed_text} · {updated_at}")
+            } else {
+                format!("{msg_count} {msgs_lbl} · {updated_at}")
+            };
+            let a11y_suffix: String = if elapsed_secs > 0 {
+                format!(" · {done_lbl} {elapsed_text}")
+            } else {
+                format!(" · {done_lbl}")
+            };
+            (meta_line, a11y_suffix)
+        }
+        ThreadRunStatus::Failed => {
+            let meta_line: String = format!("{msg_count} {msgs_lbl} · {failed_lbl} · {updated_at}");
+            let a11y_suffix: String = format!(" · {failed_lbl}");
+            (meta_line, a11y_suffix)
+        }
+        ThreadRunStatus::Idle => {
+            let meta_line: String = format!("{msg_count} {msgs_lbl} · {updated_at}");
+            (meta_line, String::new())
+        }
+    }
+}
+
+/// Builds the status badge pill, optional live running timer text [`NodeId`], metadata line, and accessibility suffix for a sidebar thread row.
+///
+/// # Arguments
+///
+/// - `usize` - Total message count in the thread.
+/// - `&str` - Formatted updated-at timestamp label.
+/// - `ThreadRunStatus` - Current thread run status.
+/// - `u64` - Elapsed execution duration in seconds.
+/// - `usize` - Pending approval count.
+/// - `&str` - Active tool status hint.
+/// - `(AppLocale, Color, ThemePalette)` - Locale, effective row background, and theme palette.
+///
+/// # Returns
+///
+/// - `(Option<NodeId>, Option<NodeId>, String, String)` - Optional badge node, optional live timer text node, metadata line, and a11y suffix.
 #[must_use]
 fn build_thread_status_decoration(
     msg_count: usize,
@@ -479,15 +554,19 @@ fn build_thread_status_decoration(
     pending_approvals: usize,
     active_hint: &str,
     row_theme: (AppLocale, Color, ThemePalette),
-) -> (Option<NodeId>, String, String) {
+) -> (Option<NodeId>, Option<NodeId>, String, String) {
     let (locale, row_eff_bg, lp): (AppLocale, Color, ThemePalette) = row_theme;
     let elapsed_text: String = format_elapsed_compact(elapsed_secs);
-    let msgs_lbl: &str = t(locale, I18N_KEY_SIDEBAR_MSGS_SUFFIX);
     let approval_lbl: &str =
         I18nLabels::thread_run_status(locale, ThreadRunStatus::AwaitingApproval);
-    let running_lbl: &str = I18nLabels::thread_run_status(locale, ThreadRunStatus::Running);
-    let done_lbl: &str = I18nLabels::thread_run_status(locale, ThreadRunStatus::Completed);
-    let failed_lbl: &str = I18nLabels::thread_run_status(locale, ThreadRunStatus::Failed);
+    let (meta_line, a11y_suffix): (String, String) = format_thread_status_text(
+        msg_count,
+        updated_at,
+        status,
+        elapsed_secs,
+        active_hint,
+        locale,
+    );
     match status {
         ThreadRunStatus::AwaitingApproval => {
             let warn_col: Color = lp.get_warning();
@@ -540,13 +619,7 @@ fn build_thread_status_decoration(
                     }
                 }
             };
-            let meta_line: String = if elapsed_secs > 0 {
-                format!("{msg_count} {msgs_lbl} · {elapsed_text} · {approval_lbl}")
-            } else {
-                format!("{msg_count} {msgs_lbl} · {approval_lbl} · {updated_at}")
-            };
-            let a11y_suffix: String = format!(" · {approval_lbl}");
-            (Some(badge_node), meta_line, a11y_suffix)
+            (Some(badge_node), None, meta_line, a11y_suffix)
         }
         ThreadRunStatus::Running => {
             let pri_col: Color = lp.get_primary();
@@ -580,7 +653,8 @@ fn build_thread_status_decoration(
                 Flex::Shrink(FlexFactor::None)
                 Interact::PointerEvents(PointerEvents::None)
             };
-            let timer_display: String = elapsed_text.clone();
+            let mut timer_text_node: NodeId = NodeId::default();
+            let timer_display: String = elapsed_text;
             let badge_node: NodeId = view! {
                 row {
                     style: pill_style
@@ -588,19 +662,18 @@ fn build_thread_status_decoration(
                         style: dot_style
                     }
                     text {
+                        node_ref: timer_text_node
                         style: timer_style
                         { timer_display }
                     }
                 }
             };
-            let trimmed_hint: &str = active_hint.trim();
-            let meta_line: String = if !trimmed_hint.is_empty() {
-                format!("{running_lbl} · {elapsed_text} · {trimmed_hint}")
-            } else {
-                format!("{running_lbl} · {elapsed_text} · {msg_count} {msgs_lbl}")
-            };
-            let a11y_suffix: String = format!(" · {running_lbl} {elapsed_text}");
-            (Some(badge_node), meta_line, a11y_suffix)
+            (
+                Some(badge_node),
+                Some(timer_text_node),
+                meta_line,
+                a11y_suffix,
+            )
         }
         ThreadRunStatus::Completed => {
             let ok_col: Color = lp.get_success();
@@ -636,7 +709,7 @@ fn build_thread_status_decoration(
                     Flex::Shrink(FlexFactor::None)
                     Interact::PointerEvents(PointerEvents::None)
                 };
-                let timer_lbl: String = elapsed_text.clone();
+                let timer_lbl: String = elapsed_text;
                 view! {
                     row {
                         style: pill_style
@@ -661,17 +734,7 @@ fn build_thread_status_decoration(
                     }
                 }
             };
-            let meta_line: String = if elapsed_secs > 0 {
-                format!("{msg_count} {msgs_lbl} · {elapsed_text} · {updated_at}")
-            } else {
-                format!("{msg_count} {msgs_lbl} · {updated_at}")
-            };
-            let a11y_suffix: String = if elapsed_secs > 0 {
-                format!(" · {done_lbl} {elapsed_text}")
-            } else {
-                format!(" · {done_lbl}")
-            };
-            (Some(badge_node), meta_line, a11y_suffix)
+            (Some(badge_node), None, meta_line, a11y_suffix)
         }
         ThreadRunStatus::Failed => {
             let err_col: Color = lp.get_destructive();
@@ -707,14 +770,9 @@ fn build_thread_status_decoration(
                     }
                 }
             };
-            let meta_line: String = format!("{msg_count} {msgs_lbl} · {failed_lbl} · {updated_at}");
-            let a11y_suffix: String = format!(" · {failed_lbl}");
-            (Some(badge_node), meta_line, a11y_suffix)
+            (Some(badge_node), None, meta_line, a11y_suffix)
         }
-        ThreadRunStatus::Idle => {
-            let meta_line: String = format!("{msg_count} {msgs_lbl} · {updated_at}");
-            (None, meta_line, String::new())
-        }
+        ThreadRunStatus::Idle => (None, None, meta_line, a11y_suffix),
     }
 }
 
@@ -1052,73 +1110,84 @@ where
     btn
 }
 
-/// Recursively counts all descendant sub-agent threads beneath `thread_id`, guarding against cycles and depth overflow.
+/// Computes reachable descendant counts bottom-up with memoization in O(N) total time and zero `String` allocations.
 ///
 /// # Arguments
 ///
-/// - `&str` - Parent thread identifier whose descendants are counted.
-/// - `&BTreeMap<String, Vec<&ThreadSidebarRowMeta>>` - Map of parent thread id to direct child rows.
-/// - `usize` - Current recursion depth.
-/// - `&mut BTreeSet<String>` - Visited thread identifiers preventing cycles.
+/// - `&'a str` - Thread identifier to count descendants for.
+/// - `&HashMap<&'a str, Vec<&'a ThreadSidebarRowMeta>>` - Borrowed parent-to-children map.
+/// - `usize` - Current tree depth guard.
+/// - `&mut HashSet<&'a str>` - Active recursion stack preventing cycles.
+/// - `&mut HashMap<&'a str, usize>` - Memoized descendant counts.
 ///
 /// # Returns
 ///
 /// - `usize` - Total count of reachable descendant threads.
-fn count_thread_descendants(
-    thread_id: &str,
-    children_by_parent: &BTreeMap<String, Vec<&ThreadSidebarRowMeta>>,
+fn count_thread_descendants_memo<'a>(
+    thread_id: &'a str,
+    children_by_parent: &HashMap<&'a str, Vec<&'a ThreadSidebarRowMeta>>,
     depth: usize,
-    visited: &mut BTreeSet<String>,
+    active_stack: &mut HashSet<&'a str>,
+    memo: &mut HashMap<&'a str, usize>,
 ) -> usize {
     if depth >= HIST_SUBTREE_MAX_DEPTH {
         return 0;
     }
+    if let Some(&cached) = memo.get(thread_id) {
+        return cached;
+    }
     let Some(children) = children_by_parent.get(thread_id) else {
+        let _: Option<usize> = memo.insert(thread_id, 0);
         return 0;
     };
     let mut total: usize = 0;
     for child in children.iter() {
-        let cid: &str = child.get_id().as_str();
-        if !visited.insert(cid.to_string()) {
+        let cid: &'a str = child.get_id().as_str();
+        if !active_stack.insert(cid) {
             continue;
         }
         total = total.saturating_add(1);
-        total = total.saturating_add(count_thread_descendants(
+        total = total.saturating_add(count_thread_descendants_memo(
             cid,
             children_by_parent,
             depth.saturating_add(1),
-            visited,
+            active_stack,
+            memo,
         ));
+        let _: bool = active_stack.remove(cid);
     }
+    let _: Option<usize> = memo.insert(thread_id, total);
     total
 }
 
-/// Flattens a root thread and its currently expanded sub-agent descendants in depth-first order.
+/// Flattens a root thread and its currently expanded sub-agent descendants in depth-first order using borrowed `&str` keys and memoized O(N) descendant counts.
 ///
 /// # Arguments
 ///
 /// - `&'a ThreadSidebarRowMeta` - Thread metadata node to emit.
 /// - `usize` - Nesting depth (`0` for root threads).
-/// - `&BTreeMap<String, Vec<&'a ThreadSidebarRowMeta>>` - Map of parent thread id to direct child rows.
+/// - `&HashMap<&'a str, Vec<&'a ThreadSidebarRowMeta>>` - Borrowed map of parent thread id to direct child rows.
 /// - `&BTreeSet<String>` - Currently expanded parent thread identifiers.
-/// - `&mut BTreeSet<String>` - Visited thread identifiers guarding against cycles.
+/// - `&mut HashSet<&'a str>` - Borrowed visited thread identifiers guarding against cycles.
+/// - `&mut HashMap<&'a str, usize>` - Memoized descendant count cache.
 /// - `&mut Vec<(&'a ThreadSidebarRowMeta, usize, usize, bool)>` - Output list of `(entry, depth, descendant_count, is_expanded)`.
 fn flatten_thread_subtree<'a>(
     entry: &'a ThreadSidebarRowMeta,
     depth: usize,
-    children_by_parent: &BTreeMap<String, Vec<&'a ThreadSidebarRowMeta>>,
+    children_by_parent: &HashMap<&'a str, Vec<&'a ThreadSidebarRowMeta>>,
     expanded: &BTreeSet<String>,
-    visited: &mut BTreeSet<String>,
+    visited: &mut HashSet<&'a str>,
+    desc_memo: &mut HashMap<&'a str, usize>,
     out: &mut Vec<(&'a ThreadSidebarRowMeta, usize, usize, bool)>,
 ) {
-    let tid: &str = entry.get_id().as_str();
-    if !visited.insert(tid.to_string()) {
+    let tid: &'a str = entry.get_id().as_str();
+    if !visited.insert(tid) {
         return;
     }
-    let mut desc_visited: BTreeSet<String> = BTreeSet::new();
-    let _: bool = desc_visited.insert(tid.to_string());
+    let mut active_stack: HashSet<&'a str> = HashSet::new();
+    let _: bool = active_stack.insert(tid);
     let descendant_count: usize =
-        count_thread_descendants(tid, children_by_parent, depth, &mut desc_visited);
+        count_thread_descendants_memo(tid, children_by_parent, depth, &mut active_stack, desc_memo);
     let is_expanded: bool = descendant_count > 0 && expanded.contains(tid);
     out.push((entry, depth, descendant_count, is_expanded));
     if !is_expanded || depth >= HIST_SUBTREE_MAX_DEPTH {
@@ -1132,6 +1201,7 @@ fn flatten_thread_subtree<'a>(
                 children_by_parent,
                 expanded,
                 visited,
+                desc_memo,
                 out,
             );
         }
@@ -1572,13 +1642,15 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
         let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let lp: ThemePalette = live_tok.get_palette();
         let lg: ThemeGeometry = live_tok.get_geometry();
-        let threads: Vec<AgentConversationThread> = threads_bar_sig.get();
         let selected: BTreeSet<String> = selected_ids_sig.get();
         let selected_count: usize = selected.len();
-        let all_selected: bool = !threads.is_empty()
-            && threads
-                .iter()
-                .all(|item: &AgentConversationThread| selected.contains(item.get_id().as_str()));
+        let all_selected: bool =
+            threads_bar_sig.with_ref(|threads: &Vec<AgentConversationThread>| {
+                !threads.is_empty()
+                    && threads.iter().all(|item: &AgentConversationThread| {
+                        selected.contains(item.get_id().as_str())
+                    })
+            });
         let count_text: String = format_history_count_label(
             t(bar_loc, I18N_KEY_HISTORY_MULTI_SELECTED_COUNT),
             selected_count,
@@ -1728,12 +1800,16 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
     let run_states_sig: Signal<BTreeMap<String, ThreadSidebarRuntime>> =
         state.get_thread_run_states();
     let run_struct_memo: Memo<BTreeMap<String, (ThreadRunStatus, usize)>> = Memo::new(move || {
-        let map: BTreeMap<String, ThreadSidebarRuntime> = run_states_sig.get();
-        map.into_iter()
-            .map(|(tid, rt): (String, ThreadSidebarRuntime)| {
-                (tid, (rt.get_status(), rt.get_pending_approval_count()))
-            })
-            .collect()
+        run_states_sig.with_ref(|map: &BTreeMap<String, ThreadSidebarRuntime>| {
+            map.iter()
+                .map(|(tid, rt): (&String, &ThreadSidebarRuntime)| {
+                    (
+                        tid.clone(),
+                        (rt.get_status(), rt.get_pending_approval_count()),
+                    )
+                })
+                .collect()
+        })
     });
     let thread_meta_memo: Memo<Vec<ThreadSidebarRowMeta>> = Memo::new(move || {
         threads_sig.with_ref(|items: &Vec<AgentConversationThread>| {
@@ -1759,6 +1835,12 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
     });
     let locale_list_sig: Signal<AppLocale> = state.get_active_locale();
     let expanded_subtrees_sig: Signal<BTreeSet<String>> = state.get_expanded_thread_subtrees();
+    let mounted_row_visuals: Rc<RefCell<HashMap<String, HistoryRowVisuals>>> =
+        Rc::new(RefCell::new(HashMap::new()));
+    let mounted_row_visuals_build: Rc<RefCell<HashMap<String, HistoryRowVisuals>>> =
+        Rc::clone(&mounted_row_visuals);
+    let prev_active_tid: Rc<RefCell<String>> = Rc::new(RefCell::new(active_id_sig.get_untracked()));
+    let prev_active_tid_build: Rc<RefCell<String>> = Rc::clone(&prev_active_tid);
     let st_list: AgentClientState = state.clone();
     let build_thread_rows = move || -> Vec<NodeId> {
         let list_loc: AppLocale = locale_list_sig.get();
@@ -1766,7 +1848,10 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
         let lp: ThemePalette = live_tok.get_palette();
         let lg: ThemeGeometry = live_tok.get_geometry();
         let threads: Vec<ThreadSidebarRowMeta> = thread_meta_memo.get();
-        let active_id: String = active_id_sig.get();
+        let active_id: String = active_id_sig.get_untracked();
+        if let Ok(mut prev_slot) = prev_active_tid_build.try_borrow_mut() {
+            *prev_slot = active_id.clone();
+        }
         let expanded_subtrees: BTreeSet<String> = expanded_subtrees_sig.get();
         let run_struct: BTreeMap<String, (ThreadRunStatus, usize)> = run_struct_memo.get();
         let run_states_snap: BTreeMap<String, ThreadSidebarRuntime> =
@@ -1774,6 +1859,9 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
         let is_multi_select: bool = multi_select_sig.get();
         let selected_ids: BTreeSet<String> = selected_ids_sig.get();
         if threads.is_empty() {
+            if let Ok(mut map) = mounted_row_visuals_build.try_borrow_mut() {
+                map.clear();
+            }
             let empty_style: Style = style! {
                 Text::Size(Length::Number(12.0))
                 Text::Color(lp.get_muted_foreground())
@@ -1789,18 +1877,18 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
             mark_history_nodes_theme_owned(&[empty_node]);
             return vec![empty_node];
         }
-        let known_ids: BTreeSet<String> = threads
+        let known_ids: HashSet<&str> = threads
             .iter()
-            .map(|entry: &ThreadSidebarRowMeta| entry.get_id().clone())
+            .map(|entry: &ThreadSidebarRowMeta| entry.get_id().as_str())
             .collect();
-        let mut children_by_parent: BTreeMap<String, Vec<&ThreadSidebarRowMeta>> = BTreeMap::new();
+        let mut children_by_parent: HashMap<&str, Vec<&ThreadSidebarRowMeta>> = HashMap::new();
         for entry in threads.iter() {
             if let Some(pid) = entry.try_get_parent_thread_id()
                 && known_ids.contains(pid.as_str())
                 && pid.as_str() != entry.get_id().as_str()
             {
                 children_by_parent
-                    .entry(pid.clone())
+                    .entry(pid.as_str())
                     .or_default()
                     .push(entry);
             }
@@ -1831,14 +1919,23 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
             (t(list_loc, I18N_KEY_SIDEBAR_REMOTE_THREADS), remote_threads),
         ];
         let mut rows: Vec<NodeId> = Vec::with_capacity(threads.len() + 2);
+        let mut next_visuals: HashMap<String, HistoryRowVisuals> =
+            HashMap::with_capacity(threads.len());
+        let mut desc_memo: HashMap<&str, usize> = HashMap::with_capacity(threads.len());
         let row_radius: f32 = lg.get_radius_md();
+        let active_press_default: Color = lp
+            .interaction_colors(InteractionRole::NavItem, true, true, true)
+            .get_bg();
+        let inactive_press_default: Color = lp
+            .interaction_colors(InteractionRole::NavItem, false, true, true)
+            .get_bg();
         for (group_title, group_items) in thread_groups.into_iter() {
             if group_items.is_empty() {
                 continue;
             }
             let mut flat_items: Vec<(&ThreadSidebarRowMeta, usize, usize, bool)> =
                 Vec::with_capacity(group_items.len());
-            let mut visited: BTreeSet<String> = BTreeSet::new();
+            let mut visited: HashSet<&str> = HashSet::with_capacity(group_items.len());
             for root_entry in group_items.iter() {
                 flatten_thread_subtree(
                     root_entry,
@@ -1846,6 +1943,7 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                     &children_by_parent,
                     &expanded_subtrees,
                     &mut visited,
+                    &mut desc_memo,
                     &mut flat_items,
                 );
             }
@@ -1958,16 +2056,20 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                 } else {
                     lp.get_muted_foreground()
                 };
-                let (badge_opt, meta_line, a11y_suffix): (Option<NodeId>, String, String) =
-                    build_thread_status_decoration(
-                        entry.get_message_count(),
-                        entry.get_updated_at().as_str(),
-                        status,
-                        elapsed_secs,
-                        pending_approvals,
-                        active_hint,
-                        (list_loc, row_eff_bg, lp),
-                    );
+                let (badge_opt, timer_text_opt, meta_line, a11y_suffix): (
+                    Option<NodeId>,
+                    Option<NodeId>,
+                    String,
+                    String,
+                ) = build_thread_status_decoration(
+                    entry.get_message_count(),
+                    entry.get_updated_at().as_str(),
+                    status,
+                    elapsed_secs,
+                    pending_approvals,
+                    active_hint,
+                    (list_loc, row_eff_bg, lp),
+                );
                 let st_sel: AgentClientState = st_list.clone();
                 let consumed_click: Rc<Cell<bool>> = Rc::clone(&consumed_list);
                 let thread_id_click: String = thread_id.clone();
@@ -2055,8 +2157,10 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                 let remote_a11y: String = remote_pc_name_opt
                     .map(|pc_name: &str| format!(" · {pc_prefix} · {pc_name}"))
                     .unwrap_or_default();
-                let item_a11y: String = format!("{title_text}{remote_a11y}{a11y_suffix}");
+                let item_a11y_base: String = format!("{title_text}{remote_a11y}");
+                let item_a11y: String = format!("{item_a11y_base}{a11y_suffix}");
                 let mut title_row_node: NodeId = NodeId::default();
+                let mut title_text_node: NodeId = NodeId::default();
                 let mut meta_text_node: NodeId = NodeId::default();
                 let content_col: NodeId = if let Some(pc_name) = remote_pc_name_opt {
                     let remote_badge: NodeId =
@@ -2085,6 +2189,7 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                                 node_ref: title_row_node
                                 style: title_row_style
                                 text {
+                                    node_ref: title_text_node
                                     style: row_title_style
                                     { title_text }
                                 }
@@ -2108,6 +2213,7 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                                 node_ref: title_row_node
                                 style: title_row_style
                                 text {
+                                    node_ref: title_text_node
                                     style: row_title_style
                                     { title_text }
                                 }
@@ -2237,6 +2343,7 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                     let msg_count_tick: usize = entry.get_message_count();
                     let updated_at_tick: String = entry.get_updated_at().clone();
                     let tid_tick: String = thread_id.clone();
+                    let a11y_base_tick: String = item_a11y_base;
                     let last_seen: RefCell<(u64, String)> =
                         RefCell::new((elapsed_secs, active_hint.to_string()));
                     let ctx_tick: Context = Context::current();
@@ -2259,21 +2366,39 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                                 }
                                 *prev_slot = (next_secs, next_hint.clone());
                             }
-                            let (_, next_meta, _): (Option<NodeId>, String, String) =
-                                build_thread_status_decoration(
+                            let (next_meta, next_a11y_suffix): (String, String) =
+                                format_thread_status_text(
                                     msg_count_tick,
                                     updated_at_tick.as_str(),
                                     status,
                                     next_secs,
-                                    pending_approvals,
                                     &next_hint,
-                                    (locale_list_sig.get_untracked(), row_eff_bg, lp),
+                                    locale_list_sig.get_untracked(),
                                 );
+                            let next_timer_text: Option<String> = if timer_text_opt.is_some() {
+                                Some(format_elapsed_compact(next_secs))
+                            } else {
+                                None
+                            };
+                            let next_item_a11y: String =
+                                format!("{a11y_base_tick}{next_a11y_suffix}");
                             let write_meta = move |tree: &mut SceneTree| {
                                 if let Some(mnode) = tree.get_node_mut(meta_text_node) {
                                     let _: &mut SceneNode =
                                         mnode.set_kind(NodeKind::Text(next_meta));
                                     tree.mark_dirty(meta_text_node, DIRTY_TEXT | DIRTY_PAINT);
+                                }
+                                if let (Some(tnid), Some(t_txt)) = (timer_text_opt, next_timer_text)
+                                    && let Some(tnode) = tree.get_node_mut(tnid)
+                                {
+                                    let _: &mut SceneNode = tnode.set_kind(NodeKind::Text(t_txt));
+                                    tree.mark_dirty(tnid, DIRTY_TEXT | DIRTY_PAINT);
+                                }
+                                if let Some(inode) = tree.get_node_mut(item_node)
+                                    && let Some(mut props) = inode.a11y_props_ref().cloned()
+                                {
+                                    let _: &mut A11yProps = props.set_label(next_item_a11y);
+                                    let _: &mut SceneNode = inode.set_a11y(Some(props));
                                 }
                             };
                             sc_tick.with_write(write_meta, ());
@@ -2286,20 +2411,64 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                     };
                     ctx_tick.get_scene().with_write(attach_tick, ());
                 }
-                let press_bg: Color = lp
-                    .interaction_colors(InteractionRole::NavItem, is_active, true, true)
-                    .get_bg();
+                let (active_idle_bg, inactive_idle_bg): (Color, Color) = if is_selected {
+                    (row_bg, row_bg)
+                } else if is_approval && !is_multi_select {
+                    let warn_col: Color = lp.get_warning();
+                    (
+                        ThemeTokens::blend_over(
+                            warn_col.with_alpha(HIST_APPROVAL_ACTIVE_BG_ALPHA),
+                            lp.get_card(),
+                        ),
+                        ThemeTokens::blend_over(
+                            warn_col.with_alpha(HIST_APPROVAL_BG_ALPHA),
+                            lp.get_card(),
+                        ),
+                    )
+                } else if !is_multi_select {
+                    (lp.get_accent(), COLOR_TRANSPARENT)
+                } else {
+                    (COLOR_TRANSPARENT, COLOR_TRANSPARENT)
+                };
+                let press_bg: Color = if is_active {
+                    active_press_default
+                } else {
+                    inactive_press_default
+                };
+                let idle_bg_cell: Rc<Cell<Color>> = Rc::new(Cell::new(row_bg));
+                let press_bg_cell: Rc<Cell<Color>> = Rc::new(Cell::new(press_bg));
                 attach_history_thread_row_interaction(
                     item_node,
                     &st_list,
                     thread_id.clone(),
-                    (row_bg, hover_bg, press_bg, row_border, row_radius),
+                    (
+                        Rc::clone(&idle_bg_cell),
+                        hover_bg,
+                        Rc::clone(&press_bg_cell),
+                        row_border,
+                        row_radius,
+                    ),
                     (
                         Rc::clone(&consumed_list),
                         Rc::clone(&timer_list),
                         Rc::clone(&gen_list),
                         Rc::clone(&thread_list),
                     ),
+                );
+                let _: Option<HistoryRowVisuals> = next_visuals.insert(
+                    thread_id.clone(),
+                    HistoryRowVisuals {
+                        item_node,
+                        title_text_node,
+                        idle_bg_cell,
+                        press_bg_cell,
+                        active_idle_bg,
+                        inactive_idle_bg,
+                        active_press_bg: active_press_default,
+                        inactive_press_bg: inactive_press_default,
+                        is_approval,
+                        is_selected,
+                    },
                 );
                 let tid_ctx_menu: String = thread_id;
                 let st_row_key: AgentClientState = st_list.clone();
@@ -2321,6 +2490,9 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                 rows.push(item_node);
             }
         }
+        if let Ok(mut map) = mounted_row_visuals_build.try_borrow_mut() {
+            *map = next_visuals;
+        }
         mark_history_nodes_theme_owned(&rows);
         rows
     };
@@ -2339,6 +2511,80 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
             bind_children: build_thread_rows
         }
     };
+    let ctx_active_row: Context = Context::current();
+    let scene_active_row: SceneHandle = ctx_active_row.get_scene().clone();
+    let visuals_eff: Rc<RefCell<HashMap<String, HistoryRowVisuals>>> =
+        Rc::clone(&mounted_row_visuals);
+    let prev_tid_eff: Rc<RefCell<String>> = Rc::clone(&prev_active_tid);
+    let (active_row_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        Effect::new(move || {
+            let next_tid: String = active_id_sig.get();
+            let old_tid: String = prev_tid_eff
+                .try_borrow_mut()
+                .map(|mut slot: RefMut<'_, String>| {
+                    let prev: String = slot.clone();
+                    *slot = next_tid.clone();
+                    prev
+                })
+                .unwrap_or_default();
+            if old_tid == next_tid {
+                return;
+            }
+            let Ok(map) = visuals_eff.try_borrow() else {
+                return;
+            };
+            let restyle: fn(&mut SceneTree, &HistoryRowVisuals, bool) =
+                |tree: &mut SceneTree, vis: &HistoryRowVisuals, make_active: bool| {
+                    let next_idle: Color = if make_active {
+                        vis.active_idle_bg
+                    } else {
+                        vis.inactive_idle_bg
+                    };
+                    let next_press: Color = if make_active {
+                        vis.active_press_bg
+                    } else {
+                        vis.inactive_press_bg
+                    };
+                    vis.idle_bg_cell.set(next_idle);
+                    vis.press_bg_cell.set(next_press);
+                    if let Some(node) = tree.get_node_mut(vis.item_node) {
+                        let _: &mut PaintStyle = node
+                            .get_mut_style()
+                            .get_mut_paint()
+                            .set_background(Some(next_idle));
+                        tree.mark_dirty(vis.item_node, DIRTY_PAINT);
+                    }
+                    let next_weight: FontWeight =
+                        if (make_active || vis.is_approval) || vis.is_selected {
+                            FontWeight::Medium
+                        } else {
+                            FontWeight::Normal
+                        };
+                    if let Some(tnode) = tree.get_node_mut(vis.title_text_node) {
+                        let _: &mut TextStyle =
+                            tnode.get_mut_style().get_mut_text().set_weight(next_weight);
+                        tree.mark_dirty(vis.title_text_node, DIRTY_TEXT | DIRTY_PAINT);
+                    }
+                };
+            scene_active_row.with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(old_vis) = map.get(old_tid.as_str()) {
+                        restyle(tree, old_vis, false);
+                    }
+                    if let Some(new_vis) = map.get(next_tid.as_str()) {
+                        restyle(tree, new_vis, true);
+                    }
+                },
+                (),
+            );
+        })
+    });
+    ctx_active_row.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.attach_scope(thread_list_col, active_row_scope);
+        },
+        (),
+    );
     let footer_divider: NodeId = view! {
         EuvDivider {
             tokens: init_tok

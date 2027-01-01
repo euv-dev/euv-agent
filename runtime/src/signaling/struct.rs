@@ -72,3 +72,13 @@ pub(crate) struct ParsedWsUrl {
     /// Request path and optional query string starting with `/`.
     pub(crate) path: String,
 }
+
+/// Cursor-indexed WebSocket receive buffer amortizing compaction instead of draining per frame.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug, Default)]
+pub(crate) struct WsRxBuffer {
+    /// Backing receive byte storage.
+    pub(crate) data: Vec<u8>,
+    /// Start index of the unread byte slice inside `data`.
+    pub(crate) cursor: usize,
+}

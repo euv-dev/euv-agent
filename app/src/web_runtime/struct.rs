@@ -43,6 +43,8 @@ pub struct WebActiveThreadRun {
     pub(crate) remote_peer: Option<PairedPcProfile>,
     /// Latest system-free conversation checkpoint captured during this Web turn for reuse on retry.
     pub(crate) last_checkpoint_convo: Vec<LlmChatMessage>,
+    /// Buffered streaming events coalesced per `requestAnimationFrame` tick before applying reactive UI updates.
+    pub(crate) pending_events: Vec<LlmStreamEvent>,
 }
 
 /// Active browser live media stream and offscreen `<video>` capture surface for Web Camera or Screen Share.

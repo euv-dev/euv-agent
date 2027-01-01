@@ -583,6 +583,7 @@ fn dynamic_logic_pipeline_rolls_back_state_and_side_effects_on_error() {
         },
         DynamicLogicOp::RunScript {
             code: "let broken = ;".to_string(),
+            compiled: CompiledScriptCache::default(),
         },
         DynamicLogicOp::Increment {
             key: "count".to_string(),
@@ -627,4 +628,39 @@ fn dynamic_logic_pipeline_rolls_back_state_and_side_effects_on_error() {
     assert!(ok_report.try_get_error().is_none());
     assert_eq!(ok_report.get_state().get("count"), Some(&Value::from(12)));
     assert_eq!(committed_effects.len(), 1);
+}
+
+#[test]
+fn compiled_script_cache_reuses_arc_and_slot_vm_handles_nested_scopes_and_cow_fences() {
+    let cache: CompiledScriptCache = CompiledScriptCache::default();
+    let script_a: &str = "let acc = 0; let i = 0; while (i < 5) { let step = i * 2; acc = acc + step; i = i + 1; } state.sum = acc; let obj = { a: 1 }; obj.a = obj.a + acc; state.nested = obj.a;";
+    let compiled_first: Arc<CompiledScript> = cache.get_or_compile(script_a).unwrap();
+    let ptr_first: *const CompiledScript = Arc::as_ptr(&compiled_first);
+    let compiled_second: Arc<CompiledScript> = cache.get_or_compile(script_a).unwrap();
+    let ptr_second: *const CompiledScript = Arc::as_ptr(&compiled_second);
+    assert_eq!(ptr_first, ptr_second);
+    let state_init: BTreeMap<String, Value> = BTreeMap::new();
+    let ev_empty: BTreeMap<String, Value> = BTreeMap::new();
+    let exec_res: DynamicScriptExecResult =
+        DynamicScriptVm::execute_compiled(&compiled_first, &state_init, &ev_empty, (320.0, 240.0))
+            .unwrap();
+    assert_eq!(exec_res.get_next_state().get("sum"), Some(&Value::from(20)));
+    assert_eq!(
+        exec_res.get_next_state().get("nested"),
+        Some(&Value::from(21))
+    );
+    let script_b: &str = "let x = 7; state.sum = x * 3;";
+    let compiled_b: Arc<CompiledScript> = cache.get_or_compile(script_b).unwrap();
+    let exec_b: DynamicScriptExecResult =
+        DynamicScriptVm::execute_compiled(&compiled_b, &state_init, &ev_empty, (320.0, 240.0))
+            .unwrap();
+    assert_eq!(exec_b.get_next_state().get("sum"), Some(&Value::from(21)));
+    let crlf_md: &str = "Header\r\n```openui\r\nroot = Badge(\"OK\", \"success\")\r\n```\r\n```euv-ui\r\nnot-valid-json\r\n```\r\nTail";
+    let parsed_crlf: ParsedAiResponse = DynamicUiBlock::parse_ai_response_segments(crlf_md);
+    assert_eq!(parsed_crlf.get_ui_block_count(), 1);
+    assert!(!parsed_crlf.get_has_pending_ui_stream());
+    let lf_md: &str = "Plain line one\nPlain line two\n";
+    let parsed_lf: ParsedAiResponse = DynamicUiBlock::parse_ai_response_segments(lf_md);
+    assert_eq!(parsed_lf.get_ui_block_count(), 0);
+    assert_eq!(parsed_lf.get_segments().len(), 1);
 }

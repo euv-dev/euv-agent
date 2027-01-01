@@ -1328,9 +1328,16 @@ impl GuestApp for AgentGuestApp {
                     if channel == AGENT_GUEST_CHANNEL_SELECT_THREAD {
                         if let Ok(thread_id) = from_utf8(payload) {
                             if let Some(st) = agent_state.as_ref() {
-                                let exists: bool = st.get_threads().get_untracked().iter().any(
-                                    |t: &AgentConversationThread| t.get_id().as_str() == thread_id,
-                                );
+                                let exists: bool = st
+                                    .get_threads()
+                                    .try_with_ref_untracked(
+                                        |threads: &Vec<AgentConversationThread>| {
+                                            threads.iter().any(|t: &AgentConversationThread| {
+                                                t.get_id().as_str() == thread_id
+                                            })
+                                        },
+                                    )
+                                    .unwrap_or(false);
                                 if exists {
                                     st.select_thread(thread_id);
                                 } else {

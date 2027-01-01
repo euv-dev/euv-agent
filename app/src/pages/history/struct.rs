@@ -40,3 +40,27 @@ pub struct HistoryPane {
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
 }
+
+/// Retained per-row visual handles enabling O(1) in-place active thread restyling without rebuilding the history list.
+pub(crate) struct HistoryRowVisuals {
+    /// Root clickable row node.
+    pub(crate) item_node: NodeId,
+    /// Title text node whose font weight toggles on active state changes.
+    pub(crate) title_text_node: NodeId,
+    /// Shared resting background color read by hover/press effects.
+    pub(crate) idle_bg_cell: Rc<Cell<Color>>,
+    /// Shared pressed background color read by hover/press effects.
+    pub(crate) press_bg_cell: Rc<Cell<Color>>,
+    /// Resting background when this row is active.
+    pub(crate) active_idle_bg: Color,
+    /// Resting background when this row is inactive.
+    pub(crate) inactive_idle_bg: Color,
+    /// Pressed background when this row is active.
+    pub(crate) active_press_bg: Color,
+    /// Pressed background when this row is inactive.
+    pub(crate) inactive_press_bg: Color,
+    /// Whether this row is in approval-waiting state (always emphasized).
+    pub(crate) is_approval: bool,
+    /// Whether this row is multi-selected.
+    pub(crate) is_selected: bool,
+}

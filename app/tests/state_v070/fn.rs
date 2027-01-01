@@ -2496,35 +2496,35 @@ fn ui_i18n_strings_sync_with_app_locale() {
     ReactiveRuntime::reset();
     let en_strings: UiI18nStrings = build_euv_ui_i18n(AppLocale::En);
     assert_eq!(
-        en_strings.get_copy().as_str(),
+        &**en_strings.get_copy(),
         t(AppLocale::En, I18N_KEY_CHAT_BTN_COPY)
     );
     assert_eq!(
-        en_strings.get_close().as_str(),
+        &**en_strings.get_close(),
         t(AppLocale::En, I18N_KEY_EXPLORER_CLOSE)
     );
     assert_eq!(
-        en_strings.get_fullscreen().as_str(),
+        &**en_strings.get_fullscreen(),
         t(AppLocale::En, I18N_KEY_TOPOLOGY_FULLSCREEN)
     );
     set_current_ui_locale(AppLocale::ZhCn);
     let zh_active: UiI18nStrings = UiI18nStrings::current();
     assert_eq!(
-        zh_active.get_copy().as_str(),
+        &**zh_active.get_copy(),
         t(AppLocale::ZhCn, I18N_KEY_CHAT_BTN_COPY)
     );
     assert_eq!(
-        zh_active.get_send().as_str(),
+        &**zh_active.get_send(),
         t(AppLocale::ZhCn, I18N_KEY_CHAT_BTN_SEND)
     );
     assert_eq!(
-        zh_active.get_show_password().as_str(),
+        &**zh_active.get_show_password(),
         t(AppLocale::ZhCn, I18N_KEY_UI_SHOW_PASSWORD)
     );
     set_current_ui_locale(AppLocale::En);
     let en_restored: UiI18nStrings = UiI18nStrings::current();
     assert_eq!(
-        en_restored.get_copy().as_str(),
+        &**en_restored.get_copy(),
         t(AppLocale::En, I18N_KEY_CHAT_BTN_COPY)
     );
     ReactiveRuntime::reset();

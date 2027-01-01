@@ -501,19 +501,20 @@ pub(crate) fn compile_openui_program_to_block(
     if program.entry_ident.is_empty() {
         return Err("OpenUI-Lang program has no root statement".to_string());
     }
-    let Some(root_expr) = program.bindings.get(&program.entry_ident).cloned() else {
+    let Some(root_expr) = program.bindings.get(&program.entry_ident) else {
         return Err("OpenUI-Lang entry binding missing".to_string());
     };
-    let mut ctx: OpenUiCompileCtx = OpenUiCompileCtx {
-        bindings: program.bindings.clone(),
+    let mut ctx: OpenUiCompileCtx<'_> = OpenUiCompileCtx {
+        bindings: &program.bindings,
         initial_state: BTreeMap::new(),
         handlers: BTreeMap::new(),
         next_action_id: 0,
         streaming,
     };
-    if let Some(OpenUiExpr::Object(state_map)) = ctx.bindings.get(OPENUI_STATE_IDENT).cloned() {
-        for (k, v) in state_map {
-            let _: Option<serde_json::Value> = ctx.initial_state.insert(k, ctx.expr_to_json(&v, 0));
+    if let Some(OpenUiExpr::Object(state_map)) = program.bindings.get(OPENUI_STATE_IDENT) {
+        for (k, v) in state_map.iter() {
+            let _: Option<serde_json::Value> =
+                ctx.initial_state.insert(k.clone(), ctx.expr_to_json(v, 0));
         }
     }
     ctx.register_named_script_handlers();
@@ -530,7 +531,7 @@ pub(crate) fn compile_openui_program_to_block(
         .filter(|s: &String| !s.trim().is_empty())
         .unwrap_or_else(|| DEFAULT_OPENUI_TITLE.to_string());
     let root_node: EuvDynamicNode = ctx
-        .compile_node(&root_expr, 0)
+        .compile_node(root_expr, 0)
         .ok_or_else(|| "OpenUI-Lang root expression did not compile to a UI node".to_string())?;
     let block: DynamicUiBlock = DynamicUiBlock::LiveEuvApp {
         app_id: explicit_app_id,

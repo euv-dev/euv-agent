@@ -222,24 +222,83 @@ fn is_cjk_char(ch: char) -> bool {
 
 /// Emits unigrams and overlapping 2-character bigrams for a contiguous CJK run and clears the buffer.
 ///
+/// Streams CJK unigrams and overlapping bigrams from `cjk_run` directly into `on_token` without allocating intermediate `Vec<String>` buffers.
+///
 /// # Arguments
 ///
 /// - `&mut Vec<char>` - Buffered contiguous CJK characters to flush.
-/// - `&mut Vec<String>` - Output token list receiving unigrams and bigrams.
-fn flush_cjk_run(cjk_run: &mut Vec<char>, tokens: &mut Vec<String>) {
+/// - `&mut String` - Reusable scratch buffer for formatting single characters and bigrams.
+/// - `&mut F` - Callback invoked with each emitted token slice.
+fn flush_cjk_run_each<F>(cjk_run: &mut Vec<char>, scratch: &mut String, on_token: &mut F)
+where
+    F: FnMut(&str),
+{
     if cjk_run.is_empty() {
         return;
     }
-    for ch in cjk_run.iter() {
-        tokens.push(ch.to_string());
+    for &ch in cjk_run.iter() {
+        scratch.clear();
+        scratch.push(ch);
+        on_token(scratch.as_str());
     }
     for pair in cjk_run.windows(2) {
-        let mut bigram: String = String::with_capacity(pair[0].len_utf8() + pair[1].len_utf8());
-        bigram.push(pair[0]);
-        bigram.push(pair[1]);
-        tokens.push(bigram);
+        scratch.clear();
+        scratch.push(pair[0]);
+        scratch.push(pair[1]);
+        on_token(scratch.as_str());
     }
     cjk_run.clear();
+}
+
+/// Streams lowercase alphanumeric words plus CJK unigrams and overlapping bigrams from `text` into `on_token` reusing caller-owned scratch buffers with zero per-token heap allocations.
+///
+/// # Arguments
+///
+/// - `&str` - Input UTF-8 text to tokenize.
+/// - `&mut String` - Reusable buffer for the active alphanumeric token.
+/// - `&mut Vec<char>` - Reusable buffer for contiguous CJK runs.
+/// - `&mut String` - Reusable scratch buffer for emitting CJK unigrams and bigrams.
+/// - `&mut F` - Callback invoked once per emitted token slice.
+fn for_each_bm25_token<F>(
+    text: &str,
+    current: &mut String,
+    cjk_run: &mut Vec<char>,
+    cjk_scratch: &mut String,
+    on_token: &mut F,
+) where
+    F: FnMut(&str),
+{
+    current.clear();
+    cjk_run.clear();
+    for ch in text.chars() {
+        if is_cjk_char(ch) {
+            if !current.is_empty() {
+                on_token(current.as_str());
+                current.clear();
+            }
+            cjk_run.push(ch);
+        } else if ch.is_alphanumeric() {
+            flush_cjk_run_each(cjk_run, cjk_scratch, on_token);
+            if ch.is_ascii() {
+                current.push(ch.to_ascii_lowercase());
+            } else {
+                for lower_ch in ch.to_lowercase() {
+                    current.push(lower_ch);
+                }
+            }
+        } else {
+            flush_cjk_run_each(cjk_run, cjk_scratch, on_token);
+            if !current.is_empty() {
+                on_token(current.as_str());
+                current.clear();
+            }
+        }
+    }
+    flush_cjk_run_each(cjk_run, cjk_scratch, on_token);
+    if !current.is_empty() {
+        on_token(current.as_str());
+        current.clear();
+    }
 }
 
 /// Tokenizes arbitrary UTF-8 text into lowercase alphanumeric words plus CJK unigrams and overlapping bigrams for BM25 scoring.
@@ -256,34 +315,20 @@ pub(crate) fn tokenize_for_bm25(text: &str) -> Vec<String> {
     let mut tokens: Vec<String> = Vec::new();
     let mut current: String = String::new();
     let mut cjk_run: Vec<char> = Vec::new();
-    for ch in text.chars() {
-        if is_cjk_char(ch) {
-            if !current.is_empty() {
-                tokens.push(current);
-                current = String::new();
-            }
-            cjk_run.push(ch);
-        } else if ch.is_alphanumeric() {
-            flush_cjk_run(&mut cjk_run, &mut tokens);
-            for lower_ch in ch.to_lowercase() {
-                current.push(lower_ch);
-            }
-        } else {
-            flush_cjk_run(&mut cjk_run, &mut tokens);
-            if !current.is_empty() {
-                tokens.push(current);
-                current = String::new();
-            }
-        }
-    }
-    flush_cjk_run(&mut cjk_run, &mut tokens);
-    if !current.is_empty() {
-        tokens.push(current);
-    }
+    let mut cjk_scratch: String = String::new();
+    for_each_bm25_token(
+        text,
+        &mut current,
+        &mut cjk_run,
+        &mut cjk_scratch,
+        &mut |tok: &str| {
+            tokens.push(tok.to_string());
+        },
+    );
     tokens
 }
 
-/// Scores field-weighted documents against `query` using Okapi BM25 over [`tokenize_for_bm25`] tokens.
+/// Scores field-weighted documents against `query` using Okapi BM25 over [`tokenize_for_bm25`] tokens with flat query-indexed term frequency arrays and zero per-document `HashMap` allocations.
 ///
 /// # Arguments
 ///
@@ -305,54 +350,78 @@ pub(crate) fn score_weighted_texts_bm25(
     if query_tokens.is_empty() {
         return Vec::new();
     }
-    let doc_count: usize = docs.len();
-    let mut doc_term_freqs: Vec<HashMap<String, f64>> = Vec::with_capacity(doc_count);
-    let mut doc_lengths: Vec<f64> = Vec::with_capacity(doc_count);
-    let mut doc_freq: HashMap<String, usize> = HashMap::new();
-    let mut total_len: f64 = 0.0;
-    for fields in docs.iter() {
-        let mut tf: HashMap<String, f64> = HashMap::new();
-        let mut weighted_len: f64 = 0.0;
-        for (text, weight) in fields.iter() {
-            if *weight <= 0.0 {
-                continue;
-            }
-            for tok in tokenize_for_bm25(text).into_iter() {
-                let slot: &mut f64 = tf.entry(tok).or_insert(0.0);
-                *slot += *weight;
-                weighted_len += *weight;
-            }
-        }
-        for term in tf.keys() {
-            let df_slot: &mut usize = doc_freq.entry(term.clone()).or_insert(0);
-            *df_slot += 1;
-        }
-        total_len += weighted_len;
-        doc_lengths.push(weighted_len);
-        doc_term_freqs.push(tf);
-    }
-    let avg_dl: f64 = (total_len / (doc_count as f64)).max(1.0);
-    let n_f64: f64 = doc_count as f64;
-    let mut unique_query: Vec<String> = Vec::new();
-    let mut q_seen: HashSet<String> = HashSet::new();
+    let mut unique_query: Vec<String> = Vec::with_capacity(query_tokens.len());
+    let mut q_seen: HashSet<String> = HashSet::with_capacity(query_tokens.len());
     for tok in query_tokens.into_iter() {
         if q_seen.insert(tok.clone()) {
             unique_query.push(tok);
         }
     }
+    let q_len: usize = unique_query.len();
+    let mut query_idx: HashMap<&str, usize> = HashMap::with_capacity(q_len);
+    for (qi, q_tok) in unique_query.iter().enumerate() {
+        let _: Option<usize> = query_idx.insert(q_tok.as_str(), qi);
+    }
+    let doc_count: usize = docs.len();
+    let mut doc_q_tf: Vec<f64> = vec![0.0; doc_count.saturating_mul(q_len)];
+    let mut doc_lengths: Vec<f64> = Vec::with_capacity(doc_count);
+    let mut q_df: Vec<usize> = vec![0; q_len];
+    let mut doc_seen_q: Vec<u32> = vec![0; q_len];
+    let mut total_len: f64 = 0.0;
+    let mut current: String = String::with_capacity(32);
+    let mut cjk_run: Vec<char> = Vec::with_capacity(16);
+    let mut cjk_scratch: String = String::with_capacity(8);
+    for (doc_idx, fields) in docs.iter().enumerate() {
+        let doc_base: usize = doc_idx.saturating_mul(q_len);
+        let doc_gen: u32 = (doc_idx as u32).wrapping_add(1);
+        if doc_gen == 0 {
+            doc_seen_q.fill(0);
+        }
+        let mut weighted_len: f64 = 0.0;
+        for (text, weight) in fields.iter() {
+            let w: f64 = *weight;
+            if w <= 0.0 {
+                continue;
+            }
+            for_each_bm25_token(
+                text,
+                &mut current,
+                &mut cjk_run,
+                &mut cjk_scratch,
+                &mut |tok: &str| {
+                    weighted_len += w;
+                    if let Some(&qi) = query_idx.get(tok) {
+                        doc_q_tf[doc_base + qi] += w;
+                        if doc_seen_q[qi] != doc_gen {
+                            doc_seen_q[qi] = doc_gen;
+                            q_df[qi] += 1;
+                        }
+                    }
+                },
+            );
+        }
+        total_len += weighted_len;
+        doc_lengths.push(weighted_len);
+    }
+    let avg_dl: f64 = (total_len / (doc_count as f64)).max(1.0);
+    let n_f64: f64 = doc_count as f64;
+    let mut q_idf: Vec<f64> = Vec::with_capacity(q_len);
+    for &df_cnt in q_df.iter() {
+        let df: f64 = df_cnt as f64;
+        q_idf.push((((n_f64 - df + 0.5) / (df + 0.5)) + 1.0).ln());
+    }
     let mut scored: Vec<(usize, f64)> = Vec::new();
-    for (idx, (tf_map, dl_ref)) in doc_term_freqs.iter().zip(doc_lengths.iter()).enumerate() {
-        let dl: f64 = *dl_ref;
+    for (idx, &dl) in doc_lengths.iter().enumerate() {
+        let doc_base: usize = idx.saturating_mul(q_len);
+        let dl_norm: f64 = BM25_K1 * (1.0 - BM25_B + BM25_B * (dl / avg_dl));
         let mut score: f64 = 0.0;
-        for q_tok in unique_query.iter() {
-            let tf: f64 = tf_map.get(q_tok).copied().unwrap_or(0.0);
+        for qi in 0..q_len {
+            let tf: f64 = doc_q_tf[doc_base + qi];
             if tf <= 0.0 {
                 continue;
             }
-            let df: f64 = doc_freq.get(q_tok).copied().unwrap_or(0) as f64;
-            let idf: f64 = (((n_f64 - df + 0.5) / (df + 0.5)) + 1.0).ln();
-            let denom: f64 = tf + BM25_K1 * (1.0 - BM25_B + BM25_B * (dl / avg_dl));
-            score += idf * ((tf * (BM25_K1 + 1.0)) / denom.max(0.0001));
+            let denom: f64 = tf + dl_norm;
+            score += q_idf[qi] * ((tf * (BM25_K1 + 1.0)) / denom.max(0.0001));
         }
         if score > 0.0 {
             scored.push((idx, score));

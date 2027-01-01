@@ -7,8 +7,19 @@ pub struct DynamicScriptVm;
 /// Pre-parsed sandboxed script AST reusable across 60fps canvas draws and repeated event ticks without re-lexing or re-parsing.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CompiledScript {
+    /// Original script source string used to guard against stale cache reuse if `code` is mutated in place.
+    pub(crate) source: String,
     /// Parsed top-level statement sequence.
     pub(crate) stmts: Vec<ScriptStmt>,
+    /// Total dense lexical local slot count assigned at compile time.
+    pub(crate) local_count: usize,
+}
+
+/// Lock-free lazy cache storing a compiled [`CompiledScript`] on `DynamicLogicOp::RunScript` so repeated 60fps ticks skip lexing and parsing.
+#[derive(Default)]
+pub struct CompiledScriptCache {
+    /// Lazily populated shared compiled script AST.
+    pub(crate) cell: OnceLock<Arc<CompiledScript>>,
 }
 
 /// Structured outcome produced by executing one sandboxed script against a reactive state map.
@@ -43,8 +54,8 @@ pub(crate) struct ScriptExecEnv<'a> {
     pub(crate) state: Cow<'a, BTreeMap<String, serde_json::Value>>,
     /// Immutable borrowed interaction event map (`event.*`).
     pub(crate) event: &'a BTreeMap<String, serde_json::Value>,
-    /// Scoped local variable frames (`let x = ...`).
-    pub(crate) scopes: Vec<BTreeMap<String, serde_json::Value>>,
+    /// Flat O(1) slot-indexed local variable storage allocated once per script invocation.
+    pub(crate) locals: Vec<serde_json::Value>,
     /// Logical canvas dimensions `(width, height)`.
     pub(crate) canvas_size: (f32, f32),
     /// Accumulated 2D GPU vector draw commands.
