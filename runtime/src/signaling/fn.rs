@@ -229,21 +229,68 @@ pub(crate) fn save_signal_networks(
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
 fn generate_ws_nonce_16() -> [u8; 16] {
-    static NONCE_COUNTER: AtomicU64 = AtomicU64::new(1);
-    let seq: u64 = NONCE_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let seq: u64 = WS_NONCE_COUNTER.fetch_add(1, Ordering::Relaxed);
     let nanos: u128 = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d: Duration| d.as_nanos())
         .unwrap_or(0);
     let pid: u32 = process::id();
-    let mut seed: Vec<u8> = Vec::with_capacity(28);
-    seed.extend_from_slice(&seq.to_le_bytes());
-    seed.extend_from_slice(&nanos.to_le_bytes());
-    seed.extend_from_slice(&pid.to_le_bytes());
+    let mut seed: [u8; 28] = [0u8; 28];
+    seed[0..8].copy_from_slice(&seq.to_le_bytes());
+    seed[8..24].copy_from_slice(&nanos.to_le_bytes());
+    seed[24..28].copy_from_slice(&pid.to_le_bytes());
     let digest: [u8; 20] = sha1_digest(&seed);
     let mut out: [u8; 16] = [0u8; 16];
     out.copy_from_slice(&digest[..16]);
     out
+}
+
+/// Generates a fast per-frame 4-byte RFC 6455 masking key via lock-free SplitMix64 without per-frame syscalls or heap allocations.
+///
+/// # Returns
+///
+/// - `[u8; 4]` - 4-byte WebSocket frame masking key.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+fn next_ws_mask_key() -> [u8; 4] {
+    let mut cur: u64 = WS_MASK_PRNG_STATE.load(Ordering::Relaxed);
+    if cur == 0 {
+        let nanos: u64 = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d: Duration| d.as_nanos() as u64)
+            .unwrap_or(0x517c_c1b7_2722_0a95);
+        let init_seed: u64 =
+            (nanos ^ (u64::from(process::id()) << 32) ^ 0x9e37_79b9_7f4a_7c15).max(1);
+        let _: Result<u64, u64> =
+            WS_MASK_PRNG_STATE.compare_exchange(0, init_seed, Ordering::Relaxed, Ordering::Relaxed);
+    }
+    cur = WS_MASK_PRNG_STATE.fetch_add(0x9e37_79b9_7f4a_7c15, Ordering::Relaxed);
+    let mut z: u64 = cur.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    z ^= z >> 31;
+    (z as u32).to_ne_bytes()
+}
+
+/// Applies an RFC 6455 4-byte XOR mask to `buf` in-place using 64-bit word operations followed by a short tail loop.
+///
+/// # Arguments
+///
+/// - `&mut [u8]` - Payload bytes to mask or unmask in-place.
+/// - `[u8; 4]` - 4-byte WebSocket masking key.
+#[cfg(not(target_arch = "wasm32"))]
+fn apply_ws_mask_in_place(buf: &mut [u8], mask: [u8; 4]) {
+    let mask64: u64 = u64::from_ne_bytes([
+        mask[0], mask[1], mask[2], mask[3], mask[0], mask[1], mask[2], mask[3],
+    ]);
+    let (chunks, remainder): (&mut [[u8; 8]], &mut [u8]) = buf.as_chunks_mut::<8>();
+    for chunk in chunks.iter_mut() {
+        let masked: u64 = u64::from_ne_bytes(*chunk) ^ mask64;
+        *chunk = masked.to_ne_bytes();
+    }
+    for (idx, byte) in remainder.iter_mut().enumerate() {
+        *byte ^= mask[idx & 3];
+    }
 }
 
 /// Parses a `ws://` or `wss://` URL into concrete transport dial parameters.
@@ -442,8 +489,7 @@ pub(crate) fn write_ws_frame(
     opcode: u8,
     payload: &[u8],
 ) -> io::Result<()> {
-    let nonce: [u8; 16] = generate_ws_nonce_16();
-    let mask: [u8; 4] = [nonce[0], nonce[1], nonce[2], nonce[3]];
+    let mask: [u8; 4] = next_ws_mask_key();
     let mut frame: Vec<u8> = Vec::with_capacity(payload.len() + 14);
     frame.push(0x80 | (opcode & 0x0F));
     if payload.len() < 126 {
@@ -456,9 +502,9 @@ pub(crate) fn write_ws_frame(
         frame.extend_from_slice(&(payload.len() as u64).to_be_bytes());
     }
     frame.extend_from_slice(&mask);
-    for (idx, byte) in payload.iter().copied().enumerate() {
-        frame.push(byte ^ mask[idx % 4]);
-    }
+    let payload_start: usize = frame.len();
+    frame.extend_from_slice(payload);
+    apply_ws_mask_in_place(&mut frame[payload_start..], mask);
     stream.write_all(&frame)?;
     stream.flush()
 }
@@ -468,7 +514,7 @@ pub(crate) fn write_ws_frame(
 /// # Arguments
 ///
 /// - `&mut SignalWsStream` - Connected native WebSocket stream.
-/// - `&mut Vec<u8>` - Persistent inbound byte buffer.
+/// - `&mut WsRxBuffer` - Persistent cursor-indexed inbound byte buffer.
 /// - `usize` - Minimum required byte count.
 /// - `bool` - When `true`, a timeout with an empty buffer yields `Ok(false)` instead of looping.
 /// - `&AtomicBool` - Cooperative shutdown flag checked before and between read slices.
@@ -480,7 +526,7 @@ pub(crate) fn write_ws_frame(
 #[cfg(not(target_arch = "wasm32"))]
 fn ensure_ws_bytes(
     stream: &mut SignalWsStream,
-    buf: &mut Vec<u8>,
+    buf: &mut WsRxBuffer,
     needed: usize,
     allow_idle_timeout: bool,
     shutdown: &AtomicBool,
@@ -543,7 +589,7 @@ fn decode_ws_close_reason(payload: &[u8]) -> (Option<u16>, String) {
 /// # Arguments
 ///
 /// - `&mut SignalWsStream` - Connected native WebSocket stream.
-/// - `&mut Vec<u8>` - Persistent inbound byte buffer preserving partial frames.
+/// - `&mut WsRxBuffer` - Persistent cursor-indexed inbound byte buffer preserving partial frames.
 /// - `&AtomicBool` - Cooperative shutdown flag bounding partial frame reads.
 ///
 /// # Returns
@@ -552,29 +598,32 @@ fn decode_ws_close_reason(payload: &[u8]) -> (Option<u16>, String) {
 #[cfg(not(target_arch = "wasm32"))]
 fn read_ws_frame(
     stream: &mut SignalWsStream,
-    buf: &mut Vec<u8>,
+    buf: &mut WsRxBuffer,
     shutdown: &AtomicBool,
 ) -> io::Result<Option<(bool, u8, Vec<u8>)>> {
     let deadline: Instant = Instant::now() + Duration::from_secs(SIGNAL_FRAME_READ_TIMEOUT_SECS);
     if !ensure_ws_bytes(stream, buf, 2, true, shutdown, deadline)? {
         return Ok(None);
     }
-    let fin: bool = (buf[0] & 0x80) != 0;
-    let opcode: u8 = buf[0] & 0x0F;
-    let masked: bool = (buf[1] & 0x80) != 0;
-    let len_code: u8 = buf[1] & 0x7F;
+    let header_head: [u8; 2] = [buf.unread()[0], buf.unread()[1]];
+    let fin: bool = (header_head[0] & 0x80) != 0;
+    let opcode: u8 = header_head[0] & 0x0F;
+    let masked: bool = (header_head[1] & 0x80) != 0;
+    let len_code: u8 = header_head[1] & 0x7F;
     let mut header_len: usize = 2;
     let payload_len: usize = if len_code < 126 {
         usize::from(len_code)
     } else if len_code == 126 {
         let _: bool = ensure_ws_bytes(stream, buf, 4, false, shutdown, deadline)?;
         header_len = 4;
-        usize::from(u16::from_be_bytes([buf[2], buf[3]]))
+        let view: &[u8] = buf.unread();
+        usize::from(u16::from_be_bytes([view[2], view[3]]))
     } else {
         let _: bool = ensure_ws_bytes(stream, buf, 10, false, shutdown, deadline)?;
         header_len = 10;
+        let view: &[u8] = buf.unread();
         let len_u64: u64 = u64::from_be_bytes([
-            buf[2], buf[3], buf[4], buf[5], buf[6], buf[7], buf[8], buf[9],
+            view[2], view[3], view[4], view[5], view[6], view[7], view[8], view[9],
         ]);
         usize::try_from(len_u64)
             .map_err(|_| io::Error::new(ErrorKind::InvalidData, ERR_WS_FRAME_TOO_LARGE))?
@@ -591,19 +640,18 @@ fn read_ws_frame(
     }
     let total_len: usize = header_len.saturating_add(payload_len);
     let _: bool = ensure_ws_bytes(stream, buf, total_len, false, shutdown, deadline)?;
-    let mut payload: Vec<u8> = buf[header_len..total_len].to_vec();
+    let view: &[u8] = buf.unread();
+    let mut payload: Vec<u8> = view[header_len..total_len].to_vec();
     if masked {
         let mask: [u8; 4] = [
-            buf[mask_offset],
-            buf[mask_offset + 1],
-            buf[mask_offset + 2],
-            buf[mask_offset + 3],
+            view[mask_offset],
+            view[mask_offset + 1],
+            view[mask_offset + 2],
+            view[mask_offset + 3],
         ];
-        for (idx, byte) in payload.iter_mut().enumerate() {
-            *byte ^= mask[idx % 4];
-        }
+        apply_ws_mask_in_place(&mut payload, mask);
     }
-    let _: Drain<'_, u8> = buf.drain(..total_len);
+    buf.consume(total_len);
     Ok(Some((fin, opcode, payload)))
 }
 
@@ -919,7 +967,7 @@ pub(crate) fn run_signal_ws_worker(
     state: Arc<Mutex<SignalSessionSnapshot>>,
     shutdown: Arc<AtomicBool>,
 ) {
-    let (mut stream, mut rx_buf): (SignalWsStream, Vec<u8>) = match dial_ws_stream(&ws_url) {
+    let (mut stream, rx_initial): (SignalWsStream, Vec<u8>) = match dial_ws_stream(&ws_url) {
         Ok(pair) => pair,
         Err(err) => {
             if let Ok(mut guard) = state.lock() {
@@ -930,6 +978,7 @@ pub(crate) fn run_signal_ws_worker(
             return;
         }
     };
+    let mut rx_buf: WsRxBuffer = WsRxBuffer::from_vec(rx_initial);
     if shutdown.load(Ordering::Acquire) {
         let _: io::Result<()> = write_ws_frame(&mut stream, WS_OPCODE_CLOSE, &[]);
         if let Ok(mut guard) = state.lock() {

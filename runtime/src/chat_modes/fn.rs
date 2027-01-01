@@ -397,17 +397,17 @@ fn flush_sentinel_prose(buf: &mut String, out: &mut String, hit: &mut bool) {
     out.push_str(&cleaned);
 }
 
-/// Removes internal Swarm/Goal HTML comment sentinel tags outside Markdown fenced code blocks and inline backticks so users never see raw control markers in chat history or TTS output.
+/// Strips complete internal Swarm/Goal sentinel HTML comments outside fenced and inline Markdown code spans, borrowing `text` with zero allocation when no sentinel is present.
 ///
 /// # Arguments
 ///
-/// - `&str` - Raw assistant response Markdown text.
+/// - `&'a str` - Raw assistant Markdown text.
 ///
 /// # Returns
 ///
-/// - `String` - Clean display text with control sentinels stripped outside code spans.
+/// - `Cow<'a, str>` - Borrowed `text` when untouched, or owned cleaned string.
 #[must_use]
-pub(crate) fn strip_chat_mode_sentinel_markers(text: &str) -> String {
+pub(crate) fn strip_chat_mode_sentinel_markers_cow<'a>(text: &'a str) -> Cow<'a, str> {
     let mut contains_any: bool = false;
     for marker in CHAT_MODE_SENTINEL_MARKERS.iter() {
         if text.contains(marker) {
@@ -416,7 +416,7 @@ pub(crate) fn strip_chat_mode_sentinel_markers(text: &str) -> String {
         }
     }
     if !contains_any {
-        return text.to_string();
+        return Cow::Borrowed(text);
     }
     let had_trailing_newline: bool = text.ends_with('\n');
     let mut kept_lines: Vec<String> = Vec::new();
@@ -481,34 +481,82 @@ pub(crate) fn strip_chat_mode_sentinel_markers(text: &str) -> String {
             kept_lines.push(line_out);
         }
     }
+    if !stripped_any {
+        return Cow::Borrowed(text);
+    }
     let mut joined: String = kept_lines.join("\n");
-    if stripped_any {
-        while joined.ends_with('\n') {
-            let _: Option<char> = joined.pop();
-        }
-        joined = joined.trim_end().to_string();
-    } else if had_trailing_newline && !joined.ends_with('\n') {
+    while joined.ends_with('\n') {
+        let _: Option<char> = joined.pop();
+    }
+    joined = joined.trim_end().to_string();
+    if !stripped_any && had_trailing_newline && !joined.ends_with('\n') {
         joined.push('\n');
     }
-    joined
+    Cow::Owned(joined)
 }
 
-/// Streaming variant of `strip_chat_mode_sentinel_markers` that also suppresses an incomplete trailing sentinel prefix (such as `<!-- SWARM_`) outside code spans so partial tags never flicker during token streaming.
+/// Strips complete internal Swarm/Goal sentinel HTML comments outside fenced and inline Markdown code spans.
 ///
 /// # Arguments
 ///
-/// - `&str` - Live streaming assistant Markdown text.
+/// - `&str` - Raw assistant Markdown text.
 ///
 /// # Returns
 ///
-/// - `String` - Clean streaming display text without complete or half-streamed control sentinels.
+/// - `String` - Clean user-facing Markdown text.
 #[must_use]
-pub(crate) fn strip_chat_mode_sentinel_markers_streaming(text: &str) -> String {
-    let mut cleaned: String = strip_chat_mode_sentinel_markers(text);
+pub(crate) fn strip_chat_mode_sentinel_markers(text: &str) -> String {
+    strip_chat_mode_sentinel_markers_cow(text).into_owned()
+}
+
+/// Zero-copy streaming variant of `strip_chat_mode_sentinel_markers_cow` that checks only the trailing sentinel window first and skips full fence/code scanning when no partial sentinel prefix is present.
+///
+/// # Arguments
+///
+/// - `&'a str` - Live streaming assistant Markdown text.
+///
+/// # Returns
+///
+/// - `Cow<'a, str>` - Borrowed or cleaned streaming display text without complete or half-streamed control sentinels.
+#[must_use]
+pub(crate) fn strip_chat_mode_sentinel_markers_streaming_cow<'a>(text: &'a str) -> Cow<'a, str> {
+    let cleaned_cow: Cow<'a, str> = strip_chat_mode_sentinel_markers_cow(text);
+    let max_prefix_len: usize = CHAT_MODE_SENTINEL_MARKERS
+        .iter()
+        .map(|m: &&str| m.len().saturating_sub(1))
+        .max()
+        .unwrap_or(0);
+    let trimmed_end: &str = cleaned_cow.trim_end_matches([' ', '\t']);
+    let mut scan_start: usize = trimmed_end.len().saturating_sub(max_prefix_len);
+    while scan_start < trimmed_end.len() && !trimmed_end.is_char_boundary(scan_start) {
+        scan_start += 1;
+    }
+    let tail_window: &str = &trimmed_end[scan_start..];
+    if !tail_window.as_bytes().contains(&b'<') {
+        return cleaned_cow;
+    }
+    let mut cut_at: Option<usize> = None;
+    for (rel_idx, ch) in tail_window.char_indices() {
+        if ch != '<' {
+            continue;
+        }
+        let pos: usize = scan_start + rel_idx;
+        let tail: &str = &trimmed_end[pos..];
+        if CHAT_MODE_SENTINEL_MARKERS
+            .iter()
+            .any(|marker: &&str| marker.starts_with(tail) && tail.len() < marker.len())
+        {
+            cut_at = Some(pos);
+            break;
+        }
+    }
+    let Some(pos) = cut_at else {
+        return cleaned_cow;
+    };
     let mut in_fence: bool = false;
     let mut fence_is_tilde: bool = false;
     let mut last_in_inline: bool = false;
-    for raw_line in cleaned.split('\n') {
+    for raw_line in cleaned_cow.split('\n') {
         let trimmed: &str = raw_line.trim_start();
         if !in_fence {
             if trimmed.starts_with(SENTINEL_FENCE_BACKTICK) {
@@ -541,35 +589,32 @@ pub(crate) fn strip_chat_mode_sentinel_markers_streaming(text: &str) -> String {
         last_in_inline = inline_flag;
     }
     if in_fence || last_in_inline {
-        return cleaned;
+        return cleaned_cow;
     }
-    let max_prefix_len: usize = CHAT_MODE_SENTINEL_MARKERS
-        .iter()
-        .map(|m: &&str| m.len().saturating_sub(1))
-        .max()
-        .unwrap_or(0);
-    let trimmed_end: &str = cleaned.trim_end_matches([' ', '\t']);
-    let mut scan_start: usize = trimmed_end.len().saturating_sub(max_prefix_len);
-    while scan_start < trimmed_end.len() && !trimmed_end.is_char_boundary(scan_start) {
-        scan_start += 1;
-    }
-    let mut cut_at: Option<usize> = None;
-    for (rel_idx, _) in trimmed_end[scan_start..].char_indices() {
-        let pos: usize = scan_start + rel_idx;
-        let tail: &str = &trimmed_end[pos..];
-        if CHAT_MODE_SENTINEL_MARKERS
-            .iter()
-            .any(|marker: &&str| marker.starts_with(tail) && tail.len() < marker.len())
-        {
-            cut_at = Some(pos);
-            break;
+    match cleaned_cow {
+        Cow::Borrowed(slice) => {
+            Cow::Borrowed(slice[..pos].trim_end_matches([' ', '\t', '\n', '\r']))
+        }
+        Cow::Owned(mut owned) => {
+            owned.truncate(pos);
+            while owned.ends_with([' ', '\t', '\n', '\r']) {
+                let _: Option<char> = owned.pop();
+            }
+            Cow::Owned(owned)
         }
     }
-    if let Some(pos) = cut_at {
-        cleaned.truncate(pos);
-        while cleaned.ends_with([' ', '\t', '\n', '\r']) {
-            let _: Option<char> = cleaned.pop();
-        }
-    }
-    cleaned
+}
+
+/// Streaming variant of `strip_chat_mode_sentinel_markers` that also suppresses an incomplete trailing sentinel prefix (such as `<!-- SWARM_`) outside code spans so partial tags never flicker during token streaming.
+///
+/// # Arguments
+///
+/// - `&str` - Live streaming assistant Markdown text.
+///
+/// # Returns
+///
+/// - `String` - Clean streaming display text without complete or half-streamed control sentinels.
+#[must_use]
+pub(crate) fn strip_chat_mode_sentinel_markers_streaming(text: &str) -> String {
+    strip_chat_mode_sentinel_markers_streaming_cow(text).into_owned()
 }

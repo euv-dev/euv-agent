@@ -137,6 +137,16 @@ fn detect_macos_apple_languages() -> Option<AppLocale> {
 fn detect_windows_user_locale() -> Option<AppLocale> {
     #[link(name = "kernel32")]
     unsafe extern "system" {
+        /// Body of the `GetUserDefaultLocaleName` free function.
+        ///
+        /// # Arguments
+        ///
+        /// - `*mut u16` - A `*mut u16` parameter.
+        /// - `i32` - A 32-bit signed integer (`i32`).
+        ///
+        /// # Returns
+        ///
+        /// - `i32` - A 32-bit signed integer.
         fn GetUserDefaultLocaleName(lp_locale_name: *mut u16, cch_locale_name: i32) -> i32;
     }
     let mut buf: [u16; I18N_WIN_LOCALE_NAME_MAX_LEN] = [0u16; I18N_WIN_LOCALE_NAME_MAX_LEN];
@@ -325,45 +335,50 @@ fn locale_to_atomic_code(locale: AppLocale) -> u8 {
 pub(crate) fn build_euv_ui_i18n(locale: AppLocale) -> UiI18nStrings {
     let resolved: AppLocale = resolve_effective_locale(locale);
     let mut strings: UiI18nStrings = UiI18nStrings::default();
-    let _: &mut UiI18nStrings = strings.set_copy(t(resolved, I18N_KEY_CHAT_BTN_COPY).to_string());
     let _: &mut UiI18nStrings =
-        strings.set_copied(t(resolved, I18N_KEY_CHAT_BTN_COPIED).to_string());
+        strings.set_copy(Cow::Borrowed(t(resolved, I18N_KEY_CHAT_BTN_COPY)));
     let _: &mut UiI18nStrings =
-        strings.set_regenerate(t(resolved, I18N_KEY_CHAT_BTN_REGENERATE).to_string());
-    let _: &mut UiI18nStrings = strings.set_send(t(resolved, I18N_KEY_CHAT_BTN_SEND).to_string());
-    let _: &mut UiI18nStrings = strings.set_stop(t(resolved, I18N_KEY_CHAT_BTN_STOP).to_string());
+        strings.set_copied(Cow::Borrowed(t(resolved, I18N_KEY_CHAT_BTN_COPIED)));
     let _: &mut UiI18nStrings =
-        strings.set_attach(t(resolved, I18N_KEY_CHAT_BTN_ATTACH).to_string());
+        strings.set_regenerate(Cow::Borrowed(t(resolved, I18N_KEY_CHAT_BTN_REGENERATE)));
     let _: &mut UiI18nStrings =
-        strings.set_jump_to_latest(t(resolved, I18N_KEY_CHAT_JUMP_TO_LATEST).to_string());
+        strings.set_send(Cow::Borrowed(t(resolved, I18N_KEY_CHAT_BTN_SEND)));
     let _: &mut UiI18nStrings =
-        strings.set_status_running(t(resolved, I18N_KEY_SIDEBAR_STATUS_RUNNING).to_string());
+        strings.set_stop(Cow::Borrowed(t(resolved, I18N_KEY_CHAT_BTN_STOP)));
     let _: &mut UiI18nStrings =
-        strings.set_status_done(t(resolved, I18N_KEY_SIDEBAR_STATUS_DONE).to_string());
+        strings.set_attach(Cow::Borrowed(t(resolved, I18N_KEY_CHAT_BTN_ATTACH)));
     let _: &mut UiI18nStrings =
-        strings.set_status_failed(t(resolved, I18N_KEY_SIDEBAR_STATUS_FAILED).to_string());
+        strings.set_jump_to_latest(Cow::Borrowed(t(resolved, I18N_KEY_CHAT_JUMP_TO_LATEST)));
     let _: &mut UiI18nStrings =
-        strings.set_preview(t(resolved, I18N_KEY_INSPECTOR_BTN_PREVIEW).to_string());
-    let _: &mut UiI18nStrings = strings.set_code(t(resolved, I18N_KEY_EXPLORER_CODE).to_string());
+        strings.set_status_running(Cow::Borrowed(t(resolved, I18N_KEY_SIDEBAR_STATUS_RUNNING)));
     let _: &mut UiI18nStrings =
-        strings.set_fullscreen(t(resolved, I18N_KEY_TOPOLOGY_FULLSCREEN).to_string());
-    let _: &mut UiI18nStrings = strings.set_close(t(resolved, I18N_KEY_EXPLORER_CLOSE).to_string());
+        strings.set_status_done(Cow::Borrowed(t(resolved, I18N_KEY_SIDEBAR_STATUS_DONE)));
     let _: &mut UiI18nStrings =
-        strings.set_diff_identical(t(resolved, I18N_KEY_UI_NO_CHANGES).to_string());
+        strings.set_status_failed(Cow::Borrowed(t(resolved, I18N_KEY_SIDEBAR_STATUS_FAILED)));
     let _: &mut UiI18nStrings =
-        strings.set_log_filter(t(resolved, I18N_KEY_UI_SEARCH_LOGS).to_string());
+        strings.set_preview(Cow::Borrowed(t(resolved, I18N_KEY_INSPECTOR_BTN_PREVIEW)));
     let _: &mut UiI18nStrings =
-        strings.set_log_clear(t(resolved, I18N_KEY_CHAT_BTN_CLEAR).to_string());
+        strings.set_code(Cow::Borrowed(t(resolved, I18N_KEY_EXPLORER_CODE)));
     let _: &mut UiI18nStrings =
-        strings.set_error_title(t(resolved, I18N_KEY_UI_ERROR_TITLE).to_string());
+        strings.set_fullscreen(Cow::Borrowed(t(resolved, I18N_KEY_TOPOLOGY_FULLSCREEN)));
     let _: &mut UiI18nStrings =
-        strings.set_error_retry(t(resolved, I18N_KEY_UI_ERROR_RETRY).to_string());
+        strings.set_close(Cow::Borrowed(t(resolved, I18N_KEY_EXPLORER_CLOSE)));
     let _: &mut UiI18nStrings =
-        strings.set_error_details(t(resolved, I18N_KEY_SCHEDULES_BTN_DETAILS).to_string());
+        strings.set_diff_identical(Cow::Borrowed(t(resolved, I18N_KEY_UI_NO_CHANGES)));
     let _: &mut UiI18nStrings =
-        strings.set_show_password(t(resolved, I18N_KEY_UI_SHOW_PASSWORD).to_string());
+        strings.set_log_filter(Cow::Borrowed(t(resolved, I18N_KEY_UI_SEARCH_LOGS)));
     let _: &mut UiI18nStrings =
-        strings.set_hide_password(t(resolved, I18N_KEY_UI_HIDE_PASSWORD).to_string());
+        strings.set_log_clear(Cow::Borrowed(t(resolved, I18N_KEY_CHAT_BTN_CLEAR)));
+    let _: &mut UiI18nStrings =
+        strings.set_error_title(Cow::Borrowed(t(resolved, I18N_KEY_UI_ERROR_TITLE)));
+    let _: &mut UiI18nStrings =
+        strings.set_error_retry(Cow::Borrowed(t(resolved, I18N_KEY_UI_ERROR_RETRY)));
+    let _: &mut UiI18nStrings =
+        strings.set_error_details(Cow::Borrowed(t(resolved, I18N_KEY_SCHEDULES_BTN_DETAILS)));
+    let _: &mut UiI18nStrings =
+        strings.set_show_password(Cow::Borrowed(t(resolved, I18N_KEY_UI_SHOW_PASSWORD)));
+    let _: &mut UiI18nStrings =
+        strings.set_hide_password(Cow::Borrowed(t(resolved, I18N_KEY_UI_HIDE_PASSWORD)));
     strings
 }
 

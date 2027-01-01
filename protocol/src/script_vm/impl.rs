@@ -1,5 +1,84 @@
 use super::*;
 
+/// Clone, Debug, PartialEq, and lazy compile accessors for [`CompiledScriptCache`].
+impl Clone for CompiledScriptCache {
+    /// Clones any already-compiled script pointer into a fresh cache cell.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Cache initialized with the existing compiled script if present.
+    fn clone(&self) -> Self {
+        let Self { cell } = self;
+        let next: OnceLock<Arc<CompiledScript>> = OnceLock::new();
+        if let Some(compiled) = cell.get() {
+            let _: Result<(), Arc<CompiledScript>> = next.set(Arc::clone(compiled));
+        }
+        Self { cell: next }
+    }
+}
+
+/// Debug formatter for [`CompiledScriptCache`] reporting cache population status.
+impl Debug for CompiledScriptCache {
+    /// Formats whether the compiled script cache is populated.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Cache instance.
+    /// - `&mut Formatter<'_>` - Output formatter.
+    ///
+    /// # Returns
+    ///
+    /// - `fmt::Result` - Formatting outcome.
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        let Self { cell } = self;
+        f.debug_struct("CompiledScriptCache")
+            .field("compiled", &cell.get().is_some())
+            .finish()
+    }
+}
+
+/// Equality ignores transient compiled cache state because semantic equality depends solely on source `code`.
+impl PartialEq for CompiledScriptCache {
+    /// Always returns `true` so `DynamicLogicOp::RunScript` compares solely on `code`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Other cache cell.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Always `true`.
+    fn eq(&self, other: &Self) -> bool {
+        let _: &Self = other;
+        true
+    }
+}
+
+/// Lock-free compile-once accessors for [`CompiledScriptCache`].
+impl CompiledScriptCache {
+    /// Returns the cached compiled script when `code` matches, compiling once on first call or recompiling cleanly if `code` was mutated in place.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Sandboxed script source code.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Arc<CompiledScript>, String>` - Shared compiled script or syntax error.
+    pub fn get_or_compile(&self, code: &str) -> Result<Arc<CompiledScript>, String> {
+        let Self { cell } = self;
+        if let Some(compiled) = cell.get() {
+            if compiled.source.as_str() == code {
+                return Ok(Arc::clone(compiled));
+            }
+            return Ok(Arc::new(DynamicScriptVm::compile(code)?));
+        }
+        let compiled: Arc<CompiledScript> = Arc::new(DynamicScriptVm::compile(code)?);
+        let _: Result<(), Arc<CompiledScript>> = cell.set(Arc::clone(&compiled));
+        Ok(compiled)
+    }
+}
+
 /// Public static sandboxed micro-VM entrypoints for executing dynamic logic and 2D canvas draw scripts.
 impl DynamicScriptVm {
     /// Lexes and parses `code` once into a reusable [`CompiledScript`] AST within sandbox byte and nesting limits.
@@ -18,8 +97,232 @@ impl DynamicScriptVm {
             pos: 0,
             depth: 0,
         };
-        let stmts: Vec<ScriptStmt> = parser.parse_program()?;
-        Ok(CompiledScript { stmts })
+        let mut stmts: Vec<ScriptStmt> = parser.parse_program()?;
+        let local_count: usize = Self::resolve_program_slots(&mut stmts);
+        Ok(CompiledScript {
+            source: code.to_string(),
+            stmts,
+            local_count,
+        })
+    }
+
+    /// Runs a single compile-time lexical pass lowering local variable declarations and references into dense O(1) `u16` slot indices.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut [ScriptStmt]` - Parsed top-level statement slice to rewrite in-place.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Total local slot count required for execution.
+    fn resolve_program_slots(stmts: &mut [ScriptStmt]) -> usize {
+        let mut scopes: Vec<BTreeMap<String, u16>> = vec![BTreeMap::new()];
+        let mut next_slot: usize = 0;
+        Self::resolve_block_slots(stmts, &mut scopes, &mut next_slot);
+        next_slot
+    }
+
+    /// Resolves lexical slots within a scoped block, pushing and popping a compile-time symbol frame.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut [ScriptStmt]` - Block statement slice.
+    /// - `&mut Vec<BTreeMap<String, u16>>` - Compile-time lexical scope stack.
+    /// - `&mut usize` - Monotonic slot allocator.
+    fn resolve_block_slots(
+        stmts: &mut [ScriptStmt],
+        scopes: &mut Vec<BTreeMap<String, u16>>,
+        next_slot: &mut usize,
+    ) {
+        scopes.push(BTreeMap::new());
+        for stmt in stmts.iter_mut() {
+            Self::resolve_stmt_slots(stmt, scopes, next_slot);
+        }
+        let _: Option<BTreeMap<String, u16>> = scopes.pop();
+    }
+
+    /// Looks up the innermost compile-time local slot bound to `name`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[BTreeMap<String, u16>]` - Compile-time scope stack.
+    /// - `&str` - Identifier name.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<u16>` - Bound local slot index if declared in an enclosing scope.
+    #[must_use]
+    fn lookup_compile_slot(scopes: &[BTreeMap<String, u16>], name: &str) -> Option<u16> {
+        for frame in scopes.iter().rev() {
+            if let Some(&slot) = frame.get(name) {
+                return Some(slot);
+            }
+        }
+        None
+    }
+
+    /// Allocates the next dense `u16` local variable slot index.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut usize` - Monotonic slot allocator.
+    ///
+    /// # Returns
+    ///
+    /// - `u16` - Allocated slot index (clamped safely within `u16`).
+    fn alloc_compile_slot(next_slot: &mut usize) -> u16 {
+        let cur: usize = *next_slot;
+        if cur < usize::from(u16::MAX) {
+            *next_slot = cur + 1;
+            cur as u16
+        } else {
+            u16::MAX - 1
+        }
+    }
+
+    /// Resolves lexical slots inside one statement AST node in-place.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut ScriptStmt` - Statement to lower.
+    /// - `&mut Vec<BTreeMap<String, u16>>` - Compile-time scope stack.
+    /// - `&mut usize` - Monotonic slot allocator.
+    fn resolve_stmt_slots(
+        stmt: &mut ScriptStmt,
+        scopes: &mut Vec<BTreeMap<String, u16>>,
+        next_slot: &mut usize,
+    ) {
+        match stmt {
+            ScriptStmt::Let { name, slot, value } => {
+                Self::resolve_expr_slots(value, scopes);
+                let assigned: u16 = Self::alloc_compile_slot(next_slot);
+                *slot = assigned;
+                if let Some(frame) = scopes.last_mut() {
+                    let _: Option<u16> = frame.insert(name.clone(), assigned);
+                }
+            }
+            ScriptStmt::Assign {
+                root,
+                slot,
+                path,
+                value,
+                ..
+            } => {
+                for seg in path.iter_mut() {
+                    if let ScriptPathSeg::Index(idx_expr) = seg {
+                        Self::resolve_expr_slots(idx_expr, scopes);
+                    }
+                }
+                Self::resolve_expr_slots(value, scopes);
+                if root == SCRIPT_IDENT_STATE {
+                    *slot = None;
+                } else if let Some(existing) = Self::lookup_compile_slot(scopes, root) {
+                    *slot = Some(existing);
+                } else {
+                    let assigned: u16 = Self::alloc_compile_slot(next_slot);
+                    *slot = Some(assigned);
+                    if let Some(frame) = scopes.last_mut() {
+                        let _: Option<u16> = frame.insert(root.clone(), assigned);
+                    }
+                }
+            }
+            ScriptStmt::Expr(expr) => Self::resolve_expr_slots(expr, scopes),
+            ScriptStmt::If {
+                cond,
+                then_body,
+                else_body,
+            } => {
+                Self::resolve_expr_slots(cond, scopes);
+                Self::resolve_block_slots(then_body, scopes, next_slot);
+                if !else_body.is_empty() {
+                    Self::resolve_block_slots(else_body, scopes, next_slot);
+                }
+            }
+            ScriptStmt::While { cond, body } => {
+                Self::resolve_expr_slots(cond, scopes);
+                Self::resolve_block_slots(body, scopes, next_slot);
+            }
+            ScriptStmt::ForRange {
+                var,
+                slot,
+                start,
+                end,
+                body,
+            } => {
+                Self::resolve_expr_slots(start, scopes);
+                Self::resolve_expr_slots(end, scopes);
+                let assigned: u16 = Self::alloc_compile_slot(next_slot);
+                *slot = assigned;
+                let mut loop_frame: BTreeMap<String, u16> = BTreeMap::new();
+                let _: Option<u16> = loop_frame.insert(var.clone(), assigned);
+                scopes.push(loop_frame);
+                Self::resolve_block_slots(body, scopes, next_slot);
+                let _: Option<BTreeMap<String, u16>> = scopes.pop();
+            }
+            ScriptStmt::ForIn {
+                var,
+                slot,
+                iterable,
+                body,
+            } => {
+                Self::resolve_expr_slots(iterable, scopes);
+                let assigned: u16 = Self::alloc_compile_slot(next_slot);
+                *slot = assigned;
+                let mut loop_frame: BTreeMap<String, u16> = BTreeMap::new();
+                let _: Option<u16> = loop_frame.insert(var.clone(), assigned);
+                scopes.push(loop_frame);
+                Self::resolve_block_slots(body, scopes, next_slot);
+                let _: Option<BTreeMap<String, u16>> = scopes.pop();
+            }
+            ScriptStmt::Break | ScriptStmt::Continue => {}
+            ScriptStmt::Return(expr_opt) => {
+                if let Some(expr) = expr_opt {
+                    Self::resolve_expr_slots(expr, scopes);
+                }
+            }
+        }
+    }
+
+    /// Rewrites local [`ScriptExpr::Ident`] references into O(1) [`ScriptExpr::Slot`] reads in-place.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut ScriptExpr` - Expression node to lower.
+    /// - `&[BTreeMap<String, u16>]` - Compile-time scope stack.
+    fn resolve_expr_slots(expr: &mut ScriptExpr, scopes: &[BTreeMap<String, u16>]) {
+        match expr {
+            ScriptExpr::Literal(_) | ScriptExpr::Slot(_) => {}
+            ScriptExpr::Ident(name) => {
+                if let Some(slot) = Self::lookup_compile_slot(scopes, name) {
+                    *expr = ScriptExpr::Slot(slot);
+                }
+            }
+            ScriptExpr::Array(items) => {
+                for item in items.iter_mut() {
+                    Self::resolve_expr_slots(item, scopes);
+                }
+            }
+            ScriptExpr::Object(pairs) => {
+                for (_, val) in pairs.iter_mut() {
+                    Self::resolve_expr_slots(val, scopes);
+                }
+            }
+            ScriptExpr::Field { target, .. } => Self::resolve_expr_slots(target, scopes),
+            ScriptExpr::Index { target, index } => {
+                Self::resolve_expr_slots(target, scopes);
+                Self::resolve_expr_slots(index, scopes);
+            }
+            ScriptExpr::Unary { expr: inner, .. } => Self::resolve_expr_slots(inner, scopes),
+            ScriptExpr::Binary { left, right, .. } => {
+                Self::resolve_expr_slots(left, scopes);
+                Self::resolve_expr_slots(right, scopes);
+            }
+            ScriptExpr::Call { args, .. } => {
+                for arg in args.iter_mut() {
+                    Self::resolve_expr_slots(arg, scopes);
+                }
+            }
+        }
     }
 
     /// Executes a pre-compiled [`CompiledScript`] against `state` and `event`, returning mutated state, return value, toast, and canvas draw commands.
@@ -58,7 +361,7 @@ impl DynamicScriptVm {
         let mut env: ScriptExecEnv<'_> = ScriptExecEnv {
             state: Cow::Borrowed(state),
             event,
-            scopes: vec![BTreeMap::new()],
+            locals: vec![serde_json::Value::Null; script.local_count],
             canvas_size: (safe_w, safe_h),
             draw_commands: Vec::new(),
             toast_message: None,
@@ -121,7 +424,7 @@ impl DynamicScriptVm {
         let mut env: ScriptExecEnv<'_> = ScriptExecEnv {
             state: Cow::Borrowed(state),
             event: &empty_event,
-            scopes: vec![BTreeMap::new()],
+            locals: vec![serde_json::Value::Null; script.local_count],
             canvas_size: (safe_w, safe_h),
             draw_commands: Vec::new(),
             toast_message: None,
@@ -365,6 +668,7 @@ impl<'a> ScriptParser<'a> {
             let (root, path): (String, Vec<ScriptPathSeg>) = Self::extract_lvalue(expr)?;
             return Ok(ScriptStmt::Assign {
                 root,
+                slot: None,
                 path,
                 op,
                 value: rhs,
@@ -423,7 +727,11 @@ impl<'a> ScriptParser<'a> {
         self.consume_token(&ScriptToken::Assign)?;
         let value: ScriptExpr = self.parse_expr()?;
         self.consume_optional_semi();
-        Ok(ScriptStmt::Let { name, value })
+        Ok(ScriptStmt::Let {
+            name,
+            slot: 0,
+            value,
+        })
     }
 
     /// Parses `if cond { ... } else ...`.
@@ -508,6 +816,7 @@ impl<'a> ScriptParser<'a> {
             let body: Vec<ScriptStmt> = self.parse_block()?;
             return Ok(ScriptStmt::ForRange {
                 var,
+                slot: 0,
                 start: first_expr,
                 end: end_expr,
                 body,
@@ -519,6 +828,7 @@ impl<'a> ScriptParser<'a> {
         let body: Vec<ScriptStmt> = self.parse_block()?;
         Ok(ScriptStmt::ForIn {
             var,
+            slot: 0,
             iterable: first_expr,
             body,
         })
@@ -884,12 +1194,11 @@ impl ScriptExecEnv<'_> {
     /// - `Result<ScriptFlow, String>` - Propagated control flow or runtime error.
     pub(crate) fn exec_block(&mut self, stmts: &[ScriptStmt]) -> Result<ScriptFlow, String> {
         {
-            let Self { depth, scopes, .. } = self;
+            let Self { depth, .. } = self;
             if *depth >= SCRIPT_VM_MAX_DEPTH {
                 return Err(ERR_SCRIPT_DEPTH_LIMIT.to_string());
             }
             *depth += 1;
-            scopes.push(BTreeMap::new());
         }
         let mut outcome: Result<ScriptFlow, String> = Ok(ScriptFlow::Next);
         for stmt in stmts.iter() {
@@ -902,8 +1211,7 @@ impl ScriptExecEnv<'_> {
             }
         }
         {
-            let Self { depth, scopes, .. } = self;
-            let _: Option<BTreeMap<String, serde_json::Value>> = scopes.pop();
+            let Self { depth, .. } = self;
             *depth = depth.saturating_sub(1);
         }
         outcome
@@ -921,16 +1229,17 @@ impl ScriptExecEnv<'_> {
     fn exec_stmt(&mut self, stmt: &ScriptStmt) -> Result<ScriptFlow, String> {
         self.tick_fuel()?;
         match stmt {
-            ScriptStmt::Let { name, value } => {
+            ScriptStmt::Let { slot, value, .. } => {
                 let val: serde_json::Value = self.eval_expr(value)?;
-                let Self { scopes, .. } = self;
-                if let Some(frame) = scopes.last_mut() {
-                    let _: Option<serde_json::Value> = frame.insert(name.clone(), val);
+                let Self { locals, .. } = self;
+                if let Some(cell) = locals.get_mut(usize::from(*slot)) {
+                    *cell = val;
                 }
                 Ok(ScriptFlow::Next)
             }
             ScriptStmt::Assign {
                 root,
+                slot,
                 path,
                 op,
                 value,
@@ -947,7 +1256,7 @@ impl ScriptExecEnv<'_> {
                     }
                 }
                 let rhs: serde_json::Value = self.eval_expr(value)?;
-                self.assign_path(root, &eval_segs, *op, rhs)?;
+                self.assign_path(root, *slot, &eval_segs, *op, rhs)?;
                 Ok(ScriptFlow::Next)
             }
             ScriptStmt::Expr(expr) => {
@@ -984,30 +1293,26 @@ impl ScriptExecEnv<'_> {
                 Ok(ScriptFlow::Next)
             }
             ScriptStmt::ForRange {
-                var,
+                slot,
                 start,
                 end,
                 body,
+                ..
             } => {
                 let s_val: i64 = script_val_as_f64(&self.eval_expr(start)?) as i64;
                 let e_val: i64 = script_val_as_f64(&self.eval_expr(end)?) as i64;
                 let capped_end: i64 = e_val.min(s_val.saturating_add(SCRIPT_VM_MAX_RANGE_SPAN));
+                let slot_idx: usize = usize::from(*slot);
                 let mut cur: i64 = s_val;
                 while cur < capped_end {
                     self.tick_fuel()?;
                     {
-                        let Self { scopes, .. } = self;
-                        let mut loop_frame: BTreeMap<String, serde_json::Value> = BTreeMap::new();
-                        let _: Option<serde_json::Value> =
-                            loop_frame.insert(var.clone(), serde_json::Value::from(cur));
-                        scopes.push(loop_frame);
+                        let Self { locals, .. } = self;
+                        if let Some(cell) = locals.get_mut(slot_idx) {
+                            *cell = serde_json::Value::from(cur);
+                        }
                     }
-                    let flow: Result<ScriptFlow, String> = self.exec_block(body);
-                    {
-                        let Self { scopes, .. } = self;
-                        let _: Option<BTreeMap<String, serde_json::Value>> = scopes.pop();
-                    }
-                    match flow? {
+                    match self.exec_block(body)? {
                         ScriptFlow::Next | ScriptFlow::Continue => {}
                         ScriptFlow::Break => break,
                         ScriptFlow::Return(val) => return Ok(ScriptFlow::Return(val)),
@@ -1017,29 +1322,26 @@ impl ScriptExecEnv<'_> {
                 Ok(ScriptFlow::Next)
             }
             ScriptStmt::ForIn {
-                var,
+                slot,
                 iterable,
                 body,
+                ..
             } => {
                 let iter_val: serde_json::Value = self.eval_expr(iterable)?;
                 let items: Vec<serde_json::Value> = match iter_val {
                     serde_json::Value::Array(arr) => arr,
                     _ => Vec::new(),
                 };
+                let slot_idx: usize = usize::from(*slot);
                 for item in items.into_iter().take(SCRIPT_VM_MAX_COLLECTION_LEN) {
                     self.tick_fuel()?;
                     {
-                        let Self { scopes, .. } = self;
-                        let mut loop_frame: BTreeMap<String, serde_json::Value> = BTreeMap::new();
-                        let _: Option<serde_json::Value> = loop_frame.insert(var.clone(), item);
-                        scopes.push(loop_frame);
+                        let Self { locals, .. } = self;
+                        if let Some(cell) = locals.get_mut(slot_idx) {
+                            *cell = item;
+                        }
                     }
-                    let flow: Result<ScriptFlow, String> = self.exec_block(body);
-                    {
-                        let Self { scopes, .. } = self;
-                        let _: Option<BTreeMap<String, serde_json::Value>> = scopes.pop();
-                    }
-                    match flow? {
+                    match self.exec_block(body)? {
                         ScriptFlow::Next | ScriptFlow::Continue => {}
                         ScriptFlow::Break => break,
                         ScriptFlow::Return(val) => return Ok(ScriptFlow::Return(val)),
@@ -1059,11 +1361,12 @@ impl ScriptExecEnv<'_> {
         }
     }
 
-    /// Assigns `rhs` to `root[segs...]` inside reactive `state` or active lexical scopes.
+    /// Assigns `rhs` to `root[segs...]` inside reactive `state` or the resolved O(1) local slot.
     ///
     /// # Arguments
     ///
     /// - `&str` - Root identifier (`state` or local variable).
+    /// - `Option<u16>` - Statically resolved local slot (`None` for `state`).
     /// - `&[serde_json::Value]` - Evaluated path segments.
     /// - `ScriptAssignOp` - Assignment operator.
     /// - `serde_json::Value` - Evaluated right-hand operand.
@@ -1074,10 +1377,18 @@ impl ScriptExecEnv<'_> {
     fn assign_path(
         &mut self,
         root: &str,
+        slot_opt: Option<u16>,
         segs: &[serde_json::Value],
         op: ScriptAssignOp,
         rhs: serde_json::Value,
     ) -> Result<(), String> {
+        if let Some(slot_id) = slot_opt {
+            let Self { locals, .. } = self;
+            if let Some(cell) = locals.get_mut(usize::from(slot_id)) {
+                return mutate_script_nested_value(cell, segs, op, rhs);
+            }
+            return Ok(());
+        }
         if root == SCRIPT_IDENT_STATE {
             let Some((first, rest)) = segs.split_first() else {
                 return Ok(());
@@ -1092,21 +1403,10 @@ impl ScriptExecEnv<'_> {
                 state_map.entry(key).or_insert(serde_json::Value::Null);
             return mutate_script_nested_value(entry, rest, op, rhs);
         }
-        let Self { scopes, .. } = self;
-        for frame in scopes.iter_mut().rev() {
-            if let Some(slot) = frame.get_mut(root) {
-                return mutate_script_nested_value(slot, segs, op, rhs);
-            }
-        }
-        if let Some(frame) = scopes.last_mut() {
-            let mut slot: serde_json::Value = serde_json::Value::Null;
-            mutate_script_nested_value(&mut slot, segs, op, rhs)?;
-            let _: Option<serde_json::Value> = frame.insert(root.to_string(), slot);
-        }
         Ok(())
     }
 
-    /// Resolves a variable identifier from lexical scopes, `state`, `event`, or canvas dimensions.
+    /// Resolves an unshadowed variable identifier from `state`, `event`, or canvas dimensions.
     ///
     /// # Arguments
     ///
@@ -1119,15 +1419,9 @@ impl ScriptExecEnv<'_> {
         let Self {
             state,
             event,
-            scopes,
             canvas_size,
             ..
         } = self;
-        for frame in scopes.iter().rev() {
-            if let Some(val) = frame.get(name) {
-                return val.clone();
-            }
-        }
         match name {
             SCRIPT_IDENT_STATE => script_btree_to_obj(state),
             SCRIPT_IDENT_EVENT => script_btree_to_obj(event),
@@ -1154,6 +1448,13 @@ impl ScriptExecEnv<'_> {
         self.tick_fuel()?;
         match expr {
             ScriptExpr::Literal(val) => Ok(val.clone()),
+            ScriptExpr::Slot(slot_id) => {
+                let Self { locals, .. } = self;
+                Ok(locals
+                    .get(usize::from(*slot_id))
+                    .cloned()
+                    .unwrap_or(serde_json::Value::Null))
+            }
             ScriptExpr::Ident(name) => Ok(self.lookup_ident(name)),
             ScriptExpr::Array(items) => {
                 if items.len() > SCRIPT_VM_MAX_COLLECTION_LEN {
@@ -1178,22 +1479,11 @@ impl ScriptExecEnv<'_> {
             }
             ScriptExpr::Field { target, field } => {
                 if let ScriptExpr::Ident(root_ident) = target.as_ref() {
-                    let Self {
-                        scopes,
-                        state,
-                        event,
-                        ..
-                    } = self;
-                    let shadowed: bool =
-                        scopes
-                            .iter()
-                            .any(|frame: &BTreeMap<String, serde_json::Value>| {
-                                frame.contains_key(root_ident)
-                            });
-                    if !shadowed && root_ident == SCRIPT_IDENT_STATE {
+                    let Self { state, event, .. } = self;
+                    if root_ident == SCRIPT_IDENT_STATE {
                         return Ok(state.get(field).cloned().unwrap_or(serde_json::Value::Null));
                     }
-                    if !shadowed && root_ident == SCRIPT_IDENT_EVENT {
+                    if root_ident == SCRIPT_IDENT_EVENT {
                         return Ok(event.get(field).cloned().unwrap_or(serde_json::Value::Null));
                     }
                 }
@@ -1212,29 +1502,18 @@ impl ScriptExecEnv<'_> {
                 }
             }
             ScriptExpr::Index { target, index } => {
-                if let ScriptExpr::Ident(root_ident) = target.as_ref() {
-                    let shadowed: bool = {
-                        let Self { scopes, .. } = self;
-                        scopes
-                            .iter()
-                            .any(|frame: &BTreeMap<String, serde_json::Value>| {
-                                frame.contains_key(root_ident)
-                            })
+                if let ScriptExpr::Ident(root_ident) = target.as_ref()
+                    && (root_ident == SCRIPT_IDENT_STATE || root_ident == SCRIPT_IDENT_EVENT)
+                {
+                    let idx_val: serde_json::Value = self.eval_expr(index)?;
+                    let key: String = script_val_to_string(&idx_val);
+                    let Self { state, event, .. } = self;
+                    let looked: Option<&serde_json::Value> = if root_ident == SCRIPT_IDENT_STATE {
+                        state.get(&key)
+                    } else {
+                        event.get(&key)
                     };
-                    if !shadowed
-                        && (root_ident == SCRIPT_IDENT_STATE || root_ident == SCRIPT_IDENT_EVENT)
-                    {
-                        let idx_val: serde_json::Value = self.eval_expr(index)?;
-                        let key: String = script_val_to_string(&idx_val);
-                        let Self { state, event, .. } = self;
-                        let looked: Option<&serde_json::Value> = if root_ident == SCRIPT_IDENT_STATE
-                        {
-                            state.get(&key)
-                        } else {
-                            event.get(&key)
-                        };
-                        return Ok(looked.cloned().unwrap_or(serde_json::Value::Null));
-                    }
+                    return Ok(looked.cloned().unwrap_or(serde_json::Value::Null));
                 }
                 let base: serde_json::Value = self.eval_expr(target)?;
                 let idx_val: serde_json::Value = self.eval_expr(index)?;

@@ -41,24 +41,22 @@ pub(crate) fn extract_explicit_depends_on(args: &Value) -> Vec<String> {
     Vec::new()
 }
 
-/// Resolves the logical MCP server name for `tool_name` from active plugin tool specs or canonical `mcp__<server>__<tool>` naming.
+/// Resolves the logical MCP server name for `tool_name` using a prebuilt O(1) plugin spec map.
 ///
 /// # Arguments
 ///
-/// - `&str` - Tool identifier.
-/// - `&[PluginToolSpec]` - Active plugin tool specifications.
+/// - `&str` - Invoked tool function name.
+/// - `&HashMap<&str, &PluginToolSpec>` - Prebuilt name-to-spec plugin index.
 ///
 /// # Returns
 ///
 /// - `Option<String>` - Logical MCP server name when the tool targets an MCP server.
 #[must_use]
-pub(crate) fn resolve_mcp_server_for_tool(
+fn resolve_mcp_server_with_index(
     tool_name: &str,
-    plugin_tools: &[PluginToolSpec],
+    plugin_index: &HashMap<&str, &PluginToolSpec>,
 ) -> Option<String> {
-    if let Some(spec) = plugin_tools
-        .iter()
-        .find(|item: &&PluginToolSpec| item.get_name() == tool_name)
+    if let Some(spec) = plugin_index.get(tool_name).copied()
         && let Some(DynamicToolTransport::McpBridge { server_name, .. }) = spec.transport_ref()
     {
         let clean: &str = server_name.trim();
@@ -102,6 +100,41 @@ pub(crate) fn classify_tool_call_for_schedule(
     tool_name: &str,
     normalized_args_json: &str,
     plugin_tools: &[PluginToolSpec],
+    has_parallel_plugin_dispatcher: bool,
+) -> ToolCallDescriptor {
+    let plugin_index: HashMap<&str, &PluginToolSpec> =
+        ToolExecutionScheduler::build_plugin_index(plugin_tools);
+    classify_tool_call_with_index(
+        index,
+        call_id,
+        tool_name,
+        normalized_args_json,
+        &plugin_index,
+        has_parallel_plugin_dispatcher,
+    )
+}
+
+/// Classifies a single agent or MCP tool call into a [`ToolCallDescriptor`] using an O(1) prebuilt plugin spec index.
+///
+/// # Arguments
+///
+/// - `usize` - Original 0-based index inside the LLM turn's `tool_calls` array.
+/// - `&str` - Tool call identifier.
+/// - `&str` - Tool function name.
+/// - `&str` - Normalized JSON arguments string.
+/// - `&HashMap<&str, &PluginToolSpec>` - Prebuilt name-to-spec plugin index.
+/// - `bool` - Whether a thread-safe `SharedPluginDispatcher` is available to run external plugin/MCP calls on worker threads.
+///
+/// # Returns
+///
+/// - `ToolCallDescriptor` - Complete classification ready for DAG compilation.
+#[must_use]
+pub(crate) fn classify_tool_call_with_index(
+    index: usize,
+    call_id: &str,
+    tool_name: &str,
+    normalized_args_json: &str,
+    plugin_index: &HashMap<&str, &PluginToolSpec>,
     has_parallel_plugin_dispatcher: bool,
 ) -> ToolCallDescriptor {
     let parsed: Value = from_str::<Value>(normalized_args_json).unwrap_or(Value::Null);
@@ -274,7 +307,7 @@ pub(crate) fn classify_tool_call_for_schedule(
             )],
         ),
         _ => {
-            if let Some(server) = resolve_mcp_server_for_tool(&effective_tool, plugin_tools) {
+            if let Some(server) = resolve_mcp_server_with_index(&effective_tool, plugin_index) {
                 let mcp_mode: ToolConcurrencyMode =
                     ToolResourceKey::classify_mcp_tool(&effective_tool);
                 let mcp_res: Vec<ToolResourceAccess> = match mcp_mode {
@@ -297,9 +330,7 @@ pub(crate) fn classify_tool_call_for_schedule(
                     Some(server),
                     mcp_res,
                 )
-            } else if let Some(spec) = plugin_tools
-                .iter()
-                .find(|item: &&PluginToolSpec| item.get_name() == effective_tool.as_str())
+            } else if let Some(spec) = plugin_index.get(effective_tool.as_str()).copied()
                 && let Some(DynamicToolTransport::Http { method, .. }) = spec.transport_ref()
             {
                 let upper: String = method.trim().to_ascii_uppercase();
@@ -415,6 +446,20 @@ where
             }
         }
     }
+    let mut mcp_intern: HashMap<&str, u16> = HashMap::new();
+    let mut node_mcp_ids: Vec<Option<u16>> = Vec::with_capacity(n);
+    for node in plan.get_nodes().iter() {
+        let srv_id: Option<u16> = match node.get_descriptor().try_get_mcp_server() {
+            Some(srv) => {
+                let next_id: u16 = u16::try_from(mcp_intern.len()).unwrap_or(u16::MAX);
+                let id: u16 = *mcp_intern.entry(srv.as_str()).or_insert(next_id);
+                Some(id)
+            }
+            None => None,
+        };
+        node_mcp_ids.push(srv_id);
+    }
+    let mcp_server_count: usize = mcp_intern.len();
     let mut results_init: Vec<Option<T>> = Vec::with_capacity(n);
     for _ in 0..n {
         results_init.push(None);
@@ -423,7 +468,7 @@ where
         remaining_deps: initial_remaining,
         worker_ready,
         main_ready,
-        mcp_inflight: HashMap::new(),
+        mcp_inflight: vec![0; mcp_server_count],
         active_inflight: 0,
         max_parallelism: 0,
         completed_count: 0,
@@ -436,104 +481,126 @@ where
     let condvar: Condvar = Condvar::new();
     let max_per_server: usize = cfg.get_max_per_mcp_server();
     let worker_ref: &WorkerFn = &run_worker;
-    scope(|s: &Scope<'_, '_>| {
-        for _ in 0..worker_pool_size {
-            let shared_ref: &Mutex<DagSchedulerState<T>> = &shared;
-            let cv_ref: &Condvar = &condvar;
-            let _: thread::ScopedJoinHandle<'_, ()> = s.spawn(move || {
-                loop {
-                    let next_idx: Option<(usize, Option<String>)> = {
-                        let mut guard: MutexGuard<'_, DagSchedulerState<T>> =
-                            shared_ref.lock().unwrap_or_else(PoisonError::into_inner);
-                        loop {
-                            if cancel_flag.load(Ordering::Acquire) {
-                                guard.halted = true;
-                            }
-                            if guard.halted
-                                || (guard.completed_count >= n)
-                                || (guard.active_inflight == 0
-                                    && guard.worker_ready.is_empty()
-                                    && guard.main_ready.is_empty())
-                            {
-                                break None;
-                            }
-                            let mut picked_pos: Option<usize> = None;
-                            for (pos, &cand) in guard.worker_ready.iter().enumerate() {
-                                let srv_ok: bool = match plan.get_nodes()[cand]
-                                    .get_descriptor()
-                                    .try_get_mcp_server()
-                                {
-                                    Some(srv) => {
-                                        guard.mcp_inflight.get(srv).copied().unwrap_or(0)
-                                            < max_per_server
+    let node_mcp_slice: &[Option<u16>] = node_mcp_ids.as_slice();
+    {
+        let barrier: DagScopeBarrier = DagScopeBarrier {
+            pending: Mutex::new(worker_pool_size),
+            done: Condvar::new(),
+        };
+        let _barrier_guard: DagScopeBarrierGuard<'_> = DagScopeBarrierGuard { barrier: &barrier };
+        if worker_pool_size > 0 {
+            let pool: &'static DagWorkerPool = DagWorkerPool::global();
+            for _ in 0..worker_pool_size {
+                let shared_ref: &Mutex<DagSchedulerState<T>> = &shared;
+                let cv_ref: &Condvar = &condvar;
+                let barrier_ref: &DagScopeBarrier = &barrier;
+                let scoped_job: Box<dyn FnOnce() + Send + '_> = Box::new(move || {
+                    let _res: Result<(), Box<dyn Any + Send>> =
+                        catch_unwind(AssertUnwindSafe(|| {
+                            loop {
+                                let next_idx: Option<(usize, Option<u16>)> = {
+                                    let mut guard: MutexGuard<'_, DagSchedulerState<T>> =
+                                        shared_ref.lock().unwrap_or_else(PoisonError::into_inner);
+                                    loop {
+                                        if cancel_flag.load(Ordering::Acquire) {
+                                            guard.halted = true;
+                                        }
+                                        if guard.halted
+                                            || (guard.completed_count >= n)
+                                            || (guard.active_inflight == 0
+                                                && guard.worker_ready.is_empty()
+                                                && guard.main_ready.is_empty())
+                                        {
+                                            break None;
+                                        }
+                                        let mut picked_pos: Option<usize> = None;
+                                        for (pos, &cand) in guard.worker_ready.iter().enumerate() {
+                                            let srv_ok: bool = match node_mcp_slice[cand] {
+                                                Some(srv_id) => {
+                                                    guard.mcp_inflight[usize::from(srv_id)]
+                                                        < max_per_server
+                                                }
+                                                None => true,
+                                            };
+                                            if srv_ok {
+                                                picked_pos = Some(pos);
+                                                break;
+                                            }
+                                        }
+                                        if let Some(pos) = picked_pos
+                                            && let Some(idx) = guard.worker_ready.remove(pos)
+                                        {
+                                            let srv_opt: Option<u16> = node_mcp_slice[idx];
+                                            if let Some(srv_id) = srv_opt {
+                                                let slot: &mut usize =
+                                                    &mut guard.mcp_inflight[usize::from(srv_id)];
+                                                *slot = slot.saturating_add(1);
+                                            }
+                                            guard.active_inflight =
+                                                guard.active_inflight.saturating_add(1);
+                                            if guard.active_inflight > guard.max_parallelism {
+                                                guard.max_parallelism = guard.active_inflight;
+                                            }
+                                            break Some((idx, srv_opt));
+                                        }
+                                        guard = cv_ref
+                                            .wait(guard)
+                                            .unwrap_or_else(PoisonError::into_inner);
                                     }
-                                    None => true,
                                 };
-                                if srv_ok {
-                                    picked_pos = Some(pos);
+                                let Some((idx, srv_opt)) = next_idx else {
                                     break;
-                                }
-                            }
-                            if let Some(pos) = picked_pos
-                                && let Some(idx) = guard.worker_ready.remove(pos)
-                            {
-                                let srv_opt: Option<String> = plan.get_nodes()[idx]
-                                    .get_descriptor()
-                                    .try_get_mcp_server()
-                                    .clone();
-                                if let Some(ref srv) = srv_opt {
-                                    let entry: &mut usize =
-                                        guard.mcp_inflight.entry(srv.clone()).or_insert(0);
-                                    *entry = entry.saturating_add(1);
-                                }
-                                guard.active_inflight = guard.active_inflight.saturating_add(1);
-                                if guard.active_inflight > guard.max_parallelism {
-                                    guard.max_parallelism = guard.active_inflight;
-                                }
-                                break Some((idx, srv_opt));
-                            }
-                            guard = cv_ref.wait(guard).unwrap_or_else(PoisonError::into_inner);
-                        }
-                    };
-                    let Some((idx, srv_opt)) = next_idx else {
-                        break;
-                    };
-                    let (out, dur_ms, halt_now): (T, u64, bool) = worker_ref(idx);
-                    {
-                        let mut guard: MutexGuard<'_, DagSchedulerState<T>> =
-                            shared_ref.lock().unwrap_or_else(PoisonError::into_inner);
-                        if let Some(ref srv) = srv_opt
-                            && let Some(cnt) = guard.mcp_inflight.get_mut(srv)
-                        {
-                            *cnt = cnt.saturating_sub(1);
-                        }
-                        guard.active_inflight = guard.active_inflight.saturating_sub(1);
-                        guard.completed_count = guard.completed_count.saturating_add(1);
-                        guard.worker_executed = guard.worker_executed.saturating_add(1);
-                        guard.sum_duration_ms = guard.sum_duration_ms.saturating_add(dur_ms);
-                        guard.results[idx] = Some(out);
-                        if halt_now || cancel_flag.load(Ordering::Acquire) {
-                            guard.halted = true;
-                        } else {
-                            for &child in plan.get_nodes()[idx].get_dependents().iter() {
-                                guard.remaining_deps[child] =
-                                    guard.remaining_deps[child].saturating_sub(1);
-                                if guard.remaining_deps[child] == 0 {
-                                    if plan.get_nodes()[child]
-                                        .get_descriptor()
-                                        .get_worker_thread_safe()
-                                    {
-                                        guard.worker_ready.push_back(child);
-                                    } else {
-                                        guard.main_ready.push_back(child);
+                                };
+                                let (out, dur_ms, halt_now): (T, u64, bool) = worker_ref(idx);
+                                {
+                                    let mut guard: MutexGuard<'_, DagSchedulerState<T>> =
+                                        shared_ref.lock().unwrap_or_else(PoisonError::into_inner);
+                                    if let Some(srv_id) = srv_opt {
+                                        let slot: &mut usize =
+                                            &mut guard.mcp_inflight[usize::from(srv_id)];
+                                        *slot = slot.saturating_sub(1);
                                     }
+                                    guard.active_inflight = guard.active_inflight.saturating_sub(1);
+                                    guard.completed_count = guard.completed_count.saturating_add(1);
+                                    guard.worker_executed = guard.worker_executed.saturating_add(1);
+                                    guard.sum_duration_ms =
+                                        guard.sum_duration_ms.saturating_add(dur_ms);
+                                    guard.results[idx] = Some(out);
+                                    if halt_now || cancel_flag.load(Ordering::Acquire) {
+                                        guard.halted = true;
+                                    } else {
+                                        for &child in plan.get_nodes()[idx].get_dependents().iter()
+                                        {
+                                            guard.remaining_deps[child] =
+                                                guard.remaining_deps[child].saturating_sub(1);
+                                            if guard.remaining_deps[child] == 0 {
+                                                if plan.get_nodes()[child]
+                                                    .get_descriptor()
+                                                    .get_worker_thread_safe()
+                                                {
+                                                    guard.worker_ready.push_back(child);
+                                                } else {
+                                                    guard.main_ready.push_back(child);
+                                                }
+                                            }
+                                        }
+                                    }
+                                    cv_ref.notify_all();
                                 }
                             }
-                        }
-                        cv_ref.notify_all();
+                        }));
+                    let mut p_guard: MutexGuard<'_, usize> = barrier_ref
+                        .pending
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner);
+                    *p_guard = p_guard.saturating_sub(1);
+                    if *p_guard == 0 {
+                        barrier_ref.done.notify_all();
                     }
-                }
-            });
+                });
+                let erased: DagPoolJob = unsafe { transmute(scoped_job) };
+                pool.submit(erased);
+            }
         }
         loop {
             let next_main: Option<usize> = {
@@ -605,7 +672,7 @@ where
                 condvar.notify_all();
             }
         }
-    });
+    }
     let wall_ms: u64 = batch_start.elapsed().as_millis() as u64;
     let state: DagSchedulerState<T> = shared.into_inner().unwrap_or_else(PoisonError::into_inner);
     let saved_ms: u64 = state.sum_duration_ms.saturating_sub(wall_ms);

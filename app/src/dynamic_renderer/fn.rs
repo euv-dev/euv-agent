@@ -1199,10 +1199,11 @@ pub(crate) fn render_pending_approval_dock(
             );
         });
         Effect::new(move || {
-            let has_pending: bool = blocks_sig
-                .get()
-                .iter()
-                .any(|blk: &DynamicUiBlock| matches!(blk, DynamicUiBlock::ApprovalGate { .. }));
+            let has_pending: bool = blocks_sig.with_ref(|blocks: &Vec<DynamicUiBlock>| {
+                blocks
+                    .iter()
+                    .any(|blk: &DynamicUiBlock| matches!(blk, DynamicUiBlock::ApprovalGate { .. }))
+            });
             handle_vis.with_write(
                 |tree: &mut SceneTree| {
                     if let Some(node) = tree.get_node_mut(dock_node) {
@@ -4360,6 +4361,39 @@ fn mount_euv_dynamic_node(
                 }
             }
         }
+        EuvDynamicNode::Canvas2d { .. } | EuvDynamicNode::Viewport3d { .. } => {
+            mount_euv_dynamic_graphics_node(node, signals, shared_maps, state, live_tok)
+        }
+    }
+}
+
+/// Mounts interactive 2D/3D canvas graphics variants (`Canvas2d` and `Viewport3d`) outside the recursive container stack frame.
+///
+/// # Arguments
+///
+/// - `&EuvDynamicNode` - Graphics variant (`Canvas2d` or `Viewport3d`) to mount.
+/// - `(Signal<BTreeMap<String, Value>>, Signal<String>)` - Tuple of `(app_state_sig, toast_sig)`.
+/// - `DynamicNodeCtxMaps` - Tuple of `(handlers, initial_state, repeat_locals, app_meta)`.
+/// - `&AgentClientState` - Shared client state.
+/// - `ThemeTokens` - Active live design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted graphics widget node handle.
+#[must_use]
+fn mount_euv_dynamic_graphics_node(
+    node: &EuvDynamicNode,
+    signals: (Signal<BTreeMap<String, Value>>, Signal<String>),
+    ctx_maps: DynamicNodeCtxMaps,
+    state: &AgentClientState,
+    live_tok: ThemeTokens,
+) -> NodeId {
+    let (app_state_sig, toast_sig): (Signal<BTreeMap<String, Value>>, Signal<String>) = signals;
+    let (handlers, initial_state, repeat_locals, app_meta): DynamicNodeCtxMaps = ctx_maps;
+    let node_loc: AppLocale = state.active_locale_untracked();
+    let pal: ThemePalette = live_tok.get_palette();
+    let geo: ThemeGeometry = live_tok.get_geometry();
+    match node {
         EuvDynamicNode::Canvas2d {
             width,
             height,
@@ -5080,6 +5114,9 @@ fn mount_euv_dynamic_node(
             );
             vp_card
         }
+        _ => view! {
+            column {}
+        },
     }
 }
 

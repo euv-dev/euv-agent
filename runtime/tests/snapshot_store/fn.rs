@@ -359,3 +359,100 @@ fn archived_transcript_search_sparse_fallback_recalls_cjk_and_paraphrase_without
             .is_empty()
     );
 }
+
+#[test]
+fn archived_transcript_ndjson_append_fast_path_and_legacy_json_compat_round_trip() {
+    let dir: PathBuf = make_temp_dir("snap-ndjson-fast-path");
+    let tid: &str = "thread-ndjson-1";
+    let first: ArchivedTranscriptSegment = append_archived_transcript_segment(
+        &dir,
+        tid,
+        "auto",
+        vec![
+            ArchivedTranscriptEntry::new(
+                0,
+                "user".to_string(),
+                "user".to_string(),
+                String::new(),
+                "first archived user turn alpha".to_string(),
+            ),
+            ArchivedTranscriptEntry::new(
+                1,
+                "assistant".to_string(),
+                "assistant".to_string(),
+                String::new(),
+                "first archived reply beta".to_string(),
+            ),
+        ],
+        1_700_000_001_000,
+    )
+    .unwrap();
+    assert_eq!(first.get_start_turn(), 0);
+    assert_eq!(first.get_end_turn(), 1);
+    let second: ArchivedTranscriptSegment = append_archived_transcript_segment(
+        &dir,
+        tid,
+        "manual",
+        vec![ArchivedTranscriptEntry::new(
+            0,
+            "user".to_string(),
+            "user".to_string(),
+            String::new(),
+            "second appended turn gamma".to_string(),
+        )],
+        1_700_000_002_000,
+    )
+    .unwrap();
+    assert_eq!(second.get_start_turn(), 2);
+    assert_eq!(second.get_end_turn(), 2);
+    let third: ArchivedTranscriptSegment = append_archived_transcript_segment(
+        &dir,
+        tid,
+        "auto",
+        vec![ArchivedTranscriptEntry::new(
+            0,
+            "assistant".to_string(),
+            "assistant".to_string(),
+            String::new(),
+            "third fast-path appended turn delta".to_string(),
+        )],
+        1_700_000_003_000,
+    )
+    .unwrap();
+    assert_eq!(third.get_start_turn(), 3);
+    let loaded: ArchivedTranscriptBundle = SessionSnapshotStore::load_transcript_bundle(&dir, tid);
+    assert_eq!(loaded.get_segments().len(), 3);
+    assert_eq!(loaded.get_segments()[2].get_start_turn(), 3);
+    let hits: Vec<TranscriptSearchHit> =
+        SessionSnapshotStore::search_transcript(&loaded, "gamma", None, 5);
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].get_turn_index(), 2);
+    let legacy_tid: &str = "thread-legacy-json";
+    let legacy_path: PathBuf = thread_transcript_file_path(&dir, legacy_tid);
+    fs::create_dir_all(legacy_path.parent().unwrap()).unwrap();
+    let legacy_bundle: ArchivedTranscriptBundle = ArchivedTranscriptBundle::new(
+        ARCHIVED_TRANSCRIPT_SCHEMA_VERSION,
+        legacy_tid.to_string(),
+        vec![first],
+    );
+    fs::write(&legacy_path, to_string(&legacy_bundle).unwrap()).unwrap();
+    let migrated: ArchivedTranscriptSegment = append_archived_transcript_segment(
+        &dir,
+        legacy_tid,
+        "auto",
+        vec![ArchivedTranscriptEntry::new(
+            0,
+            "user".to_string(),
+            "user".to_string(),
+            String::new(),
+            "post-migration turn".to_string(),
+        )],
+        1_700_000_004_000,
+    )
+    .unwrap();
+    assert_eq!(migrated.get_start_turn(), 2);
+    let reloaded_legacy: ArchivedTranscriptBundle =
+        SessionSnapshotStore::load_transcript_bundle(&dir, legacy_tid);
+    assert_eq!(reloaded_legacy.get_segments().len(), 2);
+    let _: io::Result<()> = fs::remove_dir_all(&dir);
+}

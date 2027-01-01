@@ -330,8 +330,8 @@ fn count_dynamic_logic_ops(ops: &[DynamicLogicOp], total: &mut usize) -> Result<
             | DynamicLogicOp::While { ops: body_ops, .. } => {
                 count_dynamic_logic_ops(body_ops, total)?;
             }
-            DynamicLogicOp::RunScript { code } => {
-                DynamicScriptVm::validate_syntax(code)?;
+            DynamicLogicOp::RunScript { code, compiled } => {
+                let _: Arc<CompiledScript> = compiled.get_or_compile(code)?;
             }
             _ => {}
         }
@@ -424,12 +424,16 @@ pub(crate) fn validate_dynamic_ui_block(block: &DynamicUiBlock) -> Result<(), St
 /// - `ParsedAiResponse` - Ordered segments, extracted UI block count, and streaming placeholder status.
 #[must_use]
 pub(crate) fn parse_ai_response_segments(raw_markdown: &str) -> ParsedAiResponse {
-    let normalized: String = raw_markdown.replace("\r\n", "\n");
+    let normalized: Cow<'_, str> = if raw_markdown.as_bytes().contains(&b'\r') {
+        Cow::Owned(raw_markdown.replace("\r\n", "\n"))
+    } else {
+        Cow::Borrowed(raw_markdown)
+    };
     let mut segments: Vec<ParsedResponseSegment> = Vec::new();
-    let mut markdown_buf: Vec<String> = Vec::new();
+    let mut markdown_buf: Vec<Cow<'_, str>> = Vec::new();
     let mut in_ui_fence: bool = false;
-    let mut active_tag: String = String::new();
-    let mut ui_payload_lines: Vec<String> = Vec::new();
+    let mut active_tag: &str = "";
+    let mut ui_payload_lines: Vec<&str> = Vec::new();
     let mut ui_block_count: usize = 0;
     let mut has_pending_ui_stream: bool = false;
     for line in normalized.lines() {
@@ -446,12 +450,12 @@ pub(crate) fn parse_ai_response_segments(raw_markdown: &str) -> ParsedAiResponse
                         markdown_buf.clear();
                     }
                     in_ui_fence = true;
-                    active_tag = tag.to_string();
+                    active_tag = tag;
                     ui_payload_lines.clear();
                     continue;
                 }
             }
-            markdown_buf.push(line.to_string());
+            markdown_buf.push(Cow::Borrowed(line));
         } else if trimmed == MARKDOWN_FENCE_PREFIX {
             let payload: String = ui_payload_lines.join("\n");
             let parsed_block: Result<DynamicUiBlock, String> =
@@ -462,16 +466,18 @@ pub(crate) fn parse_ai_response_segments(raw_markdown: &str) -> ParsedAiResponse
                     ui_block_count += 1;
                 }
                 Err(_) => {
-                    markdown_buf.push(format!("{MARKDOWN_FENCE_PREFIX}{active_tag}"));
-                    markdown_buf.extend(ui_payload_lines.iter().cloned());
-                    markdown_buf.push(MARKDOWN_FENCE_PREFIX.to_string());
+                    markdown_buf.push(Cow::Owned(format!("{MARKDOWN_FENCE_PREFIX}{active_tag}")));
+                    for payload_line in ui_payload_lines.iter().copied() {
+                        markdown_buf.push(Cow::Borrowed(payload_line));
+                    }
+                    markdown_buf.push(Cow::Borrowed(MARKDOWN_FENCE_PREFIX));
                 }
             }
             in_ui_fence = false;
-            active_tag.clear();
+            active_tag = "";
             ui_payload_lines.clear();
         } else {
-            ui_payload_lines.push(line.to_string());
+            ui_payload_lines.push(line);
         }
     }
     if in_ui_fence {
@@ -485,10 +491,10 @@ pub(crate) fn parse_ai_response_segments(raw_markdown: &str) -> ParsedAiResponse
         } else {
             let bytes_received: usize = ui_payload_lines
                 .iter()
-                .map(|entry: &String| entry.len() + 1)
+                .map(|entry: &&str| entry.len() + 1)
                 .sum();
             segments.push(ParsedResponseSegment::StreamingUiPlaceholder {
-                tag: active_tag,
+                tag: active_tag.to_string(),
                 bytes_received,
             });
         }
@@ -2232,7 +2238,7 @@ fn execute_dynamic_logic_slice(
                 *state = initial_state.clone();
                 on_effect(DynamicLogicSideEffect::ClearToast);
             }
-            DynamicLogicOp::RunScript { code } => {
+            DynamicLogicOp::RunScript { code, compiled } => {
                 let mut event_map: BTreeMap<String, serde_json::Value> = BTreeMap::new();
                 if let Some(serde_json::Value::Object(ev_obj)) = eval_map.get(DYNAMIC_EVENT_VAR) {
                     for (k, v) in ev_obj.iter() {
@@ -2250,7 +2256,8 @@ fn execute_dynamic_logic_slice(
                     .map(|n: f64| n as f32)
                     .unwrap_or(280.0);
                 drop(eval_map);
-                match DynamicScriptVm::execute(code, state, &event_map, (cw, ch)) {
+                let script_arc: Arc<CompiledScript> = compiled.get_or_compile(code)?;
+                match DynamicScriptVm::execute_compiled(&script_arc, state, &event_map, (cw, ch)) {
                     Ok(exec_res) => {
                         *state = exec_res.get_next_state().clone();
                         if let Some(toast) = exec_res.try_get_toast_message() {

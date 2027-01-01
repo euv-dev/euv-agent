@@ -2192,8 +2192,15 @@ pub(crate) fn render_plugin_view(
             let runs_ana_sig: Signal<BTreeMap<String, ThreadSidebarRuntime>> =
                 state.get_thread_run_states();
             let locale_ana_sig: Signal<AppLocale> = state.get_active_locale();
+            let active_vid_ana_sig: Signal<String> = state.get_active_plugin_view_id();
+            let is_analytics_visible: Memo<bool> = Memo::new(move || {
+                active_vid_ana_sig.with_ref(|vid: &String| vid.as_str() == VIEW_ID_ANALYTICS)
+            });
             let (ana_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
                 watch!(move || {
+                    if !is_analytics_visible.get() {
+                        return;
+                    }
                     let _: AnalyticsGranularity = gran_sig.get();
                     let _: Option<String> = filter_sig.get();
                     threads_ana_sig.track();
@@ -2594,7 +2601,7 @@ pub(crate) fn mount_safe_error_boundary_fallback(
     let title_text: String = if is_tripped {
         EB_FALLBACK_TITLE_TRIPPED.to_string()
     } else {
-        i18n_err.get_error_title().clone()
+        i18n_err.get_error_title().to_string()
     };
     let subtitle_text: &'static str = if is_tripped {
         EB_FALLBACK_SUBTITLE_TRIPPED
@@ -2602,9 +2609,9 @@ pub(crate) fn mount_safe_error_boundary_fallback(
         EB_FALLBACK_SUBTITLE_ISOLATED
     };
     let action_label: String = if is_tripped {
-        i18n_err.get_error_reset().clone()
+        i18n_err.get_error_reset().to_string()
     } else {
-        i18n_err.get_error_retry().clone()
+        i18n_err.get_error_retry().to_string()
     };
     let a11y_label: String = format!(
         "{EB_FALLBACK_A11Y_PREFIX}{} ({origin_text})",

@@ -53,7 +53,6 @@ use std::str::Split;
 #[cfg(not(target_arch = "wasm32"))]
 use std::{
     any::Any,
-    collections::HashSet,
     env,
     ffi::OsString,
     fs::{DirEntry, File},
@@ -71,7 +70,7 @@ use std::{
     borrow::Cow,
     cell::{Cell, Ref, RefCell, RefMut},
     cmp,
-    collections::{BTreeMap, BTreeSet, HashMap, hash_map::DefaultHasher},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet, hash_map::DefaultHasher},
     f32::consts::{PI, TAU},
     ffi::OsStr,
     fmt::{self, Debug},
@@ -83,6 +82,7 @@ use std::{
     rc::Rc,
     slice,
     str::{SplitN, SplitWhitespace, Utf8Error, from_utf8},
+    string::FromUtf8Error,
     sync::{
         Arc, OnceLock,
         atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering},
@@ -119,6 +119,8 @@ use {
     euv_ui::*,
     flate2::read::ZlibDecoder,
     lombok_macros::{CustomDebug, Data, New},
-    serde_json::{Error, Map, Value, from_str, json, to_string, to_string_pretty},
+    serde_json::{
+        Error, Map, Value, from_str, from_value, json, to_string, to_string_pretty, to_writer,
+    },
     tokio::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard},
 };

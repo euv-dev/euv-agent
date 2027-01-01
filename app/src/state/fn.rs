@@ -157,26 +157,59 @@ fn collect_nested_tree_rows(
     }
 }
 
-/// Recursively collects flat filtered file matches whose relative path contains `needle_lower`.
+/// Checks whether `haystack` contains ASCII-lowercased `needle` case-insensitively with zero heap allocation for ASCII queries.
 ///
 /// # Arguments
 ///
-/// - `&[FileTreeNode]` - Sibling filesystem nodes to search.
+/// - `&str` - Candidate file path string.
+/// - `&str` - Pre-lowercased filter substring.
+/// - `bool` - Whether `needle` is pure ASCII.
+///
+/// # Returns
+///
+/// - `bool` - `true` when `haystack` contains `needle` ignoring case.
+#[must_use]
+fn contains_case_insensitive_fast(
+    haystack: &str,
+    needle_lower: &str,
+    needle_is_ascii: bool,
+) -> bool {
+    if needle_lower.is_empty() {
+        return true;
+    }
+    if needle_is_ascii {
+        let needle_bytes: &[u8] = needle_lower.as_bytes();
+        let h_bytes: &[u8] = haystack.as_bytes();
+        if needle_bytes.len() > h_bytes.len() {
+            return false;
+        }
+        return h_bytes
+            .windows(needle_bytes.len())
+            .any(|w: &[u8]| w.eq_ignore_ascii_case(needle_bytes));
+    }
+    haystack.to_lowercase().contains(needle_lower)
+}
+
+/// Recursively collects flat matching files whose path matches `needle_lower` with zero per-file string allocation for ASCII queries.
+///
+/// # Arguments
+///
+/// - `&[FileTreeNode]` - Workspace directory tree nodes to scan.
 /// - `&str` - Lowercased filter substring.
+/// - `bool` - Whether `needle_lower` is pure ASCII.
 /// - `&mut Vec<CodeTreeVisibleRow>` - Output matching file rows.
 fn collect_filtered_file_rows(
     nodes: &[FileTreeNode],
     needle_lower: &str,
+    needle_is_ascii: bool,
     out: &mut Vec<CodeTreeVisibleRow>,
 ) {
     for node in nodes.iter() {
         if node.get_is_dir() {
-            collect_filtered_file_rows(node.get_children(), needle_lower, out);
+            collect_filtered_file_rows(node.get_children(), needle_lower, needle_is_ascii, out);
         } else {
             let rel: &str = node.get_rel_path().as_str();
-            if rel.to_ascii_lowercase().contains(needle_lower)
-                || node.get_name().to_ascii_lowercase().contains(needle_lower)
-            {
+            if contains_case_insensitive_fast(rel, needle_lower, needle_is_ascii) {
                 let parent_dir: String = Path::new(rel)
                     .parent()
                     .and_then(|p: &Path| p.to_str())
@@ -218,8 +251,13 @@ pub(crate) fn flatten_visible_tree_rows(
     if trimmed.is_empty() {
         collect_nested_tree_rows(root.get_children(), 0, expanded, &mut out);
     } else {
-        let needle: String = trimmed.to_ascii_lowercase();
-        collect_filtered_file_rows(root.get_children(), &needle, &mut out);
+        let is_ascii: bool = trimmed.is_ascii();
+        let needle: String = if is_ascii {
+            trimmed.to_ascii_lowercase()
+        } else {
+            trimmed.to_lowercase()
+        };
+        collect_filtered_file_rows(root.get_children(), &needle, is_ascii, &mut out);
     }
     out
 }
@@ -1359,18 +1397,27 @@ fn truncate_persisted_call_text(raw: &str, max_bytes: usize) -> String {
     out
 }
 
-/// Returns bounded copies of `records` suitable for fast `threads.json` persistence without multi-megabyte raw tool dumps.
+/// Returns bounded call records suitable for fast `threads.json` persistence without multi-megabyte raw tool dumps, borrowing the original slice without cloning whenever every record already fits within the persistence byte cap.
 ///
 /// # Arguments
 ///
-/// - `&[AgentCallRecord]` - Thread call history records.
+/// - `&'a [AgentCallRecord]` - Thread call history records.
 ///
 /// # Returns
 ///
-/// - `Vec<AgentCallRecord>` - Persistence-bounded call records.
+/// - `Cow<'a, [AgentCallRecord]>` - Borrowed original slice or persistence-bounded owned copies.
 #[must_use]
-fn sanitize_persisted_call_records(records: &[AgentCallRecord]) -> Vec<AgentCallRecord> {
-    records
+fn sanitize_persisted_call_records<'a>(
+    records: &'a [AgentCallRecord],
+) -> Cow<'a, [AgentCallRecord]> {
+    let needs_truncation: bool = records.iter().any(|rec: &AgentCallRecord| {
+        rec.get_arguments_json().len() > PERSISTED_CALL_TEXT_MAX_BYTES
+            || rec.get_output_text().len() > PERSISTED_CALL_TEXT_MAX_BYTES
+    });
+    if !needs_truncation {
+        return Cow::Borrowed(records);
+    }
+    let bounded_vec: Vec<AgentCallRecord> = records
         .iter()
         .map(|rec: &AgentCallRecord| {
             let mut bounded: AgentCallRecord = rec.clone();
@@ -1390,20 +1437,121 @@ fn sanitize_persisted_call_records(records: &[AgentCallRecord]) -> Vec<AgentCall
             }
             bounded
         })
-        .collect()
+        .collect();
+    Cow::Owned(bounded_vec)
 }
 
-/// Serializes an [`AgentConversationThread`] and all associated thread data into a JSON [`Value`].
+/// Appends a quoted JSON property key followed by `:` directly into `out`.
 ///
 /// # Arguments
 ///
+/// - `&mut Vec<u8>` - Destination UTF-8 JSON byte buffer.
+/// - `bool` - Whether a preceding field already exists and requires a leading comma.
+/// - `&str` - JSON property key.
+///
+/// # Returns
+///
+/// - `Result<(), String>` - `Ok(())` on write success or serialization error.
+fn write_json_key_prefix(out: &mut Vec<u8>, needs_comma: bool, key: &str) -> Result<(), String> {
+    if needs_comma {
+        out.push(b',');
+    }
+    to_writer(&mut *out, key).map_err(|err: Error| err.to_string())?;
+    out.push(b':');
+    Ok(())
+}
+
+/// Streams a single [`ChatMessageData`] JSON object directly into `out` without intermediate [`Value`] heap allocations.
+///
+/// # Arguments
+///
+/// - `&mut Vec<u8>` - Destination UTF-8 JSON byte buffer.
+/// - `&ChatMessageData` - Chat message to encode.
+///
+/// # Returns
+///
+/// - `Result<(), String>` - `Ok(())` on encode success or serialization error.
+fn write_chat_message_json(out: &mut Vec<u8>, msg: &ChatMessageData) -> Result<(), String> {
+    out.push(b'{');
+    write_json_key_prefix(out, false, JKEY_ID)?;
+    to_writer(&mut *out, msg.get_id()).map_err(|err: Error| err.to_string())?;
+    write_json_key_prefix(out, true, JKEY_ROLE)?;
+    to_writer(&mut *out, chat_role_to_str(msg.get_role())).map_err(|err: Error| err.to_string())?;
+    write_json_key_prefix(out, true, TKEY_AUTHOR)?;
+    to_writer(&mut *out, msg.get_author()).map_err(|err: Error| err.to_string())?;
+    write_json_key_prefix(out, true, TKEY_TIMESTAMP)?;
+    to_writer(&mut *out, msg.get_timestamp()).map_err(|err: Error| err.to_string())?;
+    write_json_key_prefix(out, true, TKEY_CONTENT)?;
+    to_writer(&mut *out, msg.get_content()).map_err(|err: Error| err.to_string())?;
+    write_json_key_prefix(out, true, TKEY_TOKEN_USAGE)?;
+    to_writer(&mut *out, msg.get_token_usage()).map_err(|err: Error| err.to_string())?;
+    write_json_key_prefix(out, true, TKEY_CITATIONS)?;
+    out.push(b'[');
+    for (idx, cit) in msg.get_citations().iter().enumerate() {
+        if idx > 0 {
+            out.push(b',');
+        }
+        out.push(b'{');
+        write_json_key_prefix(out, false, TKEY_INDEX)?;
+        to_writer(&mut *out, &cit.get_index()).map_err(|err: Error| err.to_string())?;
+        write_json_key_prefix(out, true, TKEY_TITLE)?;
+        to_writer(&mut *out, cit.get_title()).map_err(|err: Error| err.to_string())?;
+        write_json_key_prefix(out, true, JKEY_URL)?;
+        to_writer(&mut *out, cit.get_url()).map_err(|err: Error| err.to_string())?;
+        write_json_key_prefix(out, true, TKEY_SNIPPET)?;
+        to_writer(&mut *out, cit.get_snippet()).map_err(|err: Error| err.to_string())?;
+        out.push(b'}');
+    }
+    out.push(b']');
+    write_json_key_prefix(out, true, TKEY_ATTACHMENTS)?;
+    out.push(b'[');
+    for (idx, att) in msg.get_attachments().iter().enumerate() {
+        if idx > 0 {
+            out.push(b',');
+        }
+        out.push(b'{');
+        write_json_key_prefix(out, false, JKEY_NAME)?;
+        to_writer(&mut *out, att.get_name()).map_err(|err: Error| err.to_string())?;
+        write_json_key_prefix(out, true, TKEY_MIME)?;
+        to_writer(&mut *out, att.get_mime()).map_err(|err: Error| err.to_string())?;
+        write_json_key_prefix(out, true, TKEY_SIZE_LABEL)?;
+        to_writer(&mut *out, att.get_size_label()).map_err(|err: Error| err.to_string())?;
+        out.push(b'}');
+    }
+    out.push(b']');
+    write_json_key_prefix(out, true, TKEY_TOOL_CALLS)?;
+    out.push(b'[');
+    for (idx, tc) in msg.get_tool_calls().iter().enumerate() {
+        if idx > 0 {
+            out.push(b',');
+        }
+        out.push(b'{');
+        write_json_key_prefix(out, false, JKEY_ID)?;
+        to_writer(&mut *out, tc.get_id()).map_err(|err: Error| err.to_string())?;
+        write_json_key_prefix(out, true, JKEY_NAME)?;
+        to_writer(&mut *out, tc.get_name()).map_err(|err: Error| err.to_string())?;
+        write_json_key_prefix(out, true, TKEY_SUMMARY)?;
+        to_writer(&mut *out, tc.get_summary()).map_err(|err: Error| err.to_string())?;
+        write_json_key_prefix(out, true, TKEY_STATUS)?;
+        to_writer(&mut *out, chat_tool_status_to_str(tc.get_status()))
+            .map_err(|err: Error| err.to_string())?;
+        out.push(b'}');
+    }
+    out.extend_from_slice(b"]}");
+    Ok(())
+}
+
+/// Streams an [`AgentConversationThread`] directly into `out` as JSON without intermediate [`Value`] tree allocations.
+///
+/// # Arguments
+///
+/// - `&mut Vec<u8>` - Destination UTF-8 JSON byte buffer.
 /// - `&AgentConversationThread` - Conversation thread to encode.
 ///
 /// # Returns
 ///
-/// - `Value` - Structured JSON representation of the complete thread.
-#[must_use]
-fn thread_to_json_value(thread: &AgentConversationThread) -> Value {
+/// - `Result<(), String>` - `Ok(())` on encode success or serialization error.
+fn write_thread_json(out: &mut Vec<u8>, thread: &AgentConversationThread) -> Result<(), String> {
     let AgentConversationThread {
         permission_mode,
         chat_execution_mode,
@@ -1411,78 +1559,122 @@ fn thread_to_json_value(thread: &AgentConversationThread) -> Value {
         prompt_snapshot,
         ..
     } = thread;
-    let messages: Vec<Value> = thread
-        .get_messages()
-        .iter()
-        .map(chat_message_to_json_value)
-        .collect();
-    let persisted_calls: Vec<AgentCallRecord> =
+    let persisted_calls: Cow<'_, [AgentCallRecord]> =
         sanitize_persisted_call_records(thread.get_call_records());
-    json!({
-        JKEY_ID: thread.get_id(),
-        TKEY_TITLE: thread.get_title(),
-        TKEY_CREATED_AT: thread.get_created_at(),
-        TKEY_UPDATED_AT: thread.get_updated_at(),
-        TKEY_MESSAGES: messages,
-        TKEY_DYNAMIC_BLOCKS: thread.get_dynamic_blocks(),
-        TKEY_MESSAGE_BLOCKS: thread.get_message_blocks(),
-        TKEY_MESSAGE_REASONINGS: thread.get_message_reasonings(),
-        TKEY_MESSAGE_TIMELINES: thread.get_message_timelines(),
-        TKEY_CALL_RECORDS: persisted_calls,
-        TKEY_TASK_CHARTER: thread.get_task_charter(),
-        TKEY_COORDINATION_METRICS: thread.get_coordination_metrics(),
-        TKEY_LAST_RUN_STATUS: thread.get_last_run_status(),
-        TKEY_LAST_RUN_DURATION_SECS: thread.get_last_run_duration_secs(),
-        TKEY_QUEUED_PROMPTS: thread.get_queued_prompts(),
-        TKEY_EXECUTION_TARGET: thread.get_execution_target(),
-        TKEY_PERMISSION_MODE: permission_mode,
-        TKEY_CHAT_EXECUTION_MODE: chat_execution_mode,
-        TKEY_COMPOSER_DRAFT: composer_draft,
-        TKEY_WORKSPACE_PATH: thread.try_get_workspace_path(),
-        TKEY_MODEL_PROFILE_ID: thread.try_get_model_profile_id(),
-        TKEY_OUTPUT_LEVEL: thread.try_get_output_level(),
-        TKEY_PROMPT_SNAPSHOT: prompt_snapshot,
-        TKEY_PARENT_THREAD_ID: thread.try_get_parent_thread_id(),
-        TKEY_SUBAGENT_TASK_ID: thread.try_get_subagent_task_id(),
-        TKEY_SUBAGENT_NAME: thread.try_get_subagent_name(),
-    })
+    out.push(b'{');
+    write_json_key_prefix(out, false, JKEY_ID)?;
+    to_writer(&mut *out, thread.get_id()).map_err(|err: Error| err.to_string())?;
+    write_json_key_prefix(out, true, TKEY_TITLE)?;
+    to_writer(&mut *out, thread.get_title()).map_err(|err: Error| err.to_string())?;
+    write_json_key_prefix(out, true, TKEY_CREATED_AT)?;
+    to_writer(&mut *out, thread.get_created_at()).map_err(|err: Error| err.to_string())?;
+    write_json_key_prefix(out, true, TKEY_UPDATED_AT)?;
+    to_writer(&mut *out, thread.get_updated_at()).map_err(|err: Error| err.to_string())?;
+    write_json_key_prefix(out, true, TKEY_MESSAGES)?;
+    out.push(b'[');
+    for (idx, msg) in thread.get_messages().iter().enumerate() {
+        if idx > 0 {
+            out.push(b',');
+        }
+        write_chat_message_json(out, msg)?;
+    }
+    out.push(b']');
+    write_json_key_prefix(out, true, TKEY_DYNAMIC_BLOCKS)?;
+    to_writer(&mut *out, thread.get_dynamic_blocks()).map_err(|err: Error| err.to_string())?;
+    write_json_key_prefix(out, true, TKEY_MESSAGE_BLOCKS)?;
+    to_writer(&mut *out, thread.get_message_blocks()).map_err(|err: Error| err.to_string())?;
+    write_json_key_prefix(out, true, TKEY_MESSAGE_REASONINGS)?;
+    to_writer(&mut *out, thread.get_message_reasonings()).map_err(|err: Error| err.to_string())?;
+    write_json_key_prefix(out, true, TKEY_MESSAGE_TIMELINES)?;
+    to_writer(&mut *out, thread.get_message_timelines()).map_err(|err: Error| err.to_string())?;
+    write_json_key_prefix(out, true, TKEY_CALL_RECORDS)?;
+    to_writer(&mut *out, persisted_calls.as_ref()).map_err(|err: Error| err.to_string())?;
+    write_json_key_prefix(out, true, TKEY_TASK_CHARTER)?;
+    to_writer(&mut *out, thread.get_task_charter()).map_err(|err: Error| err.to_string())?;
+    write_json_key_prefix(out, true, TKEY_COORDINATION_METRICS)?;
+    to_writer(&mut *out, thread.get_coordination_metrics())
+        .map_err(|err: Error| err.to_string())?;
+    write_json_key_prefix(out, true, TKEY_LAST_RUN_STATUS)?;
+    to_writer(&mut *out, &thread.get_last_run_status()).map_err(|err: Error| err.to_string())?;
+    write_json_key_prefix(out, true, TKEY_LAST_RUN_DURATION_SECS)?;
+    to_writer(&mut *out, &thread.get_last_run_duration_secs())
+        .map_err(|err: Error| err.to_string())?;
+    write_json_key_prefix(out, true, TKEY_QUEUED_PROMPTS)?;
+    to_writer(&mut *out, thread.get_queued_prompts()).map_err(|err: Error| err.to_string())?;
+    write_json_key_prefix(out, true, TKEY_EXECUTION_TARGET)?;
+    to_writer(&mut *out, thread.get_execution_target()).map_err(|err: Error| err.to_string())?;
+    write_json_key_prefix(out, true, TKEY_PERMISSION_MODE)?;
+    to_writer(&mut *out, permission_mode).map_err(|err: Error| err.to_string())?;
+    write_json_key_prefix(out, true, TKEY_CHAT_EXECUTION_MODE)?;
+    to_writer(&mut *out, chat_execution_mode).map_err(|err: Error| err.to_string())?;
+    write_json_key_prefix(out, true, TKEY_COMPOSER_DRAFT)?;
+    to_writer(&mut *out, composer_draft).map_err(|err: Error| err.to_string())?;
+    write_json_key_prefix(out, true, TKEY_WORKSPACE_PATH)?;
+    to_writer(&mut *out, thread.try_get_workspace_path()).map_err(|err: Error| err.to_string())?;
+    write_json_key_prefix(out, true, TKEY_MODEL_PROFILE_ID)?;
+    to_writer(&mut *out, thread.try_get_model_profile_id())
+        .map_err(|err: Error| err.to_string())?;
+    write_json_key_prefix(out, true, TKEY_OUTPUT_LEVEL)?;
+    to_writer(&mut *out, &thread.try_get_output_level()).map_err(|err: Error| err.to_string())?;
+    write_json_key_prefix(out, true, TKEY_PROMPT_SNAPSHOT)?;
+    to_writer(&mut *out, prompt_snapshot).map_err(|err: Error| err.to_string())?;
+    write_json_key_prefix(out, true, TKEY_PARENT_THREAD_ID)?;
+    to_writer(&mut *out, thread.try_get_parent_thread_id())
+        .map_err(|err: Error| err.to_string())?;
+    write_json_key_prefix(out, true, TKEY_SUBAGENT_TASK_ID)?;
+    to_writer(&mut *out, thread.try_get_subagent_task_id())
+        .map_err(|err: Error| err.to_string())?;
+    write_json_key_prefix(out, true, TKEY_SUBAGENT_NAME)?;
+    to_writer(&mut *out, thread.try_get_subagent_name()).map_err(|err: Error| err.to_string())?;
+    out.push(b'}');
+    Ok(())
 }
 
-/// Deserializes a single [`AgentConversationThread`] from a JSON [`Value`] with safe forward/backward-compatible defaults.
+/// Deserializes a single [`AgentConversationThread`] from an owned JSON [`Value`] using direct `from_value` moves without re-serializing fields back to strings.
 ///
 /// # Arguments
 ///
-/// - `&Value` - JSON object representing a persisted conversation thread.
+/// - `Value` - Owned JSON object representing a persisted conversation thread.
 ///
 /// # Returns
 ///
 /// - `Option<AgentConversationThread>` - Reconstructed thread or `None` when `val` is not an object.
 #[must_use]
-fn thread_from_json_value(val: &Value) -> Option<AgentConversationThread> {
-    let obj: &Map<String, Value> = val.as_object()?;
+fn thread_from_json_value(val: Value) -> Option<AgentConversationThread> {
+    let Value::Object(mut obj) = val else {
+        return None;
+    };
     let id: String = obj
-        .get(JKEY_ID)
-        .and_then(|v: &Value| v.as_str())
-        .unwrap_or("")
-        .to_string();
+        .remove(JKEY_ID)
+        .and_then(|v: Value| match v {
+            Value::String(s) => Some(s),
+            _ => None,
+        })
+        .unwrap_or_default();
     let title: String = obj
-        .get(TKEY_TITLE)
-        .and_then(|v: &Value| v.as_str())
-        .unwrap_or(DEFAULT_THREAD_TITLE)
-        .to_string();
+        .remove(TKEY_TITLE)
+        .and_then(|v: Value| match v {
+            Value::String(s) => Some(s),
+            _ => None,
+        })
+        .unwrap_or_else(|| DEFAULT_THREAD_TITLE.to_string());
     let updated_at: String = obj
-        .get(TKEY_UPDATED_AT)
-        .and_then(|v: &Value| v.as_str())
-        .unwrap_or("")
-        .to_string();
+        .remove(TKEY_UPDATED_AT)
+        .and_then(|v: Value| match v {
+            Value::String(s) => Some(s),
+            _ => None,
+        })
+        .unwrap_or_default();
     let created_at: String = obj
-        .get(TKEY_CREATED_AT)
-        .and_then(|v: &Value| v.as_str())
-        .filter(|s: &&str| !s.is_empty())
-        .unwrap_or(updated_at.as_str())
-        .to_string();
+        .remove(TKEY_CREATED_AT)
+        .and_then(|v: Value| match v {
+            Value::String(s) if !s.is_empty() => Some(s),
+            _ => None,
+        })
+        .unwrap_or_else(|| updated_at.clone());
     let mut messages: Vec<ChatMessageData> = Vec::new();
-    if let Some(arr) = obj.get(TKEY_MESSAGES).and_then(|v: &Value| v.as_array()) {
+    if let Some(Value::Array(arr)) = obj.remove(TKEY_MESSAGES) {
+        messages.reserve(arr.len());
         for item in arr.iter() {
             if let Some(parsed) = chat_message_from_json_value(item) {
                 messages.push(parsed);
@@ -1490,99 +1682,146 @@ fn thread_from_json_value(val: &Value) -> Option<AgentConversationThread> {
         }
     }
     let dynamic_blocks: Vec<DynamicUiBlock> = obj
-        .get(TKEY_DYNAMIC_BLOCKS)
-        .and_then(|v: &Value| from_str::<Vec<DynamicUiBlock>>(&v.to_string()).ok())
+        .remove(TKEY_DYNAMIC_BLOCKS)
+        .and_then(|v: Value| from_value::<Vec<DynamicUiBlock>>(v).ok())
         .unwrap_or_default();
     let message_blocks: BTreeMap<String, Vec<DynamicUiBlock>> = obj
-        .get(TKEY_MESSAGE_BLOCKS)
-        .and_then(|v: &Value| {
-            from_str::<BTreeMap<String, Vec<DynamicUiBlock>>>(&v.to_string()).ok()
-        })
+        .remove(TKEY_MESSAGE_BLOCKS)
+        .and_then(|v: Value| from_value::<BTreeMap<String, Vec<DynamicUiBlock>>>(v).ok())
         .unwrap_or_default();
     let message_reasonings: BTreeMap<String, String> = obj
-        .get(TKEY_MESSAGE_REASONINGS)
-        .and_then(|v: &Value| from_str::<BTreeMap<String, String>>(&v.to_string()).ok())
+        .remove(TKEY_MESSAGE_REASONINGS)
+        .and_then(|v: Value| from_value::<BTreeMap<String, String>>(v).ok())
         .unwrap_or_default();
     let message_timelines: BTreeMap<String, Vec<ChatTimelineSegment>> = obj
-        .get(TKEY_MESSAGE_TIMELINES)
-        .and_then(|v: &Value| {
-            from_str::<BTreeMap<String, Vec<ChatTimelineSegment>>>(&v.to_string()).ok()
-        })
+        .remove(TKEY_MESSAGE_TIMELINES)
+        .and_then(|v: Value| from_value::<BTreeMap<String, Vec<ChatTimelineSegment>>>(v).ok())
         .unwrap_or_default();
     let call_records: Vec<AgentCallRecord> = obj
-        .get(TKEY_CALL_RECORDS)
-        .and_then(|v: &Value| from_str::<Vec<AgentCallRecord>>(&v.to_string()).ok())
+        .remove(TKEY_CALL_RECORDS)
+        .and_then(|v: Value| from_value::<Vec<AgentCallRecord>>(v).ok())
         .unwrap_or_default();
     let task_charter: TaskCharter = obj
-        .get(TKEY_TASK_CHARTER)
-        .and_then(|v: &Value| from_str::<TaskCharter>(&v.to_string()).ok())
+        .remove(TKEY_TASK_CHARTER)
+        .and_then(|v: Value| from_value::<TaskCharter>(v).ok())
         .unwrap_or_default();
     let coordination_metrics: CoordinationMetrics = obj
-        .get(TKEY_COORDINATION_METRICS)
-        .and_then(|v: &Value| from_str::<CoordinationMetrics>(&v.to_string()).ok())
+        .remove(TKEY_COORDINATION_METRICS)
+        .and_then(|v: Value| from_value::<CoordinationMetrics>(v).ok())
         .unwrap_or_default();
     let last_run_status: ThreadRunStatus = obj
-        .get(TKEY_LAST_RUN_STATUS)
-        .and_then(|v: &Value| from_str::<ThreadRunStatus>(&v.to_string()).ok())
+        .remove(TKEY_LAST_RUN_STATUS)
+        .and_then(|v: Value| from_value::<ThreadRunStatus>(v).ok())
         .unwrap_or_default();
     let last_run_duration_secs: u64 = obj
-        .get(TKEY_LAST_RUN_DURATION_SECS)
-        .and_then(|v: &Value| v.as_u64())
+        .remove(TKEY_LAST_RUN_DURATION_SECS)
+        .and_then(|v: Value| v.as_u64())
         .unwrap_or(0);
     let queued_prompts: Vec<String> = obj
-        .get(TKEY_QUEUED_PROMPTS)
-        .and_then(|v: &Value| from_str::<Vec<String>>(&v.to_string()).ok())
+        .remove(TKEY_QUEUED_PROMPTS)
+        .and_then(|v: Value| from_value::<Vec<String>>(v).ok())
         .unwrap_or_default();
     let execution_target: ThreadExecutionTarget = obj
-        .get(TKEY_EXECUTION_TARGET)
-        .and_then(|v: &Value| from_str::<ThreadExecutionTarget>(&v.to_string()).ok())
+        .remove(TKEY_EXECUTION_TARGET)
+        .and_then(|v: Value| from_value::<ThreadExecutionTarget>(v).ok())
         .unwrap_or_default();
     let permission_mode: Option<PermissionMode> = obj
-        .get(TKEY_PERMISSION_MODE)
-        .and_then(|v: &Value| from_str::<Option<PermissionMode>>(&v.to_string()).ok())
+        .remove(TKEY_PERMISSION_MODE)
+        .and_then(|v: Value| from_value::<Option<PermissionMode>>(v).ok())
         .flatten();
     let chat_execution_mode: ChatExecutionMode = obj
-        .get(TKEY_CHAT_EXECUTION_MODE)
-        .and_then(|v: &Value| from_str::<ChatExecutionMode>(&v.to_string()).ok())
+        .remove(TKEY_CHAT_EXECUTION_MODE)
+        .and_then(|v: Value| from_value::<ChatExecutionMode>(v).ok())
         .unwrap_or_default();
     let composer_draft: String = obj
-        .get(TKEY_COMPOSER_DRAFT)
-        .and_then(|v: &Value| v.as_str())
-        .unwrap_or("")
-        .to_string();
-    let workspace_path: Option<String> = obj
-        .get(TKEY_WORKSPACE_PATH)
-        .and_then(|v: &Value| v.as_str())
-        .map(|s: &str| s.trim().to_string())
-        .filter(|s: &String| !s.is_empty());
-    let model_profile_id: Option<String> = obj
-        .get(TKEY_MODEL_PROFILE_ID)
-        .and_then(|v: &Value| v.as_str())
-        .map(|s: &str| s.trim().to_string())
-        .filter(|s: &String| !s.is_empty());
+        .remove(TKEY_COMPOSER_DRAFT)
+        .and_then(|v: Value| match v {
+            Value::String(s) => Some(s),
+            _ => None,
+        })
+        .unwrap_or_default();
+    let workspace_path: Option<String> =
+        obj.remove(TKEY_WORKSPACE_PATH)
+            .and_then(|v: Value| match v {
+                Value::String(s) => {
+                    let trimmed: &str = s.trim();
+                    if trimmed.is_empty() {
+                        None
+                    } else if trimmed.len() == s.len() {
+                        Some(s)
+                    } else {
+                        Some(trimmed.to_string())
+                    }
+                }
+                _ => None,
+            });
+    let model_profile_id: Option<String> =
+        obj.remove(TKEY_MODEL_PROFILE_ID)
+            .and_then(|v: Value| match v {
+                Value::String(s) => {
+                    let trimmed: &str = s.trim();
+                    if trimmed.is_empty() {
+                        None
+                    } else if trimmed.len() == s.len() {
+                        Some(s)
+                    } else {
+                        Some(trimmed.to_string())
+                    }
+                }
+                _ => None,
+            });
     let output_level: Option<ChatOutputLevel> = obj
-        .get(TKEY_OUTPUT_LEVEL)
-        .and_then(|v: &Value| from_str::<Option<ChatOutputLevel>>(&v.to_string()).ok())
+        .remove(TKEY_OUTPUT_LEVEL)
+        .and_then(|v: Value| from_value::<Option<ChatOutputLevel>>(v).ok())
         .flatten();
     let prompt_snapshot: Option<FrozenPromptSnapshot> = obj
-        .get(TKEY_PROMPT_SNAPSHOT)
-        .and_then(|v: &Value| from_str::<Option<FrozenPromptSnapshot>>(&v.to_string()).ok())
+        .remove(TKEY_PROMPT_SNAPSHOT)
+        .and_then(|v: Value| from_value::<Option<FrozenPromptSnapshot>>(v).ok())
         .flatten();
-    let parent_thread_id: Option<String> = obj
-        .get(TKEY_PARENT_THREAD_ID)
-        .and_then(|v: &Value| v.as_str())
-        .map(|s: &str| s.trim().to_string())
-        .filter(|s: &String| !s.is_empty() && s.as_str() != id.as_str());
-    let subagent_task_id: Option<String> = obj
-        .get(TKEY_SUBAGENT_TASK_ID)
-        .and_then(|v: &Value| v.as_str())
-        .map(|s: &str| s.trim().to_string())
-        .filter(|s: &String| !s.is_empty());
-    let subagent_name: Option<String> = obj
-        .get(TKEY_SUBAGENT_NAME)
-        .and_then(|v: &Value| v.as_str())
-        .map(|s: &str| s.trim().to_string())
-        .filter(|s: &String| !s.is_empty());
+    let parent_thread_id: Option<String> =
+        obj.remove(TKEY_PARENT_THREAD_ID)
+            .and_then(|v: Value| match v {
+                Value::String(s) => {
+                    let trimmed: &str = s.trim();
+                    if trimmed.is_empty() || trimmed == id.as_str() {
+                        None
+                    } else if trimmed.len() == s.len() {
+                        Some(s)
+                    } else {
+                        Some(trimmed.to_string())
+                    }
+                }
+                _ => None,
+            });
+    let subagent_task_id: Option<String> =
+        obj.remove(TKEY_SUBAGENT_TASK_ID)
+            .and_then(|v: Value| match v {
+                Value::String(s) => {
+                    let trimmed: &str = s.trim();
+                    if trimmed.is_empty() {
+                        None
+                    } else if trimmed.len() == s.len() {
+                        Some(s)
+                    } else {
+                        Some(trimmed.to_string())
+                    }
+                }
+                _ => None,
+            });
+    let subagent_name: Option<String> =
+        obj.remove(TKEY_SUBAGENT_NAME).and_then(|v: Value| match v {
+            Value::String(s) => {
+                let trimmed: &str = s.trim();
+                if trimmed.is_empty() {
+                    None
+                } else if trimmed.len() == s.len() {
+                    Some(s)
+                } else {
+                    Some(trimmed.to_string())
+                }
+            }
+            _ => None,
+        });
     let mut thread: AgentConversationThread =
         AgentConversationThread::new(id, title, updated_at, messages, dynamic_blocks);
     let _: &mut AgentConversationThread = thread
@@ -1694,17 +1933,23 @@ pub(crate) fn normalize_restored_thread(thread: &mut AgentConversationThread) {
 pub(crate) fn serialize_threads_bundle_json(
     bundle: &PersistedThreadsBundle,
 ) -> Result<String, String> {
-    let encoded_threads: Vec<Value> = bundle
-        .get_threads()
-        .iter()
-        .map(thread_to_json_value)
-        .collect();
-    let payload: Value = json!({
-        TKEY_VERSION: bundle.get_version(),
-        TKEY_ACTIVE_THREAD_ID: bundle.get_active_thread_id(),
-        TKEY_THREADS: encoded_threads,
-    });
-    to_string(&payload).map_err(|err: Error| err.to_string())
+    let threads: &[AgentConversationThread] = bundle.get_threads().as_slice();
+    let mut out: Vec<u8> = Vec::with_capacity(threads.len().saturating_mul(512).max(256));
+    out.push(b'{');
+    write_json_key_prefix(&mut out, false, TKEY_VERSION)?;
+    to_writer(&mut out, &bundle.get_version()).map_err(|err: Error| err.to_string())?;
+    write_json_key_prefix(&mut out, true, TKEY_ACTIVE_THREAD_ID)?;
+    to_writer(&mut out, bundle.get_active_thread_id()).map_err(|err: Error| err.to_string())?;
+    write_json_key_prefix(&mut out, true, TKEY_THREADS)?;
+    out.push(b'[');
+    for (idx, thread) in threads.iter().enumerate() {
+        if idx > 0 {
+            out.push(b',');
+        }
+        write_thread_json(&mut out, thread)?;
+    }
+    out.extend_from_slice(b"]}");
+    String::from_utf8(out).map_err(|err: FromUtf8Error| err.to_string())
 }
 
 /// Deserializes a [`PersistedThreadsBundle`] from raw JSON text with safe defaults for missing fields.
@@ -1718,7 +1963,7 @@ pub(crate) fn serialize_threads_bundle_json(
 /// - `Result<PersistedThreadsBundle, String>` - Parsed thread bundle or diagnostic error.
 pub(crate) fn deserialize_threads_bundle_json(raw: &str) -> Result<PersistedThreadsBundle, String> {
     let root: Value = from_str::<Value>(raw).map_err(|err: Error| err.to_string())?;
-    let Some(obj) = root.as_object() else {
+    let Value::Object(mut obj) = root else {
         return Ok(PersistedThreadsBundle::new(
             THREADS_BUNDLE_VERSION,
             String::new(),
@@ -1726,17 +1971,20 @@ pub(crate) fn deserialize_threads_bundle_json(raw: &str) -> Result<PersistedThre
         ));
     };
     let version: u32 = obj
-        .get(TKEY_VERSION)
-        .and_then(|v: &Value| v.as_u64())
+        .remove(TKEY_VERSION)
+        .and_then(|v: Value| v.as_u64())
         .unwrap_or(u64::from(THREADS_BUNDLE_VERSION)) as u32;
     let active_thread_id: String = obj
-        .get(TKEY_ACTIVE_THREAD_ID)
-        .and_then(|v: &Value| v.as_str())
-        .unwrap_or("")
-        .to_string();
+        .remove(TKEY_ACTIVE_THREAD_ID)
+        .and_then(|v: Value| match v {
+            Value::String(s) => Some(s),
+            _ => None,
+        })
+        .unwrap_or_default();
     let mut threads: Vec<AgentConversationThread> = Vec::new();
-    if let Some(arr) = obj.get(TKEY_THREADS).and_then(|v: &Value| v.as_array()) {
-        for item in arr.iter() {
+    if let Some(Value::Array(arr)) = obj.remove(TKEY_THREADS) {
+        threads.reserve(arr.len());
+        for item in arr.into_iter() {
             if let Some(mut parsed) = thread_from_json_value(item)
                 && !parsed.get_id().trim().is_empty()
             {

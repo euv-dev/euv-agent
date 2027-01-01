@@ -146,7 +146,7 @@ fn group_timeline_call_bursts_collapses_consecutive_runs_and_preserves_single_ca
         .map(|s: &str| s.to_string())
         .collect();
     let units_full: Vec<ChatTimelineRenderUnit> =
-        group_timeline_call_bursts("m1", &timeline, &avail, true, true);
+        group_timeline_call_bursts("m1", &timeline, |cid: &str| avail.contains(cid), true, true);
     assert_eq!(units_full.len(), 6);
     assert_eq!(units_full[0], ChatTimelineRenderUnit::Segment(0));
     assert_eq!(
@@ -166,8 +166,13 @@ fn group_timeline_call_bursts_collapses_consecutive_runs_and_preserves_single_ca
         units_full[5],
         ChatTimelineRenderUnit::SingleCall("c5".to_string())
     );
-    let units_no_reasoning: Vec<ChatTimelineRenderUnit> =
-        group_timeline_call_bursts("m1", &timeline, &avail, true, false);
+    let units_no_reasoning: Vec<ChatTimelineRenderUnit> = group_timeline_call_bursts(
+        "m1",
+        &timeline,
+        |cid: &str| avail.contains(cid),
+        true,
+        false,
+    );
     assert_eq!(units_no_reasoning.len(), 4);
     assert_eq!(
         units_no_reasoning[1],
@@ -181,8 +186,13 @@ fn group_timeline_call_bursts_collapses_consecutive_runs_and_preserves_single_ca
             ],
         }
     );
-    let units_ai_only: Vec<ChatTimelineRenderUnit> =
-        group_timeline_call_bursts("m1", &timeline, &avail, false, false);
+    let units_ai_only: Vec<ChatTimelineRenderUnit> = group_timeline_call_bursts(
+        "m1",
+        &timeline,
+        |cid: &str| avail.contains(cid),
+        false,
+        false,
+    );
     assert_eq!(
         units_ai_only,
         vec![

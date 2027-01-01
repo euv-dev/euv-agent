@@ -3,7 +3,7 @@ members = ["protocol", "kernel", "runtime", "plugins", "app"]
 resolver = "3"
 
 [workspace.package]
-version = "0.10.13"
+version = "0.11.0"
 readme = "README.md"
 edition = "2024"
 authors = ["vshengbro"]
@@ -29,23 +29,23 @@ exclude = [
 
 [workspace.dependencies]
 http-request = { path = "../hyperlane/request" }
-euv-agent-kernel = { path = "kernel", version = "0.10.13" }
-euv-agent-plugins = { path = "plugins", version = "0.10.13" }
-euv-agent-runtime = { path = "runtime", version = "0.10.13" }
-euv-agent-protocol = { path = "protocol", version = "0.10.13" }
+euv-agent-kernel = { path = "kernel", version = "0.11.0" }
+euv-agent-plugins = { path = "plugins", version = "0.11.0" }
+euv-agent-runtime = { path = "runtime", version = "0.11.0" }
+euv-agent-protocol = { path = "protocol", version = "0.11.0" }
 
-euv = "0.78.8"
+euv = "0.79.0"
 rqrr = "0.11.0"
 flate2 = "1.2.0"
 ring = "0.17.14"
 chrono = "0.4.46"
-euv-ui = "0.78.8"
+euv-ui = "0.79.0"
 js-sys = "0.3.108"
-euv-core = "0.78.8"
+euv-core = "0.79.0"
 serde_yaml = "0.9.34"
 serde_json = "1.0.158"
 wasm-bindgen = "0.2.131"
-euv-automation = "0.78.8"
+euv-automation = "0.79.0"
 lombok-macros = "17.119.0"
 sparse-engram = "17.119.0"
 wasm-bindgen-futures = "0.4.81"

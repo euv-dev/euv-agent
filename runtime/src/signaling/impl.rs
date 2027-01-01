@@ -1,7 +1,91 @@
 use super::*;
 
+/// Cursor-indexed receive buffer operations avoiding per-frame `Vec::drain` memmoves.
+#[cfg(not(target_arch = "wasm32"))]
+/// Inherent implementation of [`WsRxBuffer`].
+impl WsRxBuffer {
+    /// Wraps an initial leftover byte vector captured after the HTTP upgrade handshake.
+    ///
+    /// # Arguments
+    ///
+    /// - `Vec<u8>` - Initial unread receive bytes.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Initialized cursor receive buffer.
+    #[must_use]
+    pub(crate) fn from_vec(data: Vec<u8>) -> Self {
+        Self { data, cursor: 0 }
+    }
+
+    /// Returns the unread slice currently buffered.
+    ///
+    /// # Returns
+    ///
+    /// - `&[u8]` - Unread byte slice starting at `cursor`.
+    #[must_use]
+    pub(crate) fn unread(&self) -> &[u8] {
+        let Self { data, cursor } = self;
+        &data[*cursor..]
+    }
+
+    /// Returns the count of unread bytes currently buffered.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Number of unread bytes available.
+    #[must_use]
+    pub(crate) fn len(&self) -> usize {
+        self.unread().len()
+    }
+
+    /// Returns `true` when zero unread bytes remain buffered.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when empty.
+    #[must_use]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Appends freshly read socket bytes to the tail of the buffer.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[u8]` - Fresh socket bytes read from the stream.
+    pub(crate) fn extend_from_slice(&mut self, bytes: &[u8]) {
+        let Self { data, cursor } = self;
+        if *cursor > 0 && *cursor >= data.len() {
+            data.clear();
+            *cursor = 0;
+        }
+        data.extend_from_slice(bytes);
+    }
+
+    /// Advances the unread cursor by `count` bytes and compacts storage only once half the buffer (and at least 4 KiB) is consumed.
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Byte count consumed by a decoded frame.
+    pub(crate) fn consume(&mut self, count: usize) {
+        let Self { data, cursor } = self;
+        *cursor = cursor.saturating_add(count).min(data.len());
+        if *cursor >= data.len() {
+            data.clear();
+            *cursor = 0;
+        } else if *cursor >= 4096 && cursor.saturating_mul(2) >= data.len() {
+            let remaining: usize = data.len() - *cursor;
+            data.copy_within(*cursor.., 0);
+            data.truncate(remaining);
+            *cursor = 0;
+        }
+    }
+}
+
 /// Native TCP/TLS stream read/write wrappers for [`SignalWsStream`].
 #[cfg(not(target_arch = "wasm32"))]
+/// Inherent implementation of [`SignalWsStream`].
 impl SignalWsStream {
     /// Updates the underlying socket read timeout for non-blocking poll slicing.
     ///
@@ -22,6 +106,7 @@ impl SignalWsStream {
 
 /// `io::Read` implementation forwarding to plain TCP or rustls TLS streams.
 #[cfg(not(target_arch = "wasm32"))]
+/// Implements [`Read`] for [`SignalWsStream`].
 impl Read for SignalWsStream {
     /// Reads bytes from the underlying TCP or TLS connection.
     ///
@@ -42,6 +127,7 @@ impl Read for SignalWsStream {
 
 /// `io::Write` implementation forwarding to plain TCP or rustls TLS streams.
 #[cfg(not(target_arch = "wasm32"))]
+/// Implements [`Write`] for [`SignalWsStream`].
 impl Write for SignalWsStream {
     /// Writes bytes to the underlying TCP or TLS connection.
     ///
@@ -224,6 +310,7 @@ impl SignalMeshClient {
 
 /// Live background WebSocket connection management on [`SignalMeshSession`].
 #[cfg(not(target_arch = "wasm32"))]
+/// Inherent implementation of [`SignalMeshSession`].
 impl SignalMeshSession {
     /// Opens a live background WebSocket session to `server_url` sending `handshake` as the first frame.
     ///
@@ -333,6 +420,7 @@ impl SignalMeshSession {
 
 /// Clean shutdown guard ensuring background signaling sockets terminate when dropped.
 #[cfg(not(target_arch = "wasm32"))]
+/// Implements [`Drop`] for [`SignalMeshSession`].
 impl Drop for SignalMeshSession {
     /// Stops the background signaling worker cleanly on drop.
     fn drop(&mut self) {
@@ -342,6 +430,7 @@ impl Drop for SignalMeshSession {
 
 /// WebAssembly stub methods on [`SignalMeshSession`] keeping cross-target compilation uniform.
 #[cfg(target_arch = "wasm32")]
+/// Inherent implementation of [`SignalMeshSession`].
 impl SignalMeshSession {
     /// Returns a WebAssembly redirection error directing callers to `web_runtime` browser WebSockets.
     ///

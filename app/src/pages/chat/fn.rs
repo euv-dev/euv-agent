@@ -151,53 +151,6 @@ fn enable_selectable_text_in_bubble_subtree(tree: &mut SceneTree, root: NodeId) 
     );
 }
 
-/// Attaches a scoped reactive effect to a live-streaming `EuvChatMessage` so newly materialized Markdown blocks and fenced `EuvCodeBlock` bodies inherit `TextSelectMode::SelectAndCopy` as chunks stream in.
-///
-/// # Arguments
-///
-/// - `NodeId` - Mounted `EuvChatMessage` root handle.
-/// - `Signal<String>` - Live streaming Markdown content signal driving the message bubble.
-fn attach_live_bubble_selection_sync(msg_root: NodeId, content_sig: Signal<String>) {
-    let ctx: Context = Context::current();
-    let h_scene: SceneHandle = ctx.get_scene().clone();
-    let scratch_bufs: Rc<RefCell<(Vec<NodeId>, Vec<NodeId>)>> =
-        Rc::new(RefCell::new((Vec::with_capacity(32), Vec::new())));
-    let (sel_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
-        Effect::new(move || {
-            let _: usize = content_sig
-                .try_with_ref(|txt: &String| txt.len())
-                .unwrap_or(0);
-            h_scene.with_write(
-                |tree: &mut SceneTree| {
-                    if let Some(host_id) = tree.children_iter(msg_root).nth(1) {
-                        let bubble_id: NodeId =
-                            tree.children_iter(host_id).next().unwrap_or(host_id);
-                        if let Ok(mut guard) = scratch_bufs.try_borrow_mut() {
-                            let (stack, code_children): &mut (Vec<NodeId>, Vec<NodeId>) =
-                                &mut guard;
-                            enable_selectable_text_in_bubble_subtree_with_scratch(
-                                tree,
-                                bubble_id,
-                                stack,
-                                code_children,
-                            );
-                        } else {
-                            enable_selectable_text_in_bubble_subtree(tree, bubble_id);
-                        }
-                    }
-                },
-                (),
-            );
-        })
-    });
-    ctx.get_scene().with_write(
-        |tree: &mut SceneTree| {
-            tree.attach_scope(msg_root, sel_scope);
-        },
-        (),
-    );
-}
-
 /// Wraps the bubble child of a mounted `EuvChatMessage` inside a full-width alignment container with zero side indentation so both left (assistant/system) and right (user) bubbles maximize horizontal width.
 ///
 /// # Arguments
@@ -912,7 +865,7 @@ fn flush_pending_call_burst(
 ///
 /// - `&str` - Stable message or live-stream prefix used to construct burst group identifiers.
 /// - `&[ChatTimelineSegment]` - Chronological timeline segments to partition.
-/// - `&BTreeSet<String>` - Set of resolvable call record identifiers present for this turn.
+/// - `F` - Predicate returning `true` when a call record identifier is resolvable for this turn.
 /// - `bool` - Whether tool call cards are enabled by the active `ChatOutputLevel`.
 /// - `bool` - Whether reasoning cards are enabled by the active `ChatOutputLevel`.
 ///
@@ -920,22 +873,25 @@ fn flush_pending_call_burst(
 ///
 /// - `Vec<ChatTimelineRenderUnit>` - Ordered sequence of non-call segments, isolated single calls, and collapsed call bursts.
 #[must_use]
-pub(crate) fn group_timeline_call_bursts(
+pub(crate) fn group_timeline_call_bursts<F>(
     group_prefix: &str,
     timeline: &[ChatTimelineSegment],
-    available_call_ids: &BTreeSet<String>,
+    has_call_id: F,
     show_calls: bool,
     show_reasoning: bool,
-) -> Vec<ChatTimelineRenderUnit> {
+) -> Vec<ChatTimelineRenderUnit>
+where
+    F: Fn(&str) -> bool,
+{
     let mut out: Vec<ChatTimelineRenderUnit> = Vec::with_capacity(timeline.len());
-    let mut seen_calls: BTreeSet<&str> = BTreeSet::new();
+    let mut seen_calls: HashSet<&str> = HashSet::new();
     let mut pending_calls: Vec<String> = Vec::new();
     let mut pending_start_idx: usize = 0;
     for (seg_idx, seg) in timeline.iter().enumerate() {
         match seg {
             ChatTimelineSegment::Call { call_id } => {
                 if show_calls
-                    && available_call_ids.contains(call_id.as_str())
+                    && has_call_id(call_id.as_str())
                     && seen_calls.insert(call_id.as_str())
                 {
                     if pending_calls.is_empty() {
@@ -6015,8 +5971,8 @@ fn mount_primary_chat_message_bubble(
     state: &AgentClientState,
     tokens: ThemeTokens,
 ) -> NodeId {
-    let clean_markdown: String = SwarmBoardEngine::strip_sentinel_markers(markdown);
-    let content_sig: Signal<String> = Signal::new(clean_markdown.clone());
+    let clean_markdown: Cow<'_, str> = SwarmBoardEngine::strip_sentinel_markers_cow(markdown);
+    let content_sig: Signal<String> = Signal::new(clean_markdown.as_ref().to_string());
     let is_streaming_sig: Signal<bool> = Signal::new(msg.get_is_streaming());
     let usage_str: String = if show_msg_tokens {
         msg.get_token_usage().clone()
@@ -6053,6 +6009,7 @@ fn mount_primary_chat_message_bubble(
                 tool_calls: msg.get_tool_calls().clone()
                 token_usage: usage_str
                 code_blocks_collapsed_by_default: true
+                text_select: TextSelectMode::SelectAndCopy
                 full_width_bubble: msg.get_role() != ChatRole::User
                 style: msg_item_style
                 citations: citations_sig
@@ -6074,6 +6031,7 @@ fn mount_primary_chat_message_bubble(
                 tool_calls: msg.get_tool_calls().clone()
                 token_usage: usage_str
                 code_blocks_collapsed_by_default: true
+                text_select: TextSelectMode::SelectAndCopy
                 full_width_bubble: msg.get_role() != ChatRole::User
                 style: msg_item_style
                 on_copy: on_copy_msg
@@ -6083,15 +6041,15 @@ fn mount_primary_chat_message_bubble(
     };
     align_chat_message_bubble_with_author(mounted_msg, msg.get_role());
     let has_message_text: bool =
-        !clean_markdown.trim().is_empty() || !msg.get_content().trim().is_empty();
+        !clean_markdown.as_ref().trim().is_empty() || !msg.get_content().trim().is_empty();
     let hide_empty_user_body: bool =
         msg.get_role() == ChatRole::User && !has_message_text && !msg.get_attachments().is_empty();
-    let token_label: String = resolve_message_token_usage_label(msg, clean_markdown.as_str());
+    let token_label: String = resolve_message_token_usage_label(msg, clean_markdown.as_ref());
     let action_bar_opt: Option<NodeId> = if has_message_text || !token_label.is_empty() {
         let raw_spoken_payload: String = if msg.get_content().trim().is_empty() {
-            clean_markdown.clone()
+            clean_markdown.into_owned()
         } else {
-            SwarmBoardEngine::strip_sentinel_markers(msg.get_content().as_str())
+            SwarmBoardEngine::strip_sentinel_markers_cow(msg.get_content().as_str()).into_owned()
         };
         let allow_regenerate: bool =
             msg.get_role() == ChatRole::Assistant && !is_subagent_dispatched_message(msg);
@@ -6211,20 +6169,51 @@ fn last_closed_openui_fence_end(markdown: &str) -> Option<usize> {
     if in_ui_fence { None } else { last_close_end }
 }
 
-/// Computes a fast deterministic 64-bit hash over UTF-8 bytes for OpenUI prefix-cache validation.
+/// Computes a fast constant-time sampled 64-bit fingerprint over UTF-8 bytes for streaming prefix-cache validation (hashes every byte for slices `<= 128` bytes and 5 distributed windows for larger buffers).
 ///
 /// # Arguments
 ///
-/// - `&str` - Slice to fingerprint.
+/// - `&[u8]` - Byte slice to fingerprint.
 ///
 /// # Returns
 ///
-/// - `u64` - 64-bit hash value.
+/// - `u64` - Deterministic 64-bit fingerprint.
 #[must_use]
-fn hash_streaming_prefix(text: &str) -> u64 {
+fn sampled_prefix_fingerprint(bytes: &[u8]) -> u64 {
     let mut hasher: DefaultHasher = DefaultHasher::new();
-    text.as_bytes().hash(&mut hasher);
+    let len: usize = bytes.len();
+    len.hash(&mut hasher);
+    if len <= 128 {
+        bytes.hash(&mut hasher);
+    } else {
+        let q1: usize = len / 4;
+        let mid: usize = len / 2;
+        let q3: usize = (len * 3) / 4;
+        bytes[..32].hash(&mut hasher);
+        bytes[q1..q1 + 16].hash(&mut hasher);
+        bytes[mid..mid + 32].hash(&mut hasher);
+        bytes[q3..q3 + 16].hash(&mut hasher);
+        bytes[len - 32..].hash(&mut hasher);
+    }
     hasher.finish()
+}
+
+/// Returns the byte offset immediately after the final `'\n'` byte in `text`, or `0` when no newline is present.
+///
+/// # Arguments
+///
+/// - `&str` - Source UTF-8 text.
+///
+/// # Returns
+///
+/// - `usize` - Safe UTF-8 byte boundary right after the last complete line.
+#[must_use]
+fn last_newline_end(text: &str) -> usize {
+    text.as_bytes()
+        .iter()
+        .rposition(|&b: &u8| b == b'\n')
+        .map(|idx: usize| idx + 1)
+        .unwrap_or(0)
 }
 
 /// Splits a live streaming assistant Markdown buffer into clean prose (with fenced `openui`/`euv-ui` blocks stripped) and progressively parsed native [`DynamicUiBlock`] entries.
@@ -6238,13 +6227,13 @@ fn hash_streaming_prefix(text: &str) -> u64 {
 /// - `(String, Vec<DynamicUiBlock>)` - Clean prose Markdown and compiled progressive dynamic UI blocks.
 #[must_use]
 pub(crate) fn split_streaming_markdown_and_openui(raw: &str) -> (String, Vec<DynamicUiBlock>) {
-    let clean_raw: String = SwarmBoardEngine::strip_sentinel_markers_streaming(raw);
-    if !markdown_contains_openui_fence(clean_raw.as_str()) {
-        return (clean_raw, Vec::new());
+    let clean_raw: Cow<'_, str> = SwarmBoardEngine::strip_sentinel_markers_streaming_cow(raw);
+    if !markdown_contains_openui_fence(clean_raw.as_ref()) {
+        return (clean_raw.into_owned(), Vec::new());
     }
-    let parsed: ParsedAiResponse = DynamicUiBlock::parse_ai_response_segments(clean_raw.as_str());
+    let parsed: ParsedAiResponse = DynamicUiBlock::parse_ai_response_segments(clean_raw.as_ref());
     if parsed.get_ui_block_count() == 0 && !parsed.get_has_pending_ui_stream() {
-        return (clean_raw, Vec::new());
+        return (clean_raw.into_owned(), Vec::new());
     }
     let mut prose_parts: Vec<String> = Vec::new();
     let mut blocks: Vec<DynamicUiBlock> = Vec::new();
@@ -6266,12 +6255,12 @@ pub(crate) fn split_streaming_markdown_and_openui(raw: &str) -> (String, Vec<Dyn
     (prose_parts.join("\n\n"), blocks)
 }
 
-/// Splits a live streaming assistant Markdown buffer into clean prose and native [`DynamicUiBlock`] entries while reusing previously compiled completed OpenUI blocks on trailing prose tokens.
+/// Splits a live streaming assistant Markdown buffer into clean prose and native [`DynamicUiBlock`] entries while reusing previously scanned fence-free prefixes and completed OpenUI blocks in O(delta) time.
 ///
 /// # Arguments
 ///
 /// - `&str` - Raw streaming Markdown content.
-/// - `&mut StreamingOpenUiParseCache` - Per-host memoized closed OpenUI prefix cache.
+/// - `&mut StreamingOpenUiParseCache` - Per-host memoized incremental scan and closed OpenUI prefix cache.
 ///
 /// # Returns
 ///
@@ -6281,36 +6270,101 @@ pub(crate) fn split_streaming_markdown_and_openui_cached(
     raw: &str,
     cache: &mut StreamingOpenUiParseCache,
 ) -> (String, Vec<DynamicUiBlock>) {
-    let clean_raw: String = SwarmBoardEngine::strip_sentinel_markers_streaming(raw);
-    if !markdown_contains_openui_fence(clean_raw.as_str()) {
-        if cache.get_has_closed_ui() {
-            *cache = StreamingOpenUiParseCache::default();
-        }
-        return (clean_raw, Vec::new());
-    }
-    if cache.get_has_closed_ui() {
-        let prefix_len: usize = cache.get_closed_prefix_len();
-        if clean_raw.len() >= prefix_len
-            && clean_raw.is_char_boundary(prefix_len)
-            && hash_streaming_prefix(&clean_raw[..prefix_len]) == cache.get_closed_prefix_hash()
-            && !clean_raw[prefix_len..].contains("```")
-        {
-            let tail_trimmed: &str = clean_raw[prefix_len..].trim();
-            let prefix_prose: &str = cache.get_closed_prefix_prose().as_str();
-            let prose: String = if prefix_prose.is_empty() {
-                tail_trimmed.to_string()
-            } else if tail_trimmed.is_empty() {
-                prefix_prose.to_string()
+    let clean_raw: Cow<'_, str> = SwarmBoardEngine::strip_sentinel_markers_streaming_cow(raw);
+    let clean_str: &str = clean_raw.as_ref();
+    let clean_bytes: &[u8] = clean_str.as_bytes();
+    if !cache.get_has_closed_ui() {
+        let prev_end: usize = cache.get_scanned_line_end();
+        let can_reuse_clean_prefix: bool = prev_end > 0
+            && clean_bytes.len() >= prev_end
+            && clean_str.is_char_boundary(prev_end)
+            && sampled_prefix_fingerprint(&clean_bytes[..prev_end])
+                == cache.get_scanned_prefix_hash();
+        let scan_slice: &str = if can_reuse_clean_prefix {
+            &clean_str[prev_end..]
+        } else {
+            clean_str
+        };
+        if !markdown_contains_openui_fence(scan_slice) {
+            let next_end: usize = last_newline_end(clean_str);
+            let next_hash: u64 = if next_end > 0 {
+                sampled_prefix_fingerprint(&clean_bytes[..next_end])
             } else {
-                format!("{prefix_prose}\n\n{tail_trimmed}")
+                0
             };
-            return (prose, cache.get_closed_blocks().clone());
+            let _: &mut StreamingOpenUiParseCache = cache
+                .set_scanned_line_end(next_end)
+                .set_scanned_prefix_hash(next_hash);
+            return (clean_raw.into_owned(), Vec::new());
+        }
+    } else {
+        let prefix_len: usize = cache.get_closed_prefix_len();
+        if clean_bytes.len() >= prefix_len
+            && clean_str.is_char_boundary(prefix_len)
+            && sampled_prefix_fingerprint(&clean_bytes[..prefix_len])
+                == cache.get_closed_prefix_hash()
+        {
+            let tail_start: usize = cache.get_closed_tail_line_end().max(prefix_len);
+            let can_reuse_tail: bool = tail_start > prefix_len
+                && clean_bytes.len() >= tail_start
+                && clean_str.is_char_boundary(tail_start)
+                && sampled_prefix_fingerprint(&clean_bytes[prefix_len..tail_start])
+                    == cache.get_scanned_prefix_hash();
+            let scan_from: usize = if can_reuse_tail {
+                tail_start
+            } else {
+                prefix_len
+            };
+            if !clean_str[scan_from..].contains("```") {
+                let next_tail_end: usize = last_newline_end(clean_str).max(prefix_len);
+                let next_tail_hash: u64 = if next_tail_end > prefix_len {
+                    sampled_prefix_fingerprint(&clean_bytes[prefix_len..next_tail_end])
+                } else {
+                    0
+                };
+                let _: &mut StreamingOpenUiParseCache = cache
+                    .set_closed_tail_line_end(next_tail_end)
+                    .set_scanned_prefix_hash(next_tail_hash);
+                let tail_trimmed: &str = clean_str[prefix_len..].trim();
+                let prefix_prose: &str = cache.get_closed_prefix_prose().as_str();
+                let prose: String = if prefix_prose.is_empty() {
+                    tail_trimmed.to_string()
+                } else if tail_trimmed.is_empty() {
+                    prefix_prose.to_string()
+                } else {
+                    format!("{prefix_prose}\n\n{tail_trimmed}")
+                };
+                return (prose, cache.get_closed_blocks().clone());
+            }
+        } else if !markdown_contains_openui_fence(clean_str) {
+            let next_end: usize = last_newline_end(clean_str);
+            let next_hash: u64 = if next_end > 0 {
+                sampled_prefix_fingerprint(&clean_bytes[..next_end])
+            } else {
+                0
+            };
+            let mut next_cache: StreamingOpenUiParseCache = StreamingOpenUiParseCache::default();
+            let _: &mut StreamingOpenUiParseCache = next_cache
+                .set_scanned_line_end(next_end)
+                .set_scanned_prefix_hash(next_hash);
+            *cache = next_cache;
+            return (clean_raw.into_owned(), Vec::new());
         }
     }
-    let parsed: ParsedAiResponse = DynamicUiBlock::parse_ai_response_segments(clean_raw.as_str());
+    let parsed: ParsedAiResponse = DynamicUiBlock::parse_ai_response_segments(clean_str);
     if parsed.get_ui_block_count() == 0 && !parsed.get_has_pending_ui_stream() {
-        *cache = StreamingOpenUiParseCache::default();
-        return (clean_raw, Vec::new());
+        let next_end: usize = last_newline_end(clean_str);
+        let next_hash: u64 = if next_end > 0 {
+            sampled_prefix_fingerprint(&clean_bytes[..next_end])
+        } else {
+            0
+        };
+        let mut next_cache: StreamingOpenUiParseCache = StreamingOpenUiParseCache::default();
+        let _: &mut StreamingOpenUiParseCache = next_cache
+            .set_scanned_line_end(next_end)
+            .set_scanned_prefix_hash(next_hash);
+        *cache = next_cache;
+        return (clean_raw.into_owned(), Vec::new());
     }
     let mut prose_parts: Vec<String> = Vec::new();
     let mut blocks: Vec<DynamicUiBlock> = Vec::new();
@@ -6330,19 +6384,31 @@ pub(crate) fn split_streaming_markdown_and_openui_cached(
         }
     }
     if !parsed.get_has_pending_ui_stream()
-        && let Some(close_end) = last_closed_openui_fence_end(clean_raw.as_str())
+        && let Some(close_end) = last_closed_openui_fence_end(clean_str)
     {
-        let prefix_slice: &str = &clean_raw[..close_end];
+        let prefix_slice: &str = &clean_str[..close_end];
         let (prefix_prose, prefix_blocks): (String, Vec<DynamicUiBlock>) =
-            if close_end == clean_raw.len() {
+            if close_end == clean_str.len() {
                 (prose_parts.join("\n\n"), blocks.clone())
             } else {
                 split_streaming_markdown_and_openui(prefix_slice)
             };
+        let tail_end: usize = if !clean_str[close_end..].contains("```") {
+            last_newline_end(clean_str).max(close_end)
+        } else {
+            close_end
+        };
+        let tail_hash: u64 = if tail_end > close_end {
+            sampled_prefix_fingerprint(&clean_bytes[close_end..tail_end])
+        } else {
+            0
+        };
         let mut next_cache: StreamingOpenUiParseCache = StreamingOpenUiParseCache::default();
         let _: &mut StreamingOpenUiParseCache = next_cache
             .set_closed_prefix_len(close_end)
-            .set_closed_prefix_hash(hash_streaming_prefix(prefix_slice))
+            .set_closed_prefix_hash(sampled_prefix_fingerprint(prefix_slice.as_bytes()))
+            .set_closed_tail_line_end(tail_end)
+            .set_scanned_prefix_hash(tail_hash)
             .set_has_closed_ui(true)
             .set_closed_prefix_prose(prefix_prose)
             .set_closed_blocks(prefix_blocks);
@@ -6503,6 +6569,7 @@ fn mount_timeline_continuation_bubble_reactive(
             is_streaming: streaming_sig
             tokens: tokens
             code_blocks_collapsed_by_default: true
+            text_select: TextSelectMode::SelectAndCopy
             on_copy: move |raw: &str| {
                 let copy_loc: AppLocale = st_copy.active_locale_untracked();
                 handle_chat_copy_snippet(&st_copy, raw, t(copy_loc, I18N_KEY_CHAT_LOG_COPIED_MD));
@@ -6518,7 +6585,9 @@ fn mount_timeline_continuation_bubble_reactive(
     } else {
         Edges::new(11.0, 15.0, 11.0, 15.0)
     };
-    let init_has_prose: bool = !prose_sig.get_untracked().trim().is_empty();
+    let init_has_prose: bool = prose_sig
+        .try_with_ref_untracked(|txt: &String| !txt.trim().is_empty())
+        .unwrap_or(false);
     let bubble_style: Style = style! {
         Layout::Display(if init_has_prose { Display::Flex } else { Display::None })
         Width::Size(Length::Percent(100.0))
@@ -6555,13 +6624,14 @@ fn mount_timeline_continuation_bubble_reactive(
         }
     };
     let prose_scene: SceneHandle = Context::current().get_scene().clone();
-    let cont_scratch: Rc<RefCell<(Vec<NodeId>, Vec<NodeId>)>> =
-        Rc::new(RefCell::new((Vec::with_capacity(32), Vec::new())));
+    let has_prose_memo: Memo<bool> = Memo::new(move || {
+        prose_sig
+            .try_with_ref(|txt: &String| !txt.trim().is_empty())
+            .unwrap_or(false)
+    });
     let (prose_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         Effect::new(move || {
-            let has_prose: bool = prose_sig
-                .try_with_ref(|txt: &String| !txt.trim().is_empty())
-                .unwrap_or(false);
+            let has_prose: bool = has_prose_memo.get();
             let want_disp: Display = if has_prose {
                 Display::Flex
             } else {
@@ -6576,17 +6646,6 @@ fn mount_timeline_continuation_bubble_reactive(
                             node.get_mut_style().get_mut_layout().set_display(want_disp);
                         tree.mark_dirty(bubble_node, DIRTY_LAYOUT | DIRTY_PAINT);
                     }
-                    if let Ok(mut guard) = cont_scratch.try_borrow_mut() {
-                        let (stack, code_children): &mut (Vec<NodeId>, Vec<NodeId>) = &mut guard;
-                        enable_selectable_text_in_bubble_subtree_with_scratch(
-                            tree,
-                            bubble_node,
-                            stack,
-                            code_children,
-                        );
-                    } else {
-                        enable_selectable_text_in_bubble_subtree(tree, bubble_node);
-                    }
                 },
                 (),
             );
@@ -6594,7 +6653,6 @@ fn mount_timeline_continuation_bubble_reactive(
     });
     Context::current().get_scene().with_write(
         |tree: &mut SceneTree| {
-            enable_selectable_text_in_bubble_subtree(tree, bubble_node);
             tree.attach_scope(wrapper, prose_scope);
         },
         (),
@@ -6621,7 +6679,7 @@ fn mount_timeline_continuation_bubble(
     state: &AgentClientState,
     tokens: ThemeTokens,
 ) -> NodeId {
-    let clean_md: String = SwarmBoardEngine::strip_sentinel_markers(markdown);
+    let clean_md: String = SwarmBoardEngine::strip_sentinel_markers_cow(markdown).into_owned();
     let content_sig: Signal<String> = Signal::new(clean_md);
     let streaming_sig: Signal<bool> = Signal::new(is_streaming);
     mount_timeline_continuation_bubble_reactive(content_sig, streaming_sig, state, tokens)
@@ -11102,6 +11160,247 @@ fn compute_streaming_slot_structure(
     keys
 }
 
+/// Mounts the complete visual node list (reasoning, tool calls, primary bubble, continuations, and dynamic UI blocks) for one persisted chat message.
+///
+/// # Arguments
+///
+/// - `&ChatMessageData` - Persisted chat message payload.
+/// - `PersistedMessageExtras<'_>` - Optional `(blocks, reasoning, timeline)` attachments.
+/// - `(&[&AgentCallRecord], &HashMap<&str, &AgentCallRecord>)` - Message-scoped calls and thread-wide O(1) call index.
+/// - `(&BTreeSet<String>, Signal<BTreeSet<String>>)` - Untracked expanded reasoning snapshot and toggle signal.
+/// - `(bool, bool, bool, bool)` - Display flags `(show_reasoning, show_calls, show_msg_tokens, is_compact)`.
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `ThemeTokens` - Active live design tokens.
+///
+/// # Returns
+///
+/// - `Vec<NodeId>` - Mounted scene nodes for this persisted message turn.
+#[must_use]
+fn mount_persisted_chat_message_nodes(
+    msg: &ChatMessageData,
+    extras: PersistedMessageExtras<'_>,
+    calls: (&[&AgentCallRecord], &HashMap<&str, &AgentCallRecord>),
+    expanded_reasonings: (&BTreeSet<String>, Signal<BTreeSet<String>>),
+    flags: (bool, bool, bool, bool),
+    state: &AgentClientState,
+    live_tok: ThemeTokens,
+) -> Vec<NodeId> {
+    let (blocks_opt, reasoning_opt, timeline_opt): PersistedMessageExtras<'_> = extras;
+    let (msg_calls, call_index): (&[&AgentCallRecord], &HashMap<&str, &AgentCallRecord>) = calls;
+    let (expanded_reasonings_init, expanded_reasonings_sig): (
+        &BTreeSet<String>,
+        Signal<BTreeSet<String>>,
+    ) = expanded_reasonings;
+    let (show_reasoning, show_calls, show_msg_tokens, is_compact): (bool, bool, bool, bool) = flags;
+    let mut built: Vec<NodeId> = Vec::new();
+    if let Some(timeline) = timeline_opt
+        && !timeline.is_empty()
+    {
+        let first_text_idx: Option<usize> = timeline.iter().position(|seg: &ChatTimelineSegment| {
+            matches!(seg, ChatTimelineSegment::Text { markdown } if !markdown.trim().is_empty())
+        });
+        let render_units: Vec<ChatTimelineRenderUnit> = group_timeline_call_bursts(
+            msg.get_id(),
+            timeline,
+            |cid: &str| call_index.contains_key(cid),
+            show_calls,
+            show_reasoning,
+        );
+        let mut rendered_call_ids: HashSet<&str> = HashSet::new();
+        let mut rendered_block_indices: HashSet<usize> = HashSet::new();
+        for unit in render_units.into_iter() {
+            match unit {
+                ChatTimelineRenderUnit::Segment(seg_idx) => {
+                    let Some(seg) = timeline.get(seg_idx) else {
+                        continue;
+                    };
+                    match seg {
+                        ChatTimelineSegment::Reasoning { text } => {
+                            if show_reasoning && !text.trim().is_empty() {
+                                let toggle_key: String = format!("{}:r:{seg_idx}", msg.get_id());
+                                let is_r_exp: bool = expanded_reasonings_init.contains(&toggle_key);
+                                built.push(mount_reasoning_card(
+                                    Signal::new(text.clone()),
+                                    false,
+                                    is_r_exp,
+                                    Some((toggle_key, expanded_reasonings_sig)),
+                                    state,
+                                    live_tok,
+                                    None,
+                                ));
+                            }
+                        }
+                        ChatTimelineSegment::Text { markdown } => {
+                            if !markdown.trim().is_empty() {
+                                if Some(seg_idx) == first_text_idx {
+                                    built.push(mount_primary_chat_message_bubble(
+                                        msg,
+                                        markdown,
+                                        show_msg_tokens,
+                                        is_compact,
+                                        state,
+                                        live_tok,
+                                    ));
+                                } else {
+                                    built.push(mount_timeline_continuation_bubble(
+                                        markdown, false, state, live_tok,
+                                    ));
+                                }
+                            }
+                        }
+                        ChatTimelineSegment::DynamicBlock { block_index } => {
+                            if let Some(list) = blocks_opt
+                                && let Some(block) = list.get(*block_index)
+                                && rendered_block_indices.insert(*block_index)
+                                && !matches!(block, DynamicUiBlock::ApprovalGate { .. })
+                            {
+                                built.push(view! {
+                                    DynamicUiBlockView {
+                                        block: block.clone()
+                                        state: state.clone()
+                                        tokens: live_tok
+                                    }
+                                });
+                            }
+                        }
+                        ChatTimelineSegment::Call { .. } => {}
+                    }
+                }
+                ChatTimelineRenderUnit::SingleCall(call_id) => {
+                    if let Some(rec) = call_index.get(call_id.as_str()).copied()
+                        && rendered_call_ids.insert(rec.get_id().as_str())
+                    {
+                        built.push(mount_call_record_card(rec, state, live_tok));
+                    }
+                }
+                ChatTimelineRenderUnit::CallBurst { group_id, call_ids } => {
+                    let mut burst_recs: Vec<&AgentCallRecord> = Vec::with_capacity(call_ids.len());
+                    for cid in call_ids.iter() {
+                        if let Some(rec) = call_index.get(cid.as_str()).copied()
+                            && rendered_call_ids.insert(rec.get_id().as_str())
+                        {
+                            burst_recs.push(rec);
+                        }
+                    }
+                    if burst_recs.len() >= 2 {
+                        built.push(mount_call_burst_drawer(
+                            &group_id,
+                            &burst_recs,
+                            false,
+                            state,
+                            live_tok,
+                        ));
+                    } else if let Some(rec) = burst_recs.into_iter().next() {
+                        built.push(mount_call_record_card(rec, state, live_tok));
+                    }
+                }
+            }
+        }
+        if show_calls && !msg_calls.is_empty() {
+            let mut trailing_ids: Vec<String> = Vec::new();
+            for rec in msg_calls {
+                if rendered_call_ids.insert(rec.get_id().as_str()) {
+                    trailing_ids.push(rec.get_id().clone());
+                }
+            }
+            if let Some(tail_unit) = group_trailing_call_burst(msg.get_id(), trailing_ids) {
+                match tail_unit {
+                    ChatTimelineRenderUnit::SingleCall(cid) => {
+                        if let Some(rec) = call_index.get(cid.as_str()).copied() {
+                            built.push(mount_call_record_card(rec, state, live_tok));
+                        }
+                    }
+                    ChatTimelineRenderUnit::CallBurst { group_id, call_ids } => {
+                        let mut burst_recs: Vec<&AgentCallRecord> =
+                            Vec::with_capacity(call_ids.len());
+                        for cid in call_ids.iter() {
+                            if let Some(rec) = call_index.get(cid.as_str()).copied() {
+                                burst_recs.push(rec);
+                            }
+                        }
+                        built.push(mount_call_burst_drawer(
+                            &group_id,
+                            &burst_recs,
+                            false,
+                            state,
+                            live_tok,
+                        ));
+                    }
+                    ChatTimelineRenderUnit::Segment(_) => {}
+                }
+            }
+        }
+        if let Some(inline_blocks) = blocks_opt {
+            for (blk_idx, block) in inline_blocks.iter().enumerate() {
+                if rendered_block_indices.insert(blk_idx)
+                    && !matches!(block, DynamicUiBlock::ApprovalGate { .. })
+                {
+                    built.push(view! {
+                        DynamicUiBlockView {
+                            block: block.clone()
+                            state: state.clone()
+                            tokens: live_tok
+                        }
+                    });
+                }
+            }
+        }
+        return built;
+    }
+    if show_reasoning
+        && let Some(reasoning_text) = reasoning_opt
+        && !reasoning_text.trim().is_empty()
+    {
+        let is_r_exp: bool = expanded_reasonings_init.contains(msg.get_id());
+        let mid_toggle: String = msg.get_id().clone();
+        built.push(mount_reasoning_card(
+            Signal::new(reasoning_text.clone()),
+            false,
+            is_r_exp,
+            Some((mid_toggle, expanded_reasonings_sig)),
+            state,
+            live_tok,
+            None,
+        ));
+    }
+    if show_calls {
+        if msg_calls.len() >= 2 {
+            let group_id: String = format!("{}:burst:legacy", msg.get_id());
+            built.push(mount_call_burst_drawer(
+                &group_id, msg_calls, false, state, live_tok,
+            ));
+        } else if let Some(&rec) = msg_calls.first() {
+            built.push(mount_call_record_card(rec, state, live_tok));
+        }
+    }
+    let should_mount_bubble: bool =
+        msg.get_role() != ChatRole::Assistant || !msg.get_content().trim().is_empty();
+    if should_mount_bubble {
+        built.push(mount_primary_chat_message_bubble(
+            msg,
+            msg.get_content(),
+            show_msg_tokens,
+            is_compact,
+            state,
+            live_tok,
+        ));
+    }
+    if let Some(inline_blocks) = blocks_opt {
+        for block in inline_blocks.iter() {
+            if !matches!(block, DynamicUiBlock::ApprovalGate { .. }) {
+                built.push(view! {
+                    DynamicUiBlockView {
+                        block: block.clone()
+                        state: state.clone()
+                        tokens: live_tok
+                    }
+                });
+            }
+        }
+    }
+    built
+}
+
 /// Renders the primary Chat panel backing [`ChatPanel`].
 ///
 /// # Arguments
@@ -11165,19 +11464,23 @@ pub(crate) fn render_chat_panel(
         &raw_telemetry_sig.get_untracked(),
         init_prefs.get_telemetry(),
     ));
-    let persisted_calls_memo: Memo<Vec<AgentCallRecord>> = Memo::new(move || {
-        call_records_sig
-            .get()
-            .into_iter()
-            .filter(|rec: &AgentCallRecord| !rec.get_message_id().is_empty())
-            .collect()
+    let persisted_calls_memo: Memo<Rc<Vec<AgentCallRecord>>> = Memo::new(move || {
+        call_records_sig.with_ref(|recs: &Vec<AgentCallRecord>| {
+            Rc::new(
+                recs.iter()
+                    .filter(|rec: &&AgentCallRecord| !rec.get_message_id().is_empty())
+                    .cloned()
+                    .collect(),
+            )
+        })
     });
     let stream_display_memo: Memo<(ChatOutputLevel, bool)> = Memo::new(move || {
-        let p: UserPreferences = prefs_sig.get();
-        let lvl: ChatOutputLevel = p.get_output_level();
-        let show_tok: bool =
-            lvl.shows_message_tokens() && p.get_telemetry().get_show_message_tokens();
-        (lvl, show_tok)
+        prefs_sig.with_ref(|p: &UserPreferences| {
+            let lvl: ChatOutputLevel = p.get_output_level();
+            let show_tok: bool =
+                lvl.shows_message_tokens() && p.get_telemetry().get_show_message_tokens();
+            (lvl, show_tok)
+        })
     });
     let fs_parking_style: Style = style! {
         Layout::Position(Position::Absolute)
@@ -11197,21 +11500,8 @@ pub(crate) fn render_chat_panel(
     let st_stream: AgentClientState = state.clone();
     let build_message_stream = move || -> Vec<NodeId> {
         let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
-        let messages: Vec<ChatMessageData> = messages_sig.get();
-        let blocks_map: BTreeMap<String, Vec<DynamicUiBlock>> = msg_blocks_sig.get();
-        let reasonings_map: BTreeMap<String, String> = msg_reasonings_sig.get();
-        let timelines_map: BTreeMap<String, Vec<ChatTimelineSegment>> = msg_timelines_sig.get();
-        let all_calls: Vec<AgentCallRecord> = persisted_calls_memo.get();
-        let call_index: BTreeMap<&str, &AgentCallRecord> = all_calls
-            .iter()
-            .map(|rec: &AgentCallRecord| (rec.get_id().as_str(), rec))
-            .collect();
-        let avail_call_ids: BTreeSet<String> = call_index
-            .keys()
-            .map(|call_id: &&str| (*call_id).to_string())
-            .collect();
-        let expanded_reasonings_init: BTreeSet<String> = expanded_reasonings_sig.get_untracked();
-        if messages.is_empty() && !streaming_sig.get() {
+        let is_empty_msgs: bool = messages_sig.with_ref(Vec::is_empty);
+        if is_empty_msgs && !streaming_sig.get() {
             if let Ok(mut cache) = msg_subtree_cache.try_borrow_mut() {
                 cache.clear();
             }
@@ -11233,6 +11523,16 @@ pub(crate) fn render_chat_panel(
             );
             mark_chat_nodes_theme_owned(&[welcome_node]);
             return vec![welcome_node];
+        }
+        let messages: Vec<ChatMessageData> = messages_sig.get();
+        let blocks_map: BTreeMap<String, Vec<DynamicUiBlock>> = msg_blocks_sig.get();
+        let reasonings_map: BTreeMap<String, String> = msg_reasonings_sig.get();
+        let timelines_map: BTreeMap<String, Vec<ChatTimelineSegment>> = msg_timelines_sig.get();
+        let all_calls: Rc<Vec<AgentCallRecord>> = persisted_calls_memo.get();
+        let mut call_index: HashMap<&str, &AgentCallRecord> =
+            HashMap::with_capacity(all_calls.len());
+        for rec in all_calls.iter() {
+            let _: Option<&AgentCallRecord> = call_index.insert(rec.get_id().as_str(), rec);
         }
         let (output_level, show_msg_tokens): (ChatOutputLevel, bool) = stream_display_memo.get();
         let show_reasoning: bool = output_level.shows_reasoning();
@@ -11280,6 +11580,7 @@ pub(crate) fn render_chat_panel(
             .unwrap_or_default();
         let mut next_cache: HashMap<String, (u64, Vec<NodeId>)> =
             HashMap::with_capacity(visible_slice.len());
+        let expanded_reasonings_init: BTreeSet<String> = expanded_reasonings_sig.get_untracked();
         for msg in visible_slice.iter() {
             let msg_calls: &[&AgentCallRecord] = calls_by_msg
                 .get(msg.get_id().as_str())
@@ -11318,236 +11619,19 @@ pub(crate) fn render_chat_panel(
             }
             let (msg_scope, msg_nodes): (Scope, Vec<NodeId>) = ReactiveRuntime::untracked(|| {
                 Scope::run(|_: Scope| {
-                    let mut built: Vec<NodeId> = Vec::new();
-                    if let Some(timeline) = timelines_map.get(msg.get_id())
-                        && !timeline.is_empty()
-                    {
-                        let inline_blocks_opt: Option<&Vec<DynamicUiBlock>> =
-                            blocks_map.get(msg.get_id());
-                        let first_text_idx: Option<usize> = timeline.iter().position(|seg: &ChatTimelineSegment| {
-                        matches!(seg, ChatTimelineSegment::Text { markdown } if !markdown.trim().is_empty())
-                    });
-                        let render_units: Vec<ChatTimelineRenderUnit> = group_timeline_call_bursts(
-                            msg.get_id(),
-                            timeline,
-                            &avail_call_ids,
-                            show_calls,
-                            show_reasoning,
-                        );
-                        let mut rendered_call_ids: BTreeSet<&str> = BTreeSet::new();
-                        let mut rendered_block_indices: BTreeSet<usize> = BTreeSet::new();
-                        for unit in render_units.into_iter() {
-                            match unit {
-                                ChatTimelineRenderUnit::Segment(seg_idx) => {
-                                    let Some(seg) = timeline.get(seg_idx) else {
-                                        continue;
-                                    };
-                                    match seg {
-                                        ChatTimelineSegment::Reasoning { text } => {
-                                            if show_reasoning && !text.trim().is_empty() {
-                                                let toggle_key: String =
-                                                    format!("{}:r:{seg_idx}", msg.get_id());
-                                                let is_r_exp: bool =
-                                                    expanded_reasonings_init.contains(&toggle_key);
-                                                built.push(mount_reasoning_card(
-                                                    Signal::new(text.clone()),
-                                                    false,
-                                                    is_r_exp,
-                                                    Some((toggle_key, expanded_reasonings_sig)),
-                                                    &st_stream,
-                                                    live_tok,
-                                                    None,
-                                                ));
-                                            }
-                                        }
-                                        ChatTimelineSegment::Text { markdown } => {
-                                            if !markdown.trim().is_empty() {
-                                                if Some(seg_idx) == first_text_idx {
-                                                    built.push(mount_primary_chat_message_bubble(
-                                                        msg,
-                                                        markdown,
-                                                        show_msg_tokens,
-                                                        is_compact,
-                                                        &st_stream,
-                                                        live_tok,
-                                                    ));
-                                                } else {
-                                                    built.push(mount_timeline_continuation_bubble(
-                                                        markdown, false, &st_stream, live_tok,
-                                                    ));
-                                                }
-                                            }
-                                        }
-                                        ChatTimelineSegment::DynamicBlock { block_index } => {
-                                            if let Some(list) = inline_blocks_opt
-                                                && let Some(block) = list.get(*block_index)
-                                                && rendered_block_indices.insert(*block_index)
-                                                && !matches!(
-                                                    block,
-                                                    DynamicUiBlock::ApprovalGate { .. }
-                                                )
-                                            {
-                                                built.push(view! {
-                                                    DynamicUiBlockView {
-                                                        block: block.clone()
-                                                        state: st_stream.clone()
-                                                        tokens: live_tok
-                                                    }
-                                                });
-                                            }
-                                        }
-                                        ChatTimelineSegment::Call { .. } => {}
-                                    }
-                                }
-                                ChatTimelineRenderUnit::SingleCall(call_id) => {
-                                    if let Some(rec) = call_index.get(call_id.as_str()).copied()
-                                        && rendered_call_ids.insert(rec.get_id().as_str())
-                                    {
-                                        built.push(mount_call_record_card(
-                                            rec, &st_stream, live_tok,
-                                        ));
-                                    }
-                                }
-                                ChatTimelineRenderUnit::CallBurst { group_id, call_ids } => {
-                                    let mut burst_recs: Vec<&AgentCallRecord> =
-                                        Vec::with_capacity(call_ids.len());
-                                    for cid in call_ids.iter() {
-                                        if let Some(rec) = call_index.get(cid.as_str()).copied()
-                                            && rendered_call_ids.insert(rec.get_id().as_str())
-                                        {
-                                            burst_recs.push(rec);
-                                        }
-                                    }
-                                    if burst_recs.len() >= 2 {
-                                        built.push(mount_call_burst_drawer(
-                                            &group_id,
-                                            &burst_recs,
-                                            false,
-                                            &st_stream,
-                                            live_tok,
-                                        ));
-                                    } else if let Some(rec) = burst_recs.into_iter().next() {
-                                        built.push(mount_call_record_card(
-                                            rec, &st_stream, live_tok,
-                                        ));
-                                    }
-                                }
-                            }
-                        }
-                        if show_calls {
-                            let mut trailing_ids: Vec<String> = Vec::new();
-                            for rec in all_calls.iter() {
-                                if rec.get_message_id() == msg.get_id()
-                                    && rendered_call_ids.insert(rec.get_id().as_str())
-                                {
-                                    trailing_ids.push(rec.get_id().clone());
-                                }
-                            }
-                            if let Some(tail_unit) =
-                                group_trailing_call_burst(msg.get_id(), trailing_ids)
-                            {
-                                match tail_unit {
-                                    ChatTimelineRenderUnit::SingleCall(cid) => {
-                                        if let Some(rec) = call_index.get(cid.as_str()).copied() {
-                                            built.push(mount_call_record_card(
-                                                rec, &st_stream, live_tok,
-                                            ));
-                                        }
-                                    }
-                                    ChatTimelineRenderUnit::CallBurst { group_id, call_ids } => {
-                                        let mut burst_recs: Vec<&AgentCallRecord> =
-                                            Vec::with_capacity(call_ids.len());
-                                        for cid in call_ids.iter() {
-                                            if let Some(rec) = call_index.get(cid.as_str()).copied()
-                                            {
-                                                burst_recs.push(rec);
-                                            }
-                                        }
-                                        built.push(mount_call_burst_drawer(
-                                            &group_id,
-                                            &burst_recs,
-                                            false,
-                                            &st_stream,
-                                            live_tok,
-                                        ));
-                                    }
-                                    ChatTimelineRenderUnit::Segment(_) => {}
-                                }
-                            }
-                        }
-                        if let Some(inline_blocks) = inline_blocks_opt {
-                            for (blk_idx, block) in inline_blocks.iter().enumerate() {
-                                if rendered_block_indices.insert(blk_idx)
-                                    && !matches!(block, DynamicUiBlock::ApprovalGate { .. })
-                                {
-                                    built.push(view! {
-                                        DynamicUiBlockView {
-                                            block: block.clone()
-                                            state: st_stream.clone()
-                                            tokens: live_tok
-                                        }
-                                    });
-                                }
-                            }
-                        }
-                        return built;
-                    }
-                    if show_reasoning
-                        && let Some(reasoning_text) = reasonings_map.get(msg.get_id())
-                        && !reasoning_text.trim().is_empty()
-                    {
-                        let is_r_exp: bool = expanded_reasonings_init.contains(msg.get_id());
-                        let mid_toggle: String = msg.get_id().clone();
-                        built.push(mount_reasoning_card(
-                            Signal::new(reasoning_text.clone()),
-                            false,
-                            is_r_exp,
-                            Some((mid_toggle, expanded_reasonings_sig)),
-                            &st_stream,
-                            live_tok,
-                            None,
-                        ));
-                    }
-                    if show_calls {
-                        let msg_recs: Vec<&AgentCallRecord> = all_calls
-                            .iter()
-                            .filter(|rec: &&AgentCallRecord| rec.get_message_id() == msg.get_id())
-                            .collect();
-                        if msg_recs.len() >= 2 {
-                            let group_id: String = format!("{}:burst:legacy", msg.get_id());
-                            built.push(mount_call_burst_drawer(
-                                &group_id, &msg_recs, false, &st_stream, live_tok,
-                            ));
-                        } else if let Some(rec) = msg_recs.into_iter().next() {
-                            built.push(mount_call_record_card(rec, &st_stream, live_tok));
-                        }
-                    }
-                    let should_mount_bubble: bool = msg.get_role() != ChatRole::Assistant
-                        || !msg.get_content().trim().is_empty();
-                    if should_mount_bubble {
-                        built.push(mount_primary_chat_message_bubble(
-                            msg,
-                            msg.get_content(),
-                            show_msg_tokens,
-                            is_compact,
-                            &st_stream,
-                            live_tok,
-                        ));
-                    }
-                    if let Some(inline_blocks) = blocks_map.get(msg.get_id()) {
-                        for block in inline_blocks.iter() {
-                            if !matches!(block, DynamicUiBlock::ApprovalGate { .. }) {
-                                built.push(view! {
-                                    DynamicUiBlockView {
-                                        block: block.clone()
-                                        state: st_stream.clone()
-                                        tokens: live_tok
-                                    }
-                                });
-                            }
-                        }
-                    }
-                    built
+                    mount_persisted_chat_message_nodes(
+                        msg,
+                        (
+                            blocks_map.get(msg.get_id()),
+                            reasonings_map.get(msg.get_id()),
+                            timelines_map.get(msg.get_id()),
+                        ),
+                        (msg_calls, &call_index),
+                        (&expanded_reasonings_init, expanded_reasonings_sig),
+                        (show_reasoning, show_calls, show_msg_tokens, is_compact),
+                        &st_stream,
+                        live_tok,
+                    )
                 })
             });
             if let Some(&first_node) = msg_nodes.first() {
@@ -11965,7 +12049,7 @@ pub(crate) fn render_chat_panel(
                 fs_parking_host,
                 &next_children,
             );
-            sc_msgs_host.replace_children_safe(messages_host, next_children);
+            sc_msgs_host.replace_children_safe(messages_host, &next_children);
         })
     });
     Context::current().get_scene().with_write(
@@ -12175,36 +12259,38 @@ pub(crate) fn render_chat_panel(
         let streaming_timeline: Vec<ChatTimelineSegment> = stream_timeline_sig.get_untracked();
         let all_calls: Vec<AgentCallRecord> = call_records_sig.get_untracked();
         let mut live_calls: Vec<&AgentCallRecord> = Vec::with_capacity(streaming_calls.len() + 4);
-        let mut seen_call_ids: BTreeSet<&str> = BTreeSet::new();
+        let mut live_call_index: HashMap<&str, &AgentCallRecord> =
+            HashMap::with_capacity(streaming_calls.len() + 4);
         for rec in streaming_calls.iter() {
-            if seen_call_ids.insert(rec.get_id().as_str()) {
+            let cid: &str = rec.get_id().as_str();
+            if live_call_index.insert(cid, rec).is_none() {
                 live_calls.push(rec);
             }
         }
         for rec in all_calls.iter() {
-            if rec.get_message_id().is_empty() && seen_call_ids.insert(rec.get_id().as_str()) {
-                live_calls.push(rec);
+            if rec.get_message_id().is_empty() {
+                let cid: &str = rec.get_id().as_str();
+                if live_call_index.insert(cid, rec).is_none() {
+                    live_calls.push(rec);
+                }
             }
         }
         if !streaming_timeline.is_empty() {
-            let first_text_idx: Option<usize> = streaming_timeline.iter().position(|seg: &ChatTimelineSegment| {
-                matches!(seg, ChatTimelineSegment::Text { markdown } if !markdown.trim().is_empty())
-            });
-            let avail_live_ids: BTreeSet<String> = live_calls
+            let first_text_idx: Option<usize> = streaming_timeline
                 .iter()
-                .copied()
-                .map(|r: &AgentCallRecord| r.get_id().clone())
-                .collect();
+                .position(|seg: &ChatTimelineSegment| {
+                    matches!(seg, ChatTimelineSegment::Text { markdown } if !markdown.trim().is_empty())
+                });
             let live_units: Vec<ChatTimelineRenderUnit> = group_timeline_call_bursts(
                 CHAT_LIVE_BURST_PREFIX,
                 &streaming_timeline,
-                &avail_live_ids,
+                |cid: &str| live_call_index.contains_key(cid),
                 show_calls,
                 show_reasoning,
             );
             let mut nodes: Vec<NodeId> = Vec::with_capacity(streaming_timeline.len() + 2);
-            let mut rendered_call_ids: BTreeSet<&str> = BTreeSet::new();
-            let mut rendered_block_indices: BTreeSet<usize> = BTreeSet::new();
+            let mut rendered_call_ids: HashSet<&str> = HashSet::new();
+            let mut rendered_block_indices: HashSet<usize> = HashSet::new();
             let total_segs: usize = streaming_timeline.len();
             for unit in live_units.into_iter() {
                 match unit {
@@ -12278,6 +12364,7 @@ pub(crate) fn render_chat_panel(
                                                 author: author.clone()
                                                 timestamp: t(live_loc, I18N_KEY_CHAT_STREAMING_LIVE)
                                                 code_blocks_collapsed_by_default: true
+                                                text_select: TextSelectMode::SelectAndCopy
                                                 full_width_bubble: true
                                                 style: live_item_style
                                                 on_copy: move |raw: &str| {
@@ -12295,7 +12382,6 @@ pub(crate) fn render_chat_panel(
                                             live_msg,
                                             ChatRole::Assistant,
                                         );
-                                        attach_live_bubble_selection_sync(live_msg, prose_sig);
                                         nodes.push(live_msg);
                                         nodes.push(openui_host);
                                     } else {
@@ -12326,10 +12412,7 @@ pub(crate) fn render_chat_panel(
                         }
                     }
                     ChatTimelineRenderUnit::SingleCall(call_id) => {
-                        if let Some(rec) = live_calls
-                            .iter()
-                            .copied()
-                            .find(|r: &&AgentCallRecord| r.get_id().as_str() == call_id.as_str())
+                        if let Some(rec) = live_call_index.get(call_id.as_str()).copied()
                             && rendered_call_ids.insert(rec.get_id().as_str())
                         {
                             nodes.push(mount_call_record_card(rec, &st_live_copy, live_tok));
@@ -12339,10 +12422,7 @@ pub(crate) fn render_chat_panel(
                         let mut burst_recs: Vec<&AgentCallRecord> =
                             Vec::with_capacity(call_ids.len());
                         for cid in call_ids.iter() {
-                            if let Some(rec) = live_calls
-                                .iter()
-                                .copied()
-                                .find(|r: &&AgentCallRecord| r.get_id().as_str() == cid.as_str())
+                            if let Some(rec) = live_call_index.get(cid.as_str()).copied()
                                 && rendered_call_ids.insert(rec.get_id().as_str())
                             {
                                 burst_recs.push(rec);
@@ -12374,11 +12454,7 @@ pub(crate) fn render_chat_panel(
                 {
                     match tail_unit {
                         ChatTimelineRenderUnit::SingleCall(cid) => {
-                            if let Some(rec) = live_calls
-                                .iter()
-                                .copied()
-                                .find(|r: &&AgentCallRecord| r.get_id().as_str() == cid.as_str())
-                            {
+                            if let Some(rec) = live_call_index.get(cid.as_str()).copied() {
                                 nodes.push(mount_call_record_card(rec, &st_live_copy, live_tok));
                             }
                         }
@@ -12386,11 +12462,7 @@ pub(crate) fn render_chat_panel(
                             let mut burst_recs: Vec<&AgentCallRecord> =
                                 Vec::with_capacity(call_ids.len());
                             for cid in call_ids.iter() {
-                                if let Some(rec) =
-                                    live_calls.iter().copied().find(|r: &&AgentCallRecord| {
-                                        r.get_id().as_str() == cid.as_str()
-                                    })
-                                {
+                                if let Some(rec) = live_call_index.get(cid.as_str()).copied() {
                                     burst_recs.push(rec);
                                 }
                             }
@@ -12427,8 +12499,10 @@ pub(crate) fn render_chat_panel(
         }
         let mut nodes: Vec<NodeId> =
             Vec::with_capacity(2 + live_calls.len() + streaming_dyn_blocks.len());
-        let has_reasoning: bool =
-            show_reasoning && !stream_reasoning_sig.get_untracked().trim().is_empty();
+        let has_reasoning: bool = show_reasoning
+            && stream_reasoning_sig
+                .try_with_ref_untracked(|txt: &String| !txt.trim().is_empty())
+                .unwrap_or(false);
         if has_reasoning {
             nodes.push(mount_reasoning_card(
                 stream_reasoning_sig,
@@ -12469,22 +12543,41 @@ pub(crate) fn render_chat_panel(
             }
         }
         let rendered_any_calls: bool = show_calls && !live_calls.is_empty();
-        let has_stream_text: bool = !SwarmBoardEngine::strip_sentinel_markers_streaming(
-            stream_content_sig.get_untracked().as_str(),
-        )
-        .trim()
-        .is_empty();
-        if has_stream_text {
-            let clean_stream_sig: Signal<String> =
-                Signal::new(SwarmBoardEngine::strip_sentinel_markers_streaming(
-                    stream_content_sig.get_untracked().as_str(),
-                ));
+        let init_clean_opt: Option<String> = stream_content_sig
+            .try_with_ref_untracked(|raw: &String| {
+                let clean: Cow<'_, str> =
+                    SwarmBoardEngine::strip_sentinel_markers_streaming_cow(raw.as_str());
+                if clean.as_ref().trim().is_empty() {
+                    None
+                } else {
+                    Some(clean.into_owned())
+                }
+            })
+            .flatten();
+        if let Some(init_clean) = init_clean_opt {
+            let clean_stream_sig: Signal<String> = Signal::new(init_clean);
             let (clean_stream_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
                 Effect::new(move || {
-                    let next_clean: String = stream_content_sig.with_ref(|raw: &String| {
-                        SwarmBoardEngine::strip_sentinel_markers_streaming(raw.as_str())
-                    });
-                    let _: bool = clean_stream_sig.set_if_changed(next_clean);
+                    let next_clean_opt: Option<String> =
+                        stream_content_sig.with_ref(|raw: &String| {
+                            let next_clean: Cow<'_, str> =
+                                SwarmBoardEngine::strip_sentinel_markers_streaming_cow(
+                                    raw.as_str(),
+                                );
+                            let unchanged: bool = clean_stream_sig
+                                .try_with_ref_untracked(|cur: &String| {
+                                    cur.as_str() == next_clean.as_ref()
+                                })
+                                .unwrap_or(false);
+                            if unchanged {
+                                None
+                            } else {
+                                Some(next_clean.into_owned())
+                            }
+                        });
+                    if let Some(next_clean) = next_clean_opt {
+                        let _: bool = clean_stream_sig.set(next_clean);
+                    }
                 })
             });
             let st_copy: AgentClientState = st_live_copy.clone();
@@ -12501,6 +12594,7 @@ pub(crate) fn render_chat_panel(
                     author: author
                     timestamp: t(live_loc, I18N_KEY_CHAT_STREAMING_LIVE)
                     code_blocks_collapsed_by_default: true
+                    text_select: TextSelectMode::SelectAndCopy
                     full_width_bubble: true
                     style: live_item_style
                     on_copy: move |raw: &str| {
@@ -12514,7 +12608,6 @@ pub(crate) fn render_chat_panel(
                 }
             };
             align_chat_message_bubble_with_author(live_msg, ChatRole::Assistant);
-            attach_live_bubble_selection_sync(live_msg, clean_stream_sig);
             Context::current().get_scene().with_write(
                 |tree: &mut SceneTree| {
                     tree.attach_scope(live_msg, clean_stream_scope);
@@ -12556,7 +12649,7 @@ pub(crate) fn render_chat_panel(
                 fs_parking_host,
                 &next_children,
             );
-            sc_stream_host.replace_children_safe(streaming_host, next_children);
+            sc_stream_host.replace_children_safe(streaming_host, &next_children);
         })
     });
     let stream_vis_scene: SceneHandle = Context::current().get_scene().clone();
@@ -15303,7 +15396,7 @@ pub(crate) fn render_chat_panel(
         });
         let _: Effect = Effect::new(move || {
             if !fs_global_active_sig.get() {
-                handle_fs_park_cleanup.replace_children_safe(fs_parking_host, Vec::new());
+                handle_fs_park_cleanup.replace_children_safe(fs_parking_host, &[]);
             }
         });
         let _: Effect = Effect::new(move || {

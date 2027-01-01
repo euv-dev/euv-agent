@@ -699,9 +699,10 @@ pub(crate) fn render_code_tree_pane(state: &AgentClientState, tokens: ThemeToken
                 style: hairline_style
             }
         };
-        let mounted_tree_rows: Rc<RefCell<Vec<(String, NodeId)>>> =
-            Rc::new(RefCell::new(Vec::new()));
-        let mounted_rows_build: Rc<RefCell<Vec<(String, NodeId)>>> = Rc::clone(&mounted_tree_rows);
+        let mounted_tree_rows: Rc<RefCell<HashMap<String, CachedExplorerRow>>> =
+            Rc::new(RefCell::new(HashMap::new()));
+        let mounted_rows_build: Rc<RefCell<HashMap<String, CachedExplorerRow>>> =
+            Rc::clone(&mounted_tree_rows);
         let mounted_sel_bg: Color = vsc.get_inactive_sel_bg();
         let prev_sel_path: Rc<RefCell<Option<String>>> =
             Rc::new(RefCell::new(selected_path_sig.get_untracked()));
@@ -774,28 +775,105 @@ pub(crate) fn render_code_tree_pane(state: &AgentClientState, tokens: ThemeToken
                         })
                         .collect()
                 });
-            let st_click: AgentClientState = st_rows.clone();
-            let icon_theme: Arc<VscodeIconTheme> = agent_embedded_vscode_icon_theme();
-            let row_nodes: Vec<NodeId> = VscodeIconTheme::mount_explorer_rows(
-                &vscode_rows,
-                active_sel.as_deref(),
-                mode,
-                vsc,
-                icon_theme.as_ref(),
-                move |path: &str, is_dir: bool| {
-                    if is_dir {
-                        st_click.toggle_tree_dir(path);
-                    } else {
-                        st_click.open_file_preview(path);
+            let ctx_reuse: Context = Context::current();
+            let scene_reuse: SceneHandle = ctx_reuse.get_scene().clone();
+            let mut prev_map: HashMap<String, CachedExplorerRow> = mounted_rows_build
+                .try_borrow_mut()
+                .map(|mut slot: RefMut<'_, HashMap<String, CachedExplorerRow>>| take(&mut *slot))
+                .unwrap_or_default();
+            let mut resolved_nodes: Vec<Option<NodeId>> = vec![None; vscode_rows.len()];
+            let mut row_keys: Vec<ExplorerRowVisualKey> = Vec::with_capacity(vscode_rows.len());
+            let mut to_mount_indices: Vec<usize> = Vec::new();
+            let mut to_mount_rows: Vec<EuvVscodeExplorerRow> = Vec::new();
+            scene_reuse.with_write(
+                |tree: &mut SceneTree| {
+                    for (idx, row_meta) in vscode_rows.iter().enumerate() {
+                        let vis_key: ExplorerRowVisualKey = ExplorerRowVisualKey {
+                            display_name: row_meta.get_display_name().clone(),
+                            parent_dir: row_meta.get_parent_dir().clone(),
+                            depth: row_meta.get_depth(),
+                            is_dir: row_meta.get_is_dir(),
+                            is_expanded: row_meta.get_is_expanded(),
+                            status: row_meta.get_git_status(),
+                        };
+                        let rel: &str = row_meta.get_rel_path().as_str();
+                        let reused_id: Option<NodeId> =
+                            prev_map.remove(rel).and_then(|cached: CachedExplorerRow| {
+                                if cached.key == vis_key && tree.get_node(cached.node_id).is_some()
+                                {
+                                    Some(cached.node_id)
+                                } else {
+                                    None
+                                }
+                            });
+                        if let Some(nid) = reused_id {
+                            let is_sel: bool = active_sel.as_deref() == Some(rel);
+                            let target_bg: Color = if is_sel {
+                                mounted_sel_bg
+                            } else {
+                                COLOR_TRANSPARENT
+                            };
+                            if let Some(scene_node) = tree.get_node_mut(nid) {
+                                let cur_bg: Option<Color> =
+                                    scene_node.get_style().get_paint().background_color();
+                                if cur_bg != Some(target_bg) {
+                                    let _: &mut PaintStyle = scene_node
+                                        .get_mut_style()
+                                        .get_mut_paint()
+                                        .set_background(Some(target_bg));
+                                    tree.mark_dirty(nid, DIRTY_PAINT);
+                                }
+                            }
+                            resolved_nodes[idx] = Some(nid);
+                        } else {
+                            to_mount_indices.push(idx);
+                            to_mount_rows.push(row_meta.clone());
+                        }
+                        row_keys.push(vis_key);
                     }
                 },
+                (),
             );
-            if let Ok(mut slot) = mounted_rows_build.try_borrow_mut() {
-                slot.clear();
-                slot.reserve(vscode_rows.len().min(row_nodes.len()));
-                for (row_meta, node_id) in vscode_rows.iter().zip(row_nodes.iter().copied()) {
-                    slot.push((row_meta.get_rel_path().clone(), node_id));
+            if !to_mount_rows.is_empty() {
+                let st_click: AgentClientState = st_rows.clone();
+                let icon_theme: Arc<VscodeIconTheme> = agent_embedded_vscode_icon_theme();
+                let fresh_nodes: Vec<NodeId> = VscodeIconTheme::mount_explorer_rows(
+                    &to_mount_rows,
+                    active_sel.as_deref(),
+                    mode,
+                    vsc,
+                    icon_theme.as_ref(),
+                    move |path: &str, is_dir: bool| {
+                        if is_dir {
+                            st_click.toggle_tree_dir(path);
+                        } else {
+                            st_click.open_file_preview(path);
+                        }
+                    },
+                );
+                for (slot_idx, nid) in to_mount_indices.into_iter().zip(fresh_nodes) {
+                    resolved_nodes[slot_idx] = Some(nid);
                 }
+            }
+            let mut row_nodes: Vec<NodeId> = Vec::with_capacity(vscode_rows.len());
+            let mut next_map: HashMap<String, CachedExplorerRow> =
+                HashMap::with_capacity(vscode_rows.len());
+            for ((row_meta, vis_key), nid_opt) in
+                vscode_rows.into_iter().zip(row_keys).zip(resolved_nodes)
+            {
+                if let Some(nid) = nid_opt {
+                    row_nodes.push(nid);
+                    let _: Option<CachedExplorerRow> = next_map.insert(
+                        row_meta.get_rel_path().clone(),
+                        CachedExplorerRow {
+                            key: vis_key,
+                            node_id: nid,
+                        },
+                    );
+                }
+            }
+            if let Ok(mut slot) = mounted_rows_build.try_borrow_mut() {
+                *slot = next_map;
             }
             row_nodes
         };
@@ -817,7 +895,8 @@ pub(crate) fn render_code_tree_pane(state: &AgentClientState, tokens: ThemeToken
         };
         let ctx_sel: Context = Context::current();
         let scene_sel: SceneHandle = ctx_sel.get_scene().clone();
-        let rows_sel: Rc<RefCell<Vec<(String, NodeId)>>> = Rc::clone(&mounted_tree_rows);
+        let rows_sel: Rc<RefCell<HashMap<String, CachedExplorerRow>>> =
+            Rc::clone(&mounted_tree_rows);
         let prev_sel_eff: Rc<RefCell<Option<String>>> = Rc::clone(&prev_sel_path);
         let (sel_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             Effect::new(move || {
@@ -838,27 +917,34 @@ pub(crate) fn render_code_tree_pane(state: &AgentClientState, tokens: ThemeToken
                 if rows_ref.is_empty() {
                     return;
                 }
+                let old_nid: Option<NodeId> = old_sel
+                    .as_deref()
+                    .and_then(|p: &str| rows_ref.get(p).map(|c: &CachedExplorerRow| c.node_id));
+                let next_nid: Option<NodeId> = next_sel
+                    .as_deref()
+                    .and_then(|p: &str| rows_ref.get(p).map(|c: &CachedExplorerRow| c.node_id));
+                if old_nid.is_none() && next_nid.is_none() {
+                    return;
+                }
                 scene_sel.with_write(
                     |tree: &mut SceneTree| {
-                        for (rel_path, node_id) in rows_ref.iter() {
-                            let was_selected: bool = old_sel.as_deref() == Some(rel_path.as_str());
-                            let is_now_selected: bool =
-                                next_sel.as_deref() == Some(rel_path.as_str());
-                            if was_selected == is_now_selected {
-                                continue;
-                            }
-                            if let Some(scene_node) = tree.get_node_mut(*node_id) {
-                                let bg: Color = if is_now_selected {
-                                    mounted_sel_bg
-                                } else {
-                                    COLOR_TRANSPARENT
-                                };
-                                let _: &mut PaintStyle = scene_node
-                                    .get_mut_style()
-                                    .get_mut_paint()
-                                    .set_background(Some(bg));
-                                tree.mark_dirty(*node_id, DIRTY_PAINT);
-                            }
+                        if let Some(node_id) = old_nid
+                            && let Some(scene_node) = tree.get_node_mut(node_id)
+                        {
+                            let _: &mut PaintStyle = scene_node
+                                .get_mut_style()
+                                .get_mut_paint()
+                                .set_background(Some(COLOR_TRANSPARENT));
+                            tree.mark_dirty(node_id, DIRTY_PAINT);
+                        }
+                        if let Some(node_id) = next_nid
+                            && let Some(scene_node) = tree.get_node_mut(node_id)
+                        {
+                            let _: &mut PaintStyle = scene_node
+                                .get_mut_style()
+                                .get_mut_paint()
+                                .set_background(Some(mounted_sel_bg));
+                            tree.mark_dirty(node_id, DIRTY_PAINT);
                         }
                     },
                     (),

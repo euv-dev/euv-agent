@@ -95,6 +95,15 @@ pub(crate) struct StreamingOpenUiParseCache {
     /// Fast hash fingerprint of the cached closed OpenUI prefix bytes.
     #[get(type(copy))]
     pub(crate) closed_prefix_hash: u64,
+    /// Byte offset at the end of the last complete newline-terminated trailing prose line already verified fence-free after `closed_prefix_len`.
+    #[get(type(copy))]
+    pub(crate) closed_tail_line_end: usize,
+    /// Byte offset at the end of the last complete newline-terminated line already verified to contain no OpenUI fence header.
+    #[get(type(copy))]
+    pub(crate) scanned_line_end: usize,
+    /// Sampled constant-time fingerprint of the already-scanned fence-free prefix `&clean_raw[..scanned_line_end]`.
+    #[get(type(copy))]
+    pub(crate) scanned_prefix_hash: u64,
     /// Whether `closed_blocks` reflects a completed OpenUI prefix ready for trailing-prose reuse.
     #[get(type(copy))]
     pub(crate) has_closed_ui: bool,

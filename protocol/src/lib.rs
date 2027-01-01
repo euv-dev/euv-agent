@@ -50,7 +50,7 @@ use std::{
     mem::take,
     num::ParseFloatError,
     str::{Chars, Split, SplitWhitespace},
-    sync::Arc,
+    sync::{Arc, OnceLock},
     vec,
 };
 

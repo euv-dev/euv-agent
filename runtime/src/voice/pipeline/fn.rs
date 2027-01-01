@@ -735,32 +735,37 @@ pub(crate) fn compute_pcm_meter_sample_at_rate(
     let sr_f: f32 = sample_rate_hz.max(8_000) as f32;
     let sample_count: usize = pcm_i16.len().min(1_024);
     let step: usize = (pcm_i16.len() / sample_count).max(1);
+    let eff_sr: f32 = (sr_f / (step as f32)).max(4_000.0);
+    let nyquist: f32 = eff_sr * 0.48;
+    let mut coeffs: [f32; VOICE_AUDIO_METER_BANDS] = [0.0; VOICE_AUDIO_METER_BANDS];
+    for (band_idx, &center_hz) in VOICE_METER_BAND_CENTERS_HZ.iter().enumerate() {
+        let freq: f32 = center_hz.min(nyquist);
+        let omega: f32 = 2.0 * PI * freq / eff_sr;
+        coeffs[band_idx] = 2.0 * omega.cos();
+    }
     let mut sq_sum: f64 = 0.0;
     let mut used: usize = 0;
+    let mut s_prev: [f32; VOICE_AUDIO_METER_BANDS] = [0.0; VOICE_AUDIO_METER_BANDS];
+    let mut s_prev2: [f32; VOICE_AUDIO_METER_BANDS] = [0.0; VOICE_AUDIO_METER_BANDS];
     for &sample in pcm_i16.iter().step_by(step) {
         let norm: f64 = f64::from(sample) * f64::from(inv_max);
         sq_sum += norm * norm;
         used += 1;
+        let x: f32 = f32::from(sample) * inv_max;
+        for band_idx in 0..VOICE_AUDIO_METER_BANDS {
+            let s_cur: f32 = x + coeffs[band_idx] * s_prev[band_idx] - s_prev2[band_idx];
+            s_prev2[band_idx] = s_prev[band_idx];
+            s_prev[band_idx] = s_cur;
+        }
     }
     let rms_raw: f32 = (sq_sum / (used.max(1) as f64)).sqrt() as f32;
     let rms: f32 = safe_clamp_f32(rms_raw * 1.85, 0.0, 1.0);
-    let eff_sr: f32 = (sr_f / (step as f32)).max(4_000.0);
-    let nyquist: f32 = eff_sr * 0.48;
     let mut bands: [f32; VOICE_AUDIO_METER_BANDS] = [0.0; VOICE_AUDIO_METER_BANDS];
     let n_f: f32 = used.max(1) as f32;
-    for (band_idx, &center_hz) in VOICE_METER_BAND_CENTERS_HZ.iter().enumerate() {
-        let freq: f32 = center_hz.min(nyquist);
-        let omega: f32 = 2.0 * PI * freq / eff_sr;
-        let coeff: f32 = 2.0 * omega.cos();
-        let mut s_prev: f32 = 0.0;
-        let mut s_prev2: f32 = 0.0;
-        for &sample in pcm_i16.iter().step_by(step) {
-            let x: f32 = f32::from(sample) * inv_max;
-            let s_cur: f32 = x + coeff * s_prev - s_prev2;
-            s_prev2 = s_prev;
-            s_prev = s_cur;
-        }
-        let power: f32 = (s_prev2 * s_prev2 + s_prev * s_prev - coeff * s_prev * s_prev2).max(0.0);
+    for band_idx in 0..VOICE_AUDIO_METER_BANDS {
+        let sp: f32 = s_prev[band_idx];
+        let sp2: f32 = s_prev2[band_idx];
+        let power: f32 = (sp2 * sp2 + sp * sp - coeffs[band_idx] * sp * sp2).max(0.0);
         let mag: f32 = (power.sqrt() / (n_f * 0.35)).max(0.0);
         let shaped: f32 = (mag * 1.65).sqrt();
         bands[band_idx] = safe_clamp_f32(shaped, 0.0, 1.0);

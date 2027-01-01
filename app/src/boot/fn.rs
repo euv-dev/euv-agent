@@ -741,13 +741,16 @@ pub(crate) fn run_headless_agent_smoke(
         workspace_root,
         PermissionMode::AutoSafe,
     )?;
-    let mut threads: Vec<AgentConversationThread> = state.get_threads().get_untracked();
-    for thread in threads.iter_mut() {
-        let _: &mut AgentConversationThread = thread
-            .set_created_at(HEADLESS_SMOKE_TIMESTAMP.to_string())
-            .set_updated_at(HEADLESS_SMOKE_TIMESTAMP.to_string());
-    }
-    let _: bool = state.get_threads().set(threads);
+    let _: bool = state
+        .get_threads()
+        .update(|threads: &mut Vec<AgentConversationThread>| {
+            for thread in threads.iter_mut() {
+                let _: &mut AgentConversationThread = thread
+                    .set_created_at(HEADLESS_SMOKE_TIMESTAMP.to_string())
+                    .set_updated_at(HEADLESS_SMOKE_TIMESTAMP.to_string());
+            }
+            true
+        });
     app.step_frame()
 }
 

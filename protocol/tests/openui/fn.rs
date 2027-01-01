@@ -303,7 +303,10 @@ root = Stack([board])
     assert_eq!(*tick_ms, 100);
     assert!(*interactive_controls);
     let tick_ops: &[DynamicLogicOp] = handlers.get("tick").expect("tick ops");
-    let DynamicLogicOp::RunScript { code: tick_code } = &tick_ops[0] else {
+    let DynamicLogicOp::RunScript {
+        code: tick_code, ..
+    } = &tick_ops[0]
+    else {
         panic!("expected RunScript");
     };
     let empty_ev: BTreeMap<String, Value> = BTreeMap::new();
@@ -318,7 +321,7 @@ root = Stack([board])
             .expect("render game frame");
     assert!(draw_cmds.len() >= 8);
     let key_ops: &[DynamicLogicOp] = handlers.get("on_key").expect("key ops");
-    let DynamicLogicOp::RunScript { code: key_code } = &key_ops[0] else {
+    let DynamicLogicOp::RunScript { code: key_code, .. } = &key_ops[0] else {
         panic!("expected key RunScript");
     };
     let mut key_ev: BTreeMap<String, Value> = BTreeMap::new();
@@ -474,6 +477,7 @@ cv = GameCanvas("Lab", 300, 180, Script("""clear("#000"); rect(1,1,10,10,"#fff")
     let _: Option<Value> = locals_map.insert("event".to_string(), json!({ "k": "ArrowUp" }));
     let pipe_ops: Vec<DynamicLogicOp> = vec![DynamicLogicOp::RunScript {
         code: "state.hit = event.k; toast(\"pipe-ok\"); return 42;".to_string(),
+        compiled: CompiledScriptCache::default(),
     }];
     let empty_handlers: BTreeMap<String, Vec<DynamicLogicOp>> = BTreeMap::new();
     let pipe_report: DynamicLogicExecutionReport = DynamicUiBlock::execute_logic_pipeline(

@@ -1873,24 +1873,61 @@ impl AgentClientState {
     pub fn resolve_thread_effective_config(&self, thread_id: &str) -> ResolvedSessionConfig {
         let prefs: UserPreferences = self.get_user_preferences().get_untracked().sanitized();
         let nsd: &NewSessionDefaults = prefs.get_new_session_defaults();
-        let threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
-        let thread_opt: Option<&AgentConversationThread> = threads
-            .iter()
-            .find(|t: &&AgentConversationThread| t.get_id().as_str() == thread_id);
         let iso_opt: Option<ThreadSessionIsolation> = {
             let Self {
                 session_isolations, ..
             } = self;
             session_isolations.borrow().get(thread_id).cloned()
         };
-        let tier3_ws: Option<String> = thread_opt
-            .and_then(|t: &AgentConversationThread| t.try_get_workspace_path().clone())
-            .or_else(|| {
-                iso_opt
-                    .as_ref()
-                    .and_then(|i: &ThreadSessionIsolation| i.try_get_workspace_path().clone())
+        let (tier3_ws, permission_mode, output_level, execution_target): (
+            Option<String>,
+            PermissionMode,
+            ChatOutputLevel,
+            ThreadExecutionTarget,
+        ) = self
+            .get_threads()
+            .try_with_ref_untracked(|threads: &Vec<AgentConversationThread>| {
+                let thread_opt: Option<&AgentConversationThread> = threads
+                    .iter()
+                    .find(|t: &&AgentConversationThread| t.get_id().as_str() == thread_id);
+                let t3_ws: Option<String> = thread_opt
+                    .and_then(|t: &AgentConversationThread| t.try_get_workspace_path().clone())
+                    .or_else(|| {
+                        iso_opt.as_ref().and_then(|i: &ThreadSessionIsolation| {
+                            i.try_get_workspace_path().clone()
+                        })
+                    })
+                    .filter(|s: &String| !s.trim().is_empty());
+                let perm: PermissionMode = thread_opt
+                    .and_then(|t: &AgentConversationThread| t.try_get_permission_mode())
+                    .unwrap_or_else(|| nsd.get_default_permission_mode());
+                let out_lvl: ChatOutputLevel = thread_opt
+                    .and_then(|t: &AgentConversationThread| t.try_get_output_level())
+                    .or_else(|| {
+                        iso_opt
+                            .as_ref()
+                            .and_then(|i: &ThreadSessionIsolation| i.try_get_output_level())
+                    })
+                    .unwrap_or_else(|| prefs.get_output_level());
+                let exec_tgt: ThreadExecutionTarget = thread_opt
+                    .map(|t: &AgentConversationThread| t.get_execution_target().clone())
+                    .unwrap_or_else(|| nsd.get_default_execution_target().clone());
+                (t3_ws, perm, out_lvl, exec_tgt)
             })
-            .filter(|s: &String| !s.trim().is_empty());
+            .unwrap_or_else(|| {
+                (
+                    iso_opt
+                        .as_ref()
+                        .and_then(|i: &ThreadSessionIsolation| i.try_get_workspace_path().clone())
+                        .filter(|s: &String| !s.trim().is_empty()),
+                    nsd.get_default_permission_mode(),
+                    iso_opt
+                        .as_ref()
+                        .and_then(|i: &ThreadSessionIsolation| i.try_get_output_level())
+                        .unwrap_or_else(|| prefs.get_output_level()),
+                    nsd.get_default_execution_target().clone(),
+                )
+            });
         let tier2_ws: Option<String> = {
             let raw: &str = nsd.get_default_workspace_path().trim();
             if raw.is_empty() {
@@ -1904,24 +1941,10 @@ impl AgentClientState {
             .to_string_lossy()
             .into_owned();
         let workspace_path: String = tier3_ws.or(tier2_ws).unwrap_or(tier1_ws);
-        let permission_mode: PermissionMode = thread_opt
-            .and_then(|t: &AgentConversationThread| t.try_get_permission_mode())
-            .unwrap_or_else(|| nsd.get_default_permission_mode());
         let model_profile_id: String = self
             .resolve_thread_model_profile(thread_id)
             .map(|p: ModelProviderProfile| p.get_id().clone())
             .unwrap_or_default();
-        let output_level: ChatOutputLevel = thread_opt
-            .and_then(|t: &AgentConversationThread| t.try_get_output_level())
-            .or_else(|| {
-                iso_opt
-                    .as_ref()
-                    .and_then(|i: &ThreadSessionIsolation| i.try_get_output_level())
-            })
-            .unwrap_or_else(|| prefs.get_output_level());
-        let execution_target: ThreadExecutionTarget = thread_opt
-            .map(|t: &AgentConversationThread| t.get_execution_target().clone())
-            .unwrap_or_else(|| nsd.get_default_execution_target().clone());
         ResolvedSessionConfig {
             workspace_path,
             permission_mode,
@@ -1947,10 +1970,6 @@ impl AgentClientState {
         if profiles.is_empty() {
             return None;
         }
-        let threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
-        let thread_opt: Option<&AgentConversationThread> = threads
-            .iter()
-            .find(|t: &&AgentConversationThread| t.get_id().as_str() == thread_id);
         let iso_model: Option<String> = {
             let Self {
                 session_isolations, ..
@@ -1961,9 +1980,16 @@ impl AgentClientState {
                 .and_then(|i: &ThreadSessionIsolation| i.try_get_model_profile_id().clone())
                 .filter(|s: &String| !s.trim().is_empty())
         };
-        let tier3_model: Option<String> = thread_opt
-            .and_then(|t: &AgentConversationThread| t.try_get_model_profile_id().clone())
-            .filter(|s: &String| !s.trim().is_empty())
+        let tier3_model: Option<String> = self
+            .get_threads()
+            .try_with_ref_untracked(|threads: &Vec<AgentConversationThread>| {
+                threads
+                    .iter()
+                    .find(|t: &&AgentConversationThread| t.get_id().as_str() == thread_id)
+                    .and_then(|t: &AgentConversationThread| t.try_get_model_profile_id().clone())
+                    .filter(|s: &String| !s.trim().is_empty())
+            })
+            .flatten()
             .or(iso_model);
         if let Some(pid) = tier3_model
             && let Some(found) = profiles
@@ -2053,40 +2079,42 @@ impl AgentClientState {
         };
         let active_id: String = self.get_active_thread_id().get_untracked();
         let chosen_id: String = matched.get_id().clone();
-        let mut threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
-        {
-            let Self {
-                session_isolations, ..
-            } = self;
-            let mut map: RefMut<'_, BTreeMap<String, ThreadSessionIsolation>> =
-                session_isolations.borrow_mut();
-            for thread in threads.iter_mut() {
-                let tid: String = thread.get_id().clone();
-                if tid == active_id {
-                    let _: &mut AgentConversationThread =
-                        thread.set_model_profile_id(Some(chosen_id.clone()));
-                    let entry: &mut ThreadSessionIsolation = map.entry(tid).or_default();
-                    let _: &mut ThreadSessionIsolation =
-                        entry.set_model_profile_id(Some(chosen_id.clone()));
-                } else if thread.try_get_model_profile_id().is_none() && !prev_default_id.is_empty()
-                {
-                    let _: &mut AgentConversationThread =
-                        thread.set_model_profile_id(Some(prev_default_id.clone()));
-                    let entry: &mut ThreadSessionIsolation = map.entry(tid).or_default();
-                    if entry.try_get_model_profile_id().is_none() {
+        let _: bool = self
+            .get_threads()
+            .update(|threads: &mut Vec<AgentConversationThread>| {
+                let Self {
+                    session_isolations, ..
+                } = self;
+                let mut map: RefMut<'_, BTreeMap<String, ThreadSessionIsolation>> =
+                    session_isolations.borrow_mut();
+                for thread in threads.iter_mut() {
+                    let tid: String = thread.get_id().clone();
+                    if tid == active_id {
+                        let _: &mut AgentConversationThread =
+                            thread.set_model_profile_id(Some(chosen_id.clone()));
+                        let entry: &mut ThreadSessionIsolation = map.entry(tid).or_default();
                         let _: &mut ThreadSessionIsolation =
-                            entry.set_model_profile_id(Some(prev_default_id.clone()));
+                            entry.set_model_profile_id(Some(chosen_id.clone()));
+                    } else if thread.try_get_model_profile_id().is_none()
+                        && !prev_default_id.is_empty()
+                    {
+                        let _: &mut AgentConversationThread =
+                            thread.set_model_profile_id(Some(prev_default_id.clone()));
+                        let entry: &mut ThreadSessionIsolation = map.entry(tid).or_default();
+                        if entry.try_get_model_profile_id().is_none() {
+                            let _: &mut ThreadSessionIsolation =
+                                entry.set_model_profile_id(Some(prev_default_id.clone()));
+                        }
                     }
                 }
-            }
-            let active_entry: &mut ThreadSessionIsolation =
-                map.entry(active_id.clone()).or_default();
-            let _: &mut ThreadSessionIsolation =
-                active_entry.set_model_profile_id(Some(chosen_id.clone()));
-        }
+                let active_entry: &mut ThreadSessionIsolation =
+                    map.entry(active_id.clone()).or_default();
+                let _: &mut ThreadSessionIsolation =
+                    active_entry.set_model_profile_id(Some(chosen_id.clone()));
+                true
+            });
         let _: &mut ModelConfigStore = store.set_active_profile_id(chosen_id);
         let _: bool = self.get_model_store().set(store);
-        let _: bool = self.get_threads().set(threads);
         self.sync_active_thread_model_signals(&active_id);
         self.update_model_status_notice(
             format!(
@@ -2390,14 +2418,19 @@ impl AgentClientState {
                 });
             let _: &mut ThreadSessionIsolation = entry.set_chat_execution_mode(next_mode.clone());
         }
-        let mut threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
-        if let Some(entry) = threads
-            .iter_mut()
-            .find(|t: &&mut AgentConversationThread| t.get_id().as_str() == thread_id)
-        {
-            let _: &mut AgentConversationThread = entry.set_chat_execution_mode(next_mode);
-            let _: bool = self.get_threads().set(threads);
-        }
+        let _: bool = self
+            .get_threads()
+            .update(|threads: &mut Vec<AgentConversationThread>| {
+                if let Some(entry) = threads
+                    .iter_mut()
+                    .find(|t: &&mut AgentConversationThread| t.get_id().as_str() == thread_id)
+                {
+                    let _: &mut AgentConversationThread =
+                        entry.set_chat_execution_mode(next_mode.clone());
+                    return true;
+                }
+                false
+            });
     }
 
     /// Persists the active chat messages, reasonings, call traces, and dynamic UI blocks back into the thread history list.
@@ -2455,91 +2488,139 @@ impl AgentClientState {
         let queued_prompts: Vec<String> = self.get_queued_user_prompts().get_untracked();
         let run_snap: Option<ThreadSidebarRuntime> = self
             .get_thread_run_states()
-            .get_untracked()
-            .get(&active_id)
-            .cloned();
-        let mut threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
-        if let Some(entry) = threads
-            .iter_mut()
-            .find(|item: &&mut AgentConversationThread| {
-                item.get_id().as_str() == active_id.as_str()
+            .try_with_ref_untracked(|map: &BTreeMap<String, ThreadSidebarRuntime>| {
+                map.get(&active_id).cloned()
             })
-        {
-            if entry.get_title().as_str() == DEFAULT_THREAD_TITLE
-                && let Some(first_user) = messages
-                    .iter()
-                    .find(|msg: &&ChatMessageData| msg.get_role() == ChatRole::User)
-            {
-                let compact: String = derive_first_user_thread_title(first_user);
-                if !compact.is_empty() {
-                    entry.set_title(compact.clone());
-                    self.sync_active_thread_title(&compact);
-                }
-            }
-            let now_ts: String = AgentRuntimeEngine::current_timestamp();
-            if entry.get_created_at().trim().is_empty() {
-                entry.set_created_at(now_ts.clone());
-            }
-            entry.set_updated_at(now_ts);
-            entry.set_messages(messages);
-            entry.set_dynamic_blocks(blocks);
-            entry.set_message_blocks(msg_blocks);
-            entry.set_message_reasonings(msg_reasonings);
-            entry.set_message_timelines(msg_timelines);
-            entry.set_call_records(call_records);
-            entry.set_task_charter(charter);
-            entry.set_coordination_metrics(coord_metrics);
-            entry.set_queued_prompts(queued_prompts);
-            if !entry.get_execution_target().is_remote() {
-                entry.set_permission_mode(Some(
-                    self.get_permission_policy().get_untracked().get_mode(),
-                ));
-            }
-            entry.set_chat_execution_mode(self.get_chat_execution_mode().get_untracked());
-            entry.set_composer_draft(self.get_composer_draft().get_untracked());
-            {
-                let Self {
-                    session_isolations, ..
-                } = self;
-                if let Ok(map) = session_isolations.try_borrow()
-                    && let Some(iso) = map.get(active_id.as_str())
-                {
-                    let iso_snap: Option<&FrozenPromptSnapshot> = iso.try_get_prompt_snapshot();
-                    let entry_snap: Option<&FrozenPromptSnapshot> = entry.try_get_prompt_snapshot();
-                    let same_snap: bool = match (iso_snap, entry_snap) {
-                        (None, None) => true,
-                        (Some(lhs), Some(rhs)) => {
-                            lhs.get_prompt_epoch() == rhs.get_prompt_epoch()
-                                && lhs.get_prefix_fingerprint() == rhs.get_prefix_fingerprint()
-                                && lhs.get_is_pending_freeze() == rhs.get_is_pending_freeze()
+            .flatten();
+        let perm_mode: PermissionMode = self.get_permission_policy().get_untracked().get_mode();
+        let exec_mode: ChatExecutionMode = self.get_chat_execution_mode().get_untracked();
+        let draft: String = self.get_composer_draft().get_untracked();
+        let cur_ws: String = self.get_workspace_path().get_untracked();
+        let mut derived_title: Option<String> = None;
+        let mut messages_opt: Option<Vec<ChatMessageData>> = Some(messages);
+        let mut blocks_opt: Option<Vec<DynamicUiBlock>> = Some(blocks);
+        let mut msg_blocks_opt: Option<BTreeMap<String, Vec<DynamicUiBlock>>> = Some(msg_blocks);
+        let mut msg_reasonings_opt: Option<BTreeMap<String, String>> = Some(msg_reasonings);
+        let mut msg_timelines_opt: Option<BTreeMap<String, Vec<ChatTimelineSegment>>> =
+            Some(msg_timelines);
+        let mut call_records_opt: Option<Vec<AgentCallRecord>> = Some(call_records);
+        let mut charter_opt: Option<TaskCharter> = Some(charter);
+        let mut coord_metrics_opt: Option<CoordinationMetrics> = Some(coord_metrics);
+        let mut queued_prompts_opt: Option<Vec<String>> = Some(queued_prompts);
+        let mut exec_mode_opt: Option<ChatExecutionMode> = Some(exec_mode);
+        let mut draft_opt: Option<String> = Some(draft);
+        let mut cur_ws_opt: Option<String> = Some(cur_ws);
+        let _: bool = self
+            .get_threads()
+            .update(|threads: &mut Vec<AgentConversationThread>| {
+                let Some(entry) = threads
+                    .iter_mut()
+                    .find(|item: &&mut AgentConversationThread| {
+                        item.get_id().as_str() == active_id.as_str()
+                    })
+                else {
+                    return false;
+                };
+                if let Some(messages_val) = messages_opt.take() {
+                    if entry.get_title().as_str() == DEFAULT_THREAD_TITLE
+                        && let Some(first_user) = messages_val
+                            .iter()
+                            .find(|msg: &&ChatMessageData| msg.get_role() == ChatRole::User)
+                    {
+                        let compact: String = derive_first_user_thread_title(first_user);
+                        if !compact.is_empty() {
+                            entry.set_title(compact.clone());
+                            derived_title = Some(compact);
                         }
-                        _ => false,
-                    };
-                    if !same_snap {
-                        entry.set_prompt_snapshot(iso_snap.cloned());
                     }
-                    let iso_model: Option<String> = iso
-                        .try_get_model_profile_id()
-                        .clone()
-                        .filter(|s: &String| !s.trim().is_empty());
-                    if entry.try_get_model_profile_id() != &iso_model {
-                        let _: &mut AgentConversationThread = entry.set_model_profile_id(iso_model);
+                    entry.set_messages(messages_val);
+                }
+                let now_ts: String = AgentRuntimeEngine::current_timestamp();
+                if entry.get_created_at().trim().is_empty() {
+                    entry.set_created_at(now_ts.clone());
+                }
+                entry.set_updated_at(now_ts);
+                if let Some(blocks_val) = blocks_opt.take() {
+                    entry.set_dynamic_blocks(blocks_val);
+                }
+                if let Some(msg_blocks_val) = msg_blocks_opt.take() {
+                    entry.set_message_blocks(msg_blocks_val);
+                }
+                if let Some(msg_reasonings_val) = msg_reasonings_opt.take() {
+                    entry.set_message_reasonings(msg_reasonings_val);
+                }
+                if let Some(msg_timelines_val) = msg_timelines_opt.take() {
+                    entry.set_message_timelines(msg_timelines_val);
+                }
+                if let Some(call_records_val) = call_records_opt.take() {
+                    entry.set_call_records(call_records_val);
+                }
+                if let Some(charter_val) = charter_opt.take() {
+                    entry.set_task_charter(charter_val);
+                }
+                if let Some(coord_metrics_val) = coord_metrics_opt.take() {
+                    entry.set_coordination_metrics(coord_metrics_val);
+                }
+                if let Some(queued_prompts_val) = queued_prompts_opt.take() {
+                    entry.set_queued_prompts(queued_prompts_val);
+                }
+                if !entry.get_execution_target().is_remote() {
+                    entry.set_permission_mode(Some(perm_mode));
+                }
+                if let Some(exec_mode_val) = exec_mode_opt.take() {
+                    entry.set_chat_execution_mode(exec_mode_val);
+                }
+                if let Some(draft_val) = draft_opt.take() {
+                    entry.set_composer_draft(draft_val);
+                }
+                {
+                    let Self {
+                        session_isolations, ..
+                    } = self;
+                    if let Ok(map) = session_isolations.try_borrow()
+                        && let Some(iso) = map.get(active_id.as_str())
+                    {
+                        let iso_snap: Option<&FrozenPromptSnapshot> = iso.try_get_prompt_snapshot();
+                        let entry_snap: Option<&FrozenPromptSnapshot> =
+                            entry.try_get_prompt_snapshot();
+                        let same_snap: bool = match (iso_snap, entry_snap) {
+                            (None, None) => true,
+                            (Some(lhs), Some(rhs)) => {
+                                lhs.get_prompt_epoch() == rhs.get_prompt_epoch()
+                                    && lhs.get_prefix_fingerprint() == rhs.get_prefix_fingerprint()
+                                    && lhs.get_is_pending_freeze() == rhs.get_is_pending_freeze()
+                            }
+                            _ => false,
+                        };
+                        if !same_snap {
+                            entry.set_prompt_snapshot(iso_snap.cloned());
+                        }
+                        let iso_model: Option<String> = iso
+                            .try_get_model_profile_id()
+                            .clone()
+                            .filter(|s: &String| !s.trim().is_empty());
+                        if entry.try_get_model_profile_id() != &iso_model {
+                            let _: &mut AgentConversationThread =
+                                entry.set_model_profile_id(iso_model);
+                        }
                     }
                 }
-            }
-            if !entry.get_execution_target().is_remote() && entry.try_get_workspace_path().is_none()
-            {
-                let cur_ws: String = self.get_workspace_path().get_untracked();
-                if !cur_ws.trim().is_empty() {
-                    entry.set_workspace_path(Some(cur_ws));
+                if !entry.get_execution_target().is_remote()
+                    && entry.try_get_workspace_path().is_none()
+                    && let Some(ws_val) = cur_ws_opt.take()
+                    && !ws_val.trim().is_empty()
+                {
+                    entry.set_workspace_path(Some(ws_val));
                 }
-            }
-            if let Some(rt) = run_snap {
-                entry.set_last_run_status(rt.get_status());
-                entry.set_last_run_duration_secs(rt.get_elapsed_secs());
-            }
+                if let Some(rt) = run_snap.as_ref() {
+                    entry.set_last_run_status(rt.get_status());
+                    entry.set_last_run_duration_secs(rt.get_elapsed_secs());
+                }
+                true
+            });
+        if let Some(compact) = derived_title {
+            self.sync_active_thread_title(&compact);
         }
-        let _: bool = self.get_threads().set(threads);
         if flush_now {
             self.persist_threads_store();
         }
@@ -2608,79 +2689,86 @@ impl AgentClientState {
             .set_workspace_path(Some(default_ws_str.clone()))
             .set_model_profile_id(default_model_override)
             .set_output_level(Some(nsd.get_default_output_level()));
-        let mut threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
-        threads.insert(0, new_thread.clone());
-        let _: bool = self.get_threads().set(threads);
-        let mut run_states: BTreeMap<String, ThreadSidebarRuntime> =
-            self.get_thread_run_states().get_untracked();
-        let _: Option<ThreadSidebarRuntime> =
-            run_states.insert(next_id.clone(), ThreadSidebarRuntime::default());
-        let _: bool = self.get_thread_run_states().set_if_changed(run_states);
-        let _: bool = self.get_active_thread_id().set_if_changed(next_id.clone());
-        self.sync_active_thread_title(DEFAULT_THREAD_TITLE);
-        let _: bool = self
-            .get_active_thread_target()
-            .set_if_changed(target.clone());
-        let _: bool = self.get_chat_messages().set(Vec::new());
-        let _: bool = self.get_dynamic_blocks().set(Vec::new());
-        let _: bool = self.get_message_blocks().set(BTreeMap::new());
-        let _: bool = self.get_message_reasonings().set(BTreeMap::new());
-        let _: bool = self.get_message_timelines().set(BTreeMap::new());
-        let _: bool = self.get_thread_call_records().set(Vec::new());
-        let _: bool = self.get_expanded_call_ids().set(BTreeSet::new());
-        let _: bool = self.get_expanded_call_group_ids().set(BTreeSet::new());
-        let _: bool = self.get_selected_topology_node_id().set_if_changed(None);
-        let _: bool = self.get_task_charter().set(TaskCharter::default());
-        let _: bool = self
-            .get_coordination_metrics()
-            .set(CoordinationMetrics::default());
-        if !self.has_any_running_thread() {
-            self.coordination_blackboard().clear();
-            self.refresh_blackboard_snapshot();
-        }
-        let _: bool = self.get_composer_streaming().set_if_changed(false);
-        let _: bool = self
-            .get_streaming_msg_author()
-            .set_if_changed(CHAT_AUTHOR_CLIENT.to_string());
-        let _: bool = self
-            .get_streaming_msg_content()
-            .set_if_changed(String::new());
-        let _: bool = self
-            .get_streaming_reasoning_content()
-            .set_if_changed(String::new());
-        let _: bool = self.get_streaming_call_records().set(Vec::new());
-        let _: bool = self.get_streaming_dynamic_blocks().set(Vec::new());
-        let _: bool = self.get_streaming_timeline().set(Vec::new());
-        let _: bool = self.get_queued_user_prompts().set(Vec::new());
-        self.restore_session_isolation(&next_id, Some(&new_thread));
-        self.refresh_active_thread_snapshots();
-        self.refresh_composer_telemetry();
-        let _: bool = self
-            .get_center_view()
-            .set_if_changed(WorkspaceCenterView::Chat);
-        let _: bool = self
-            .get_active_plugin_view_id()
-            .set_if_changed(VIEW_ID_CORE_CHAT.to_string());
-        let _: bool = self
-            .get_mobile_pane()
-            .set_if_changed(MobileWorkspacePane::Chat);
-        let _: bool = self
-            .get_mobile_nav_key()
-            .set_if_changed(MOBILE_TAB_CHAT.to_string());
-        self.close_overlay(OverlayLayer::TabletHistoryDrawer);
-        let ws_changed: bool =
-            if !target.is_remote() && self.get_engine().workspace_root() != default_ws_path {
-                self.get_engine()
-                    .set_workspace_root(default_ws_path.clone());
-                self.sync_sandbox_workspace_root(&default_ws_path);
-                let _: bool = self.get_workspace_path().set_if_changed(default_ws_str);
-                let _: bool = self.get_selected_file_path().set(None);
-                let _: bool = self.get_file_preview().set(None);
-                let _: bool = self.get_latest_diff().set(None);
-                true
-            } else {
-                false
-            };
+        let mut ws_changed: bool = false;
+        ReactiveRuntime::batch(|| {
+            let mut threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
+            threads.insert(0, new_thread.clone());
+            let _: bool = self.get_threads().set(threads);
+            let mut run_states: BTreeMap<String, ThreadSidebarRuntime> =
+                self.get_thread_run_states().get_untracked();
+            let _: Option<ThreadSidebarRuntime> =
+                run_states.insert(next_id.clone(), ThreadSidebarRuntime::default());
+            let _: bool = self.get_thread_run_states().set_if_changed(run_states);
+            let _: bool = self.get_active_thread_id().set_if_changed(next_id.clone());
+            self.sync_active_thread_title(DEFAULT_THREAD_TITLE);
+            let _: bool = self
+                .get_active_thread_target()
+                .set_if_changed(target.clone());
+            let _: bool = self.get_chat_messages().set(Vec::new());
+            let _: bool = self.get_dynamic_blocks().set(Vec::new());
+            let _: bool = self.get_message_blocks().set(BTreeMap::new());
+            let _: bool = self.get_message_reasonings().set(BTreeMap::new());
+            let _: bool = self.get_message_timelines().set(BTreeMap::new());
+            let _: bool = self.get_thread_call_records().set(Vec::new());
+            let _: bool = self.get_expanded_call_ids().set_if_changed(BTreeSet::new());
+            let _: bool = self
+                .get_expanded_call_group_ids()
+                .set_if_changed(BTreeSet::new());
+            let _: bool = self.get_selected_topology_node_id().set_if_changed(None);
+            let _: bool = self.get_task_charter().set(TaskCharter::default());
+            let _: bool = self
+                .get_coordination_metrics()
+                .set(CoordinationMetrics::default());
+            if !self.has_any_running_thread() {
+                self.coordination_blackboard().clear();
+                self.refresh_blackboard_snapshot();
+            }
+            let _: bool = self.get_composer_streaming().set_if_changed(false);
+            let _: bool = self
+                .get_streaming_msg_author()
+                .set_if_changed(CHAT_AUTHOR_CLIENT.to_string());
+            let _: bool = self
+                .get_streaming_msg_content()
+                .set_if_changed(String::new());
+            let _: bool = self
+                .get_streaming_reasoning_content()
+                .set_if_changed(String::new());
+            let _: bool = self.get_streaming_call_records().set_if_changed(Vec::new());
+            let _: bool = self
+                .get_streaming_dynamic_blocks()
+                .set_if_changed(Vec::new());
+            let _: bool = self.get_streaming_timeline().set_if_changed(Vec::new());
+            let _: bool = self.get_queued_user_prompts().set_if_changed(Vec::new());
+            self.restore_session_isolation(&next_id, Some(&new_thread));
+            self.refresh_active_thread_snapshots();
+            self.refresh_composer_telemetry();
+            let _: bool = self
+                .get_center_view()
+                .set_if_changed(WorkspaceCenterView::Chat);
+            let _: bool = self
+                .get_active_plugin_view_id()
+                .set_if_changed(VIEW_ID_CORE_CHAT.to_string());
+            let _: bool = self
+                .get_mobile_pane()
+                .set_if_changed(MobileWorkspacePane::Chat);
+            let _: bool = self
+                .get_mobile_nav_key()
+                .set_if_changed(MOBILE_TAB_CHAT.to_string());
+            self.close_overlay(OverlayLayer::TabletHistoryDrawer);
+            ws_changed =
+                if !target.is_remote() && self.get_engine().workspace_root() != default_ws_path {
+                    self.get_engine()
+                        .set_workspace_root(default_ws_path.clone());
+                    self.sync_sandbox_workspace_root(&default_ws_path);
+                    let _: bool = self.get_workspace_path().set_if_changed(default_ws_str);
+                    let _: bool = self.get_selected_file_path().set_if_changed(None);
+                    let _: bool = self.get_file_preview().set_if_changed(None);
+                    let _: bool = self.get_latest_diff().set_if_changed(None);
+                    true
+                } else {
+                    false
+                };
+        });
         if target.is_remote() || prev_target != target || ws_changed {
             self.refresh_workspace_tree_async();
         }
@@ -3190,11 +3278,16 @@ impl AgentClientState {
         self.adopt_legacy_test_llm_slot();
         let prev_active_id: String = self.get_active_thread_id().get_untracked();
         self.sync_active_thread_snapshot_inner(false);
-        let threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
-        if let Some(target) = threads
-            .iter()
-            .find(|item: &&AgentConversationThread| item.get_id().as_str() == thread_id)
-        {
+        let target_opt: Option<AgentConversationThread> = self
+            .get_threads()
+            .try_with_ref_untracked(|threads: &Vec<AgentConversationThread>| {
+                threads
+                    .iter()
+                    .find(|item: &&AgentConversationThread| item.get_id().as_str() == thread_id)
+                    .cloned()
+            })
+            .flatten();
+        if let Some(target) = target_opt {
             let target_id: String = target.get_id().clone();
             if prev_active_id != target_id {
                 let Self {
@@ -3207,84 +3300,89 @@ impl AgentClientState {
             let prev_target: ThreadExecutionTarget =
                 self.get_active_thread_target().get_untracked();
             let next_target: ThreadExecutionTarget = target.get_execution_target().clone();
-            let _: bool = self.get_new_chat_target_picker_open().set_if_changed(false);
-            self.expand_thread_ancestors(&target_id);
-            let _: bool = self
-                .get_active_thread_id()
-                .set_if_changed(target_id.clone());
-            self.sync_active_thread_title(target.get_title());
-            let _: bool = self
-                .get_active_thread_target()
-                .set_if_changed(next_target.clone());
-            let _: bool = self.get_chat_messages().set(target.get_messages().clone());
-            let _: bool = self
-                .get_dynamic_blocks()
-                .set(target.get_dynamic_blocks().clone());
-            let _: bool = self
-                .get_message_blocks()
-                .set(target.get_message_blocks().clone());
-            let _: bool = self
-                .get_message_reasonings()
-                .set(target.get_message_reasonings().clone());
-            let _: bool = self
-                .get_message_timelines()
-                .set(target.get_message_timelines().clone());
-            let _: bool = self
-                .get_thread_call_records()
-                .set(target.get_call_records().clone());
-            let _: bool = self
-                .get_task_charter()
-                .set(target.get_task_charter().clone());
-            let _: bool = self
-                .get_coordination_metrics()
-                .set(target.get_coordination_metrics().clone());
-            let _: bool = self.get_expanded_call_ids().set(BTreeSet::new());
-            let _: bool = self.get_expanded_call_group_ids().set(BTreeSet::new());
-            let _: bool = self.get_selected_topology_node_id().set_if_changed(None);
-            let persisted_queued: Vec<String> = target.get_queued_prompts().clone();
-            self.hydrate_active_thread_live_signals(&target_id);
-            if !self.is_thread_running(&target_id) && !persisted_queued.is_empty() {
-                let _: bool = self.get_queued_user_prompts().set(persisted_queued);
-            }
-            self.restore_session_isolation(&target_id, Some(target));
-            self.refresh_active_thread_snapshots();
-            self.refresh_composer_telemetry();
-            let outgoing_route: RouteEntry = self.current_route_entry();
-            self.push_route_if_changed(
-                outgoing_route,
-                VIEW_ID_CORE_CHAT,
-                MobileWorkspacePane::Chat,
-            );
-            let _: bool = self
-                .get_center_view()
-                .set_if_changed(WorkspaceCenterView::Chat);
-            let _: bool = self
-                .get_active_plugin_view_id()
-                .set_if_changed(VIEW_ID_CORE_CHAT.to_string());
-            let _: bool = self
-                .get_mobile_pane()
-                .set_if_changed(MobileWorkspacePane::Chat);
-            let _: bool = self
-                .get_mobile_nav_key()
-                .set_if_changed(MOBILE_TAB_CHAT.to_string());
-            self.close_overlay(OverlayLayer::TabletHistoryDrawer);
-            let ws_changed: bool = if !next_target.is_remote() {
-                let target_ws: PathBuf = self.resolve_thread_local_workspace(Some(target));
-                if self.get_engine().workspace_root() != target_ws {
-                    let target_ws_str: String = target_ws.to_string_lossy().into_owned();
-                    self.get_engine().set_workspace_root(target_ws.clone());
-                    self.sync_sandbox_workspace_root(&target_ws);
-                    let _: bool = self.get_workspace_path().set_if_changed(target_ws_str);
-                    let _: bool = self.get_selected_file_path().set(None);
-                    let _: bool = self.get_file_preview().set(None);
-                    let _: bool = self.get_latest_diff().set(None);
-                    true
+            let mut ws_changed: bool = false;
+            ReactiveRuntime::batch(|| {
+                let _: bool = self.get_new_chat_target_picker_open().set_if_changed(false);
+                self.expand_thread_ancestors(&target_id);
+                let _: bool = self
+                    .get_active_thread_id()
+                    .set_if_changed(target_id.clone());
+                self.sync_active_thread_title(target.get_title());
+                let _: bool = self
+                    .get_active_thread_target()
+                    .set_if_changed(next_target.clone());
+                let _: bool = self.get_chat_messages().set(target.get_messages().clone());
+                let _: bool = self
+                    .get_dynamic_blocks()
+                    .set(target.get_dynamic_blocks().clone());
+                let _: bool = self
+                    .get_message_blocks()
+                    .set(target.get_message_blocks().clone());
+                let _: bool = self
+                    .get_message_reasonings()
+                    .set(target.get_message_reasonings().clone());
+                let _: bool = self
+                    .get_message_timelines()
+                    .set(target.get_message_timelines().clone());
+                let _: bool = self
+                    .get_thread_call_records()
+                    .set(target.get_call_records().clone());
+                let _: bool = self
+                    .get_task_charter()
+                    .set(target.get_task_charter().clone());
+                let _: bool = self
+                    .get_coordination_metrics()
+                    .set(target.get_coordination_metrics().clone());
+                let _: bool = self.get_expanded_call_ids().set_if_changed(BTreeSet::new());
+                let _: bool = self
+                    .get_expanded_call_group_ids()
+                    .set_if_changed(BTreeSet::new());
+                let _: bool = self.get_selected_topology_node_id().set_if_changed(None);
+                let persisted_queued: Vec<String> = target.get_queued_prompts().clone();
+                self.hydrate_active_thread_live_signals(&target_id);
+                if !self.is_thread_running(&target_id) && !persisted_queued.is_empty() {
+                    let _: bool = self.get_queued_user_prompts().set(persisted_queued);
+                }
+                self.restore_session_isolation(&target_id, Some(&target));
+                self.refresh_active_thread_snapshots();
+                self.refresh_composer_telemetry();
+                let outgoing_route: RouteEntry = self.current_route_entry();
+                self.push_route_if_changed(
+                    outgoing_route,
+                    VIEW_ID_CORE_CHAT,
+                    MobileWorkspacePane::Chat,
+                );
+                let _: bool = self
+                    .get_center_view()
+                    .set_if_changed(WorkspaceCenterView::Chat);
+                let _: bool = self
+                    .get_active_plugin_view_id()
+                    .set_if_changed(VIEW_ID_CORE_CHAT.to_string());
+                let _: bool = self
+                    .get_mobile_pane()
+                    .set_if_changed(MobileWorkspacePane::Chat);
+                let _: bool = self
+                    .get_mobile_nav_key()
+                    .set_if_changed(MOBILE_TAB_CHAT.to_string());
+                self.close_overlay(OverlayLayer::TabletHistoryDrawer);
+                ws_changed = if !next_target.is_remote() {
+                    let target_ws: PathBuf = self.resolve_thread_local_workspace(Some(&target));
+                    if self.get_engine().workspace_root() != target_ws {
+                        let target_ws_str: String = target_ws.to_string_lossy().into_owned();
+                        self.get_engine().set_workspace_root(target_ws.clone());
+                        self.sync_sandbox_workspace_root(&target_ws);
+                        let _: bool = self.get_workspace_path().set_if_changed(target_ws_str);
+                        let _: bool = self.get_selected_file_path().set_if_changed(None);
+                        let _: bool = self.get_file_preview().set_if_changed(None);
+                        let _: bool = self.get_latest_diff().set_if_changed(None);
+                        true
+                    } else {
+                        false
+                    }
                 } else {
                     false
-                }
-            } else {
-                false
-            };
+                };
+            });
             if prev_target != next_target || ws_changed {
                 self.refresh_workspace_tree_async();
             }
@@ -3313,15 +3411,24 @@ impl AgentClientState {
         if clean_title.is_empty() {
             return false;
         }
-        let mut threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
-        let Some(entry) = threads
-            .iter_mut()
-            .find(|item: &&mut AgentConversationThread| item.get_id().as_str() == thread_id)
-        else {
+        let found: bool =
+            self.get_threads()
+                .update(|threads: &mut Vec<AgentConversationThread>| {
+                    let Some(entry) =
+                        threads
+                            .iter_mut()
+                            .find(|item: &&mut AgentConversationThread| {
+                                item.get_id().as_str() == thread_id
+                            })
+                    else {
+                        return false;
+                    };
+                    let _: &mut AgentConversationThread = entry.set_title(clean_title.clone());
+                    true
+                });
+        if !found {
             return false;
-        };
-        let _: &mut AgentConversationThread = entry.set_title(clean_title.clone());
-        let _: bool = self.get_threads().set(threads);
+        }
         if self.get_active_thread_id().get_untracked().as_str() == thread_id {
             self.sync_active_thread_title(&clean_title);
         }
@@ -3335,17 +3442,21 @@ impl AgentClientState {
     ///
     /// - `&str` - Conversation thread identifier to pre-select upon entering multi-select mode.
     pub fn enter_history_multi_select(&self, initial_thread_id: &str) {
-        let threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
         let was_active: bool = self.get_history_multi_select().get_untracked();
         let mut selected: BTreeSet<String> = if was_active {
             self.get_history_selected_ids().get_untracked()
         } else {
             BTreeSet::new()
         };
-        if threads
-            .iter()
-            .any(|item: &AgentConversationThread| item.get_id().as_str() == initial_thread_id)
-        {
+        let exists: bool = self
+            .get_threads()
+            .try_with_ref_untracked(|threads: &Vec<AgentConversationThread>| {
+                threads.iter().any(|item: &AgentConversationThread| {
+                    item.get_id().as_str() == initial_thread_id
+                })
+            })
+            .unwrap_or(false);
+        if exists {
             let _: bool = selected.insert(initial_thread_id.to_string());
         }
         let _: bool = self.get_history_selected_ids().set_if_changed(selected);
@@ -3370,11 +3481,15 @@ impl AgentClientState {
         if selected.contains(thread_id) {
             let _: bool = selected.remove(thread_id);
         } else {
-            let threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
-            if threads
-                .iter()
-                .any(|item: &AgentConversationThread| item.get_id().as_str() == thread_id)
-            {
+            let exists: bool = self
+                .get_threads()
+                .try_with_ref_untracked(|threads: &Vec<AgentConversationThread>| {
+                    threads
+                        .iter()
+                        .any(|item: &AgentConversationThread| item.get_id().as_str() == thread_id)
+                })
+                .unwrap_or(false);
+            if exists {
                 let _: bool = selected.insert(thread_id.to_string());
             }
         }
@@ -3383,11 +3498,15 @@ impl AgentClientState {
 
     /// Toggles selecting all visible conversation threads or clearing the entire selection when all threads are already selected.
     pub fn toggle_history_select_all(&self) {
-        let threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
-        let all_ids: BTreeSet<String> = threads
-            .iter()
-            .map(|item: &AgentConversationThread| item.get_id().clone())
-            .collect();
+        let all_ids: BTreeSet<String> = self
+            .get_threads()
+            .try_with_ref_untracked(|threads: &Vec<AgentConversationThread>| {
+                threads
+                    .iter()
+                    .map(|item: &AgentConversationThread| item.get_id().clone())
+                    .collect()
+            })
+            .unwrap_or_default();
         let current: BTreeSet<String> = self.get_history_selected_ids().get_untracked();
         let all_selected: bool =
             !all_ids.is_empty() && all_ids.iter().all(|id: &String| current.contains(id));
@@ -3429,27 +3548,34 @@ impl AgentClientState {
         if trimmed.is_empty() {
             return;
         }
-        let threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
         let mut expanded: BTreeSet<String> = self.get_expanded_thread_subtrees().get_untracked();
         let mut changed: bool = false;
-        let mut cursor: String = trimmed.to_string();
-        let mut visited: BTreeSet<String> = BTreeSet::new();
-        while visited.insert(cursor.clone()) {
-            let parent_opt: Option<String> = threads
-                .iter()
-                .find(|t: &&AgentConversationThread| t.get_id().as_str() == cursor.as_str())
-                .and_then(|t: &AgentConversationThread| t.try_get_parent_thread_id().clone());
-            let Some(pid) = parent_opt else {
-                break;
-            };
-            if pid.trim().is_empty() || pid == cursor {
-                break;
-            }
-            if expanded.insert(pid.clone()) {
-                changed = true;
-            }
-            cursor = pid;
-        }
+        let _: Option<()> =
+            self.get_threads()
+                .try_with_ref_untracked(|threads: &Vec<AgentConversationThread>| {
+                    let mut cursor: String = trimmed.to_string();
+                    let mut visited: BTreeSet<String> = BTreeSet::new();
+                    while visited.insert(cursor.clone()) {
+                        let parent_opt: Option<String> = threads
+                            .iter()
+                            .find(|t: &&AgentConversationThread| {
+                                t.get_id().as_str() == cursor.as_str()
+                            })
+                            .and_then(|t: &AgentConversationThread| {
+                                t.try_get_parent_thread_id().clone()
+                            });
+                        let Some(pid) = parent_opt else {
+                            break;
+                        };
+                        if pid.trim().is_empty() || pid == cursor {
+                            break;
+                        }
+                        if expanded.insert(pid.clone()) {
+                            changed = true;
+                        }
+                        cursor = pid;
+                    }
+                });
         if changed {
             let _: bool = self.get_expanded_thread_subtrees().set(expanded);
         }
@@ -3473,24 +3599,29 @@ impl AgentClientState {
         if agent_id.is_empty() {
             return;
         }
-        let threads_snap: Vec<AgentConversationThread> = self.get_threads().get_untracked();
-        let resolved_parent_id: String = ev
-            .try_get_parent_agent_id()
-            .and_then(|parent_aid: &str| {
-                threads_snap
+        let (resolved_parent_id, existing_child_id): (String, Option<String>) = self
+            .get_threads()
+            .try_with_ref_untracked(|threads_snap: &Vec<AgentConversationThread>| {
+                let parent_id: String = ev
+                    .try_get_parent_agent_id()
+                    .and_then(|parent_aid: &str| {
+                        threads_snap
+                            .iter()
+                            .find(|t: &&AgentConversationThread| {
+                                t.try_get_subagent_task_id().as_deref() == Some(parent_aid)
+                            })
+                            .map(|t: &AgentConversationThread| t.get_id().clone())
+                    })
+                    .unwrap_or_else(|| root_thread_id.to_string());
+                let child_id: Option<String> = threads_snap
                     .iter()
                     .find(|t: &&AgentConversationThread| {
-                        t.try_get_subagent_task_id().as_deref() == Some(parent_aid)
+                        t.try_get_subagent_task_id().as_deref() == Some(agent_id)
                     })
-                    .map(|t: &AgentConversationThread| t.get_id().clone())
+                    .map(|t: &AgentConversationThread| t.get_id().clone());
+                (parent_id, child_id)
             })
-            .unwrap_or_else(|| root_thread_id.to_string());
-        let existing_child_id: Option<String> = threads_snap
-            .iter()
-            .find(|t: &&AgentConversationThread| {
-                t.try_get_subagent_task_id().as_deref() == Some(agent_id)
-            })
-            .map(|t: &AgentConversationThread| t.get_id().clone());
+            .unwrap_or_else(|| (root_thread_id.to_string(), None));
         let child_tid: String = existing_child_id.unwrap_or_else(|| {
             self.create_child_subagent_thread(
                 &resolved_parent_id,
@@ -3525,16 +3656,21 @@ impl AgentClientState {
             &child_tid,
             ThreadSidebarRuntime::new(final_status, elapsed_secs, 0, String::new()),
         );
-        let mut threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
-        if let Some(child_entry) = threads
-            .iter_mut()
-            .find(|t: &&mut AgentConversationThread| t.get_id().as_str() == child_tid.as_str())
-        {
-            let _: &mut AgentConversationThread = child_entry
-                .set_last_run_status(final_status)
-                .set_last_run_duration_secs(elapsed_secs);
-        }
-        let _: bool = self.get_threads().set(threads);
+        let _: bool = self
+            .get_threads()
+            .update(|threads: &mut Vec<AgentConversationThread>| {
+                if let Some(child_entry) =
+                    threads.iter_mut().find(|t: &&mut AgentConversationThread| {
+                        t.get_id().as_str() == child_tid.as_str()
+                    })
+                {
+                    let _: &mut AgentConversationThread = child_entry
+                        .set_last_run_status(final_status)
+                        .set_last_run_duration_secs(elapsed_secs);
+                    return true;
+                }
+                false
+            });
         self.bump_subagent_tasks_rev();
         self.persist_threads_store_debounced();
     }
@@ -6213,16 +6349,21 @@ impl AgentClientState {
         );
         self.clear_pending_tool_resume_for_thread(&active_id);
         let _: bool = self.get_queued_user_prompts().set(Vec::new());
-        let mut threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
-        if let Some(entry) = threads
-            .iter_mut()
-            .find(|item: &&mut AgentConversationThread| {
-                item.get_id().as_str() == active_id.as_str()
-            })
-        {
-            entry.get_mut_queued_prompts().clear();
-        }
-        let _: bool = self.get_threads().set(threads);
+        let _: bool = self
+            .get_threads()
+            .update(|threads: &mut Vec<AgentConversationThread>| {
+                if let Some(entry) =
+                    threads
+                        .iter_mut()
+                        .find(|item: &&mut AgentConversationThread| {
+                            item.get_id().as_str() == active_id.as_str()
+                        })
+                {
+                    entry.get_mut_queued_prompts().clear();
+                    return true;
+                }
+                false
+            });
         match self.get_chat_execution_mode().get_untracked() {
             ChatExecutionMode::Swarm { .. } => {
                 self.swarm_board_engine().stop_swarm();
@@ -6316,47 +6457,7 @@ impl AgentClientState {
     pub fn poll_pending_llm_turn(&self) -> bool {
         #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
         {
-            let mut changed: bool = false;
-            let now_ms: u64 = current_epoch_ms();
-            let updates: Vec<(String, u64, String)> = {
-                let Self {
-                    web_active_thread_runs,
-                    ..
-                } = self;
-                web_active_thread_runs
-                    .borrow()
-                    .iter()
-                    .map(|(tid, run): (&String, &WebActiveThreadRun)| {
-                        (
-                            tid.clone(),
-                            now_ms.saturating_sub(run.get_started_at_ms()) / 1000,
-                            run.get_active_tool_hint().clone(),
-                        )
-                    })
-                    .collect()
-            };
-            if !updates.is_empty() {
-                let current_map: BTreeMap<String, ThreadSidebarRuntime> =
-                    self.get_thread_run_states().get_untracked();
-                for (tid, elapsed_secs, hint) in updates.into_iter() {
-                    let prev_elapsed: u64 = current_map
-                        .get(&tid)
-                        .map(|r: &ThreadSidebarRuntime| r.get_elapsed_secs())
-                        .unwrap_or(u64::MAX);
-                    if prev_elapsed != elapsed_secs {
-                        self.set_thread_run_state(
-                            &tid,
-                            ThreadSidebarRuntime::new(
-                                ThreadRunStatus::Running,
-                                elapsed_secs,
-                                0,
-                                hint,
-                            ),
-                        );
-                        changed = true;
-                    }
-                }
-            }
+            let mut changed: bool = self.flush_pending_web_stream_events();
             if self.poll_chat_loop_mode() {
                 changed = true;
             }
@@ -8754,11 +8855,16 @@ impl AgentClientState {
                 .unwrap_or_default();
         }
         self.get_threads()
-            .get_untracked()
-            .iter()
-            .find(|item: &&AgentConversationThread| item.get_id().as_str() == thread_id)
-            .and_then(|item: &AgentConversationThread| item.get_message_blocks().get(message_id))
-            .cloned()
+            .try_with_ref_untracked(|threads: &Vec<AgentConversationThread>| {
+                threads
+                    .iter()
+                    .find(|item: &&AgentConversationThread| item.get_id().as_str() == thread_id)
+                    .and_then(|item: &AgentConversationThread| {
+                        item.get_message_blocks().get(message_id)
+                    })
+                    .cloned()
+                    .unwrap_or_default()
+            })
             .unwrap_or_default()
     }
 
@@ -8784,16 +8890,22 @@ impl AgentClientState {
             self.sync_active_thread_snapshot();
             return;
         }
-        let mut threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
-        if let Some(entry) = threads
-            .iter_mut()
-            .find(|item: &&mut AgentConversationThread| item.get_id().as_str() == thread_id)
-        {
-            let _: Option<Vec<ChatTimelineSegment>> = entry
-                .get_mut_message_timelines()
-                .insert(message_id.to_string(), timeline);
-        }
-        let _: bool = self.get_threads().set(threads);
+        let mut timeline_opt: Option<Vec<ChatTimelineSegment>> = Some(timeline);
+        let _: bool = self
+            .get_threads()
+            .update(|threads: &mut Vec<AgentConversationThread>| {
+                if let Some(entry) = threads
+                    .iter_mut()
+                    .find(|item: &&mut AgentConversationThread| item.get_id().as_str() == thread_id)
+                    && let Some(tl) = timeline_opt.take()
+                {
+                    let _: Option<Vec<ChatTimelineSegment>> = entry
+                        .get_mut_message_timelines()
+                        .insert(message_id.to_string(), tl);
+                    return true;
+                }
+                false
+            });
         self.persist_threads_store();
     }
 
@@ -8858,33 +8970,36 @@ impl AgentClientState {
         let _: bool = self.get_message_blocks().set(per_msg);
         let _: bool = self.get_message_timelines().set(per_timelines);
         if owner_thread_id != active_id.as_str() {
-            let mut threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
-            if let Some(entry) = threads
-                .iter_mut()
-                .find(|t: &&mut AgentConversationThread| t.get_id().as_str() == owner_thread_id)
-            {
-                entry
-                    .get_mut_dynamic_blocks()
-                    .retain(|b: &DynamicUiBlock| match b {
-                        DynamicUiBlock::ApprovalGate {
-                            approval_id: bid, ..
-                        } => bid.as_str() != approval_id,
-                        _ => true,
+            let _: bool =
+                self.get_threads()
+                    .update(|threads: &mut Vec<AgentConversationThread>| {
+                        let Some(entry) =
+                            threads.iter_mut().find(|t: &&mut AgentConversationThread| {
+                                t.get_id().as_str() == owner_thread_id
+                            })
+                        else {
+                            return false;
+                        };
+                        entry
+                            .get_mut_dynamic_blocks()
+                            .retain(|b: &DynamicUiBlock| match b {
+                                DynamicUiBlock::ApprovalGate {
+                                    approval_id: bid, ..
+                                } => bid.as_str() != approval_id,
+                                _ => true,
+                            });
+                        let AgentConversationThread {
+                            message_blocks,
+                            message_timelines,
+                            ..
+                        } = entry;
+                        prune_approval_gates_from_blocks_and_timelines(
+                            approval_id,
+                            message_blocks,
+                            message_timelines,
+                        );
+                        true
                     });
-                let mut bg_blocks: BTreeMap<String, Vec<DynamicUiBlock>> =
-                    entry.get_message_blocks().clone();
-                let mut bg_timelines: BTreeMap<String, Vec<ChatTimelineSegment>> =
-                    entry.get_message_timelines().clone();
-                prune_approval_gates_from_blocks_and_timelines(
-                    approval_id,
-                    &mut bg_blocks,
-                    &mut bg_timelines,
-                );
-                let _: &mut AgentConversationThread = entry
-                    .set_message_blocks(bg_blocks)
-                    .set_message_timelines(bg_timelines);
-            }
-            let _: bool = self.get_threads().set(threads);
         }
     }
 
@@ -9312,16 +9427,22 @@ impl AgentClientState {
             let _: bool = self.get_thread_call_records().set(records);
             return true;
         }
-        let mut threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
-        if let Some(entry) = threads
-            .iter_mut()
-            .find(|item: &&mut AgentConversationThread| item.get_id().as_str() == thread_id)
-        {
-            for (_, record) in call_events.into_iter() {
-                upsert_call_record_in_vec(entry.get_mut_call_records(), record);
-            }
-        }
-        let _: bool = self.get_threads().set(threads);
+        let mut call_events_opt: Option<Vec<(bool, AgentCallRecord)>> = Some(call_events);
+        let _: bool = self
+            .get_threads()
+            .update(|threads: &mut Vec<AgentConversationThread>| {
+                if let Some(entry) = threads
+                    .iter_mut()
+                    .find(|item: &&mut AgentConversationThread| item.get_id().as_str() == thread_id)
+                    && let Some(events) = call_events_opt.take()
+                {
+                    for (_, record) in events.into_iter() {
+                        upsert_call_record_in_vec(entry.get_mut_call_records(), record);
+                    }
+                    return true;
+                }
+                false
+            });
         false
     }
 
@@ -9369,24 +9490,30 @@ impl AgentClientState {
             self.bind_turn_call_records_to_message(message_id, final_records);
             return;
         }
-        let mut threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
-        if let Some(entry) = threads
-            .iter_mut()
-            .find(|item: &&mut AgentConversationThread| item.get_id().as_str() == thread_id)
-        {
-            let records: &mut Vec<AgentCallRecord> = entry.get_mut_call_records();
-            for fin in final_records.iter() {
-                let mut bound: AgentCallRecord = fin.clone();
-                let _: &mut AgentCallRecord = bound.set_message_id(message_id.to_string());
-                upsert_call_record_in_vec(records, bound);
-            }
-            for rec in records.iter_mut() {
-                if rec.get_message_id().is_empty() {
-                    let _: &mut AgentCallRecord = rec.set_message_id(message_id.to_string());
+        let _: bool = self
+            .get_threads()
+            .update(|threads: &mut Vec<AgentConversationThread>| {
+                let Some(entry) = threads
+                    .iter_mut()
+                    .find(|item: &&mut AgentConversationThread| {
+                        item.get_id().as_str() == thread_id
+                    })
+                else {
+                    return false;
+                };
+                let records: &mut Vec<AgentCallRecord> = entry.get_mut_call_records();
+                for fin in final_records.iter() {
+                    let mut bound: AgentCallRecord = fin.clone();
+                    let _: &mut AgentCallRecord = bound.set_message_id(message_id.to_string());
+                    upsert_call_record_in_vec(records, bound);
                 }
-            }
-        }
-        let _: bool = self.get_threads().set(threads);
+                for rec in records.iter_mut() {
+                    if rec.get_message_id().is_empty() {
+                        let _: &mut AgentCallRecord = rec.set_message_id(message_id.to_string());
+                    }
+                }
+                true
+            });
         self.persist_threads_store();
     }
 
@@ -14571,6 +14698,7 @@ impl AgentClientState {
                 voice_call_bound: voice_call_live,
                 remote_peer: None,
                 last_checkpoint_convo: Vec::new(),
+                pending_events: Vec::new(),
             };
             {
                 let Self {
@@ -14902,6 +15030,7 @@ impl AgentClientState {
                 voice_call_bound: voice_call_live,
                 remote_peer: Some(peer.clone()),
                 last_checkpoint_convo: Vec::new(),
+                pending_events: Vec::new(),
             };
             {
                 let Self {
@@ -15032,7 +15161,7 @@ impl AgentClientState {
         self.apply_web_stream_event(thread_id, generation, ev);
     }
 
-    /// Applies one incremental [`LlmStreamEvent`] emitted by a WebAssembly direct LLM or remote-PC stream onto `web_active_thread_runs` and reactive UI signals.
+    /// Buffers one incremental [`LlmStreamEvent`] emitted by a WebAssembly direct LLM or remote-PC stream onto `web_active_thread_runs` for single-batch `requestAnimationFrame` coalescing.
     ///
     /// # Arguments
     ///
@@ -15046,16 +15175,10 @@ impl AgentClientState {
         generation: u64,
         event: LlmStreamEvent,
     ) {
-        let mut delta_changed: bool = false;
-        let mut reasoning_changed: bool = false;
-        let mut call_event: Option<(bool, AgentCallRecord)> = None;
-        let mut tool_notice: Option<String> = None;
-        let mut charter_update: Option<TaskCharter> = None;
-        let mut metrics_update: Option<CoordinationMetrics> = None;
-        let mut mounted_block: Option<DynamicUiBlock> = None;
-        let mut prompt_snapshot_update: Option<Box<FrozenPromptSnapshot>> = None;
-        let mut subagent_event: Option<(bool, SubagentLifecycleEvent)> = None;
-        let snap: Option<WebStreamTickSnapshot> = {
+        if matches!(event, LlmStreamEvent::Completed(_)) {
+            return;
+        }
+        let queued: bool = {
             let Self {
                 web_active_thread_runs,
                 ..
@@ -15068,159 +15191,355 @@ impl AgentClientState {
             if run.get_generation() != generation {
                 return;
             }
-            match event {
-                LlmStreamEvent::Delta(chunk) => {
-                    run.get_mut_streaming_text().push_str(&chunk);
-                    push_timeline_text_delta(run.get_mut_live_timeline(), &chunk);
-                    let _: &mut WebActiveThreadRun = run.set_active_tool_hint(
-                        t(
-                            self.active_locale_untracked(),
-                            I18N_KEY_STATE_RUN_HINT_STREAMING,
-                        )
-                        .to_string(),
-                    );
-                    delta_changed = true;
+            let pending: &mut Vec<LlmStreamEvent> = run.get_mut_pending_events();
+            match (pending.last_mut(), event) {
+                (Some(LlmStreamEvent::Delta(buf)), LlmStreamEvent::Delta(chunk)) => {
+                    buf.push_str(&chunk);
                 }
-                LlmStreamEvent::ReasoningDelta(chunk) => {
-                    run.get_mut_streaming_reasoning().push_str(&chunk);
-                    push_timeline_reasoning_delta(run.get_mut_live_timeline(), &chunk);
-                    if run.get_streaming_text().is_empty() {
-                        let _: &mut WebActiveThreadRun = run.set_active_tool_hint(
-                            t(
-                                self.active_locale_untracked(),
-                                I18N_KEY_STATE_RUN_HINT_THINKING,
-                            )
-                            .to_string(),
+                (
+                    Some(LlmStreamEvent::ReasoningDelta(buf)),
+                    LlmStreamEvent::ReasoningDelta(chunk),
+                ) => {
+                    buf.push_str(&chunk);
+                }
+                (_, ev) => pending.push(ev),
+            }
+            true
+        };
+        if queued {
+            Context::notify_frame_needed();
+        }
+    }
+
+    /// Drains all buffered WebAssembly streaming events across active thread runs and applies coalesced reactive UI updates in one batched frame pass.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when any buffered stream event or elapsed timer updated reactive state.
+    #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+    fn flush_pending_web_stream_events(&self) -> bool {
+        let now_ms: u64 = current_epoch_ms();
+        let streaming_hint: &str = t(
+            self.active_locale_untracked(),
+            I18N_KEY_STATE_RUN_HINT_STREAMING,
+        );
+        let thinking_hint: &str = t(
+            self.active_locale_untracked(),
+            I18N_KEY_STATE_RUN_HINT_THINKING,
+        );
+        let mut live_ticks: Vec<LiveThreadTick> = Vec::new();
+        {
+            let Self {
+                web_active_thread_runs,
+                ..
+            } = self;
+            let mut map: RefMut<'_, BTreeMap<String, WebActiveThreadRun>> =
+                web_active_thread_runs.borrow_mut();
+            for (tid, run) in map.iter_mut() {
+                let drained: Vec<LlmStreamEvent> = take(run.get_mut_pending_events());
+                let mut delta_chunk: String = String::new();
+                let mut reasoning_chunk: String = String::new();
+                let mut tool_notice: Option<String> = None;
+                let mut call_events: Vec<(bool, AgentCallRecord)> = Vec::new();
+                let mut live_charter_update: Option<TaskCharter> = None;
+                let mut live_metrics_update: Option<CoordinationMetrics> = None;
+                let mut live_prompt_snapshot: Option<Box<FrozenPromptSnapshot>> = None;
+                let mut newly_mounted_blocks: Vec<DynamicUiBlock> = Vec::new();
+                let mut subagent_events: Vec<(bool, SubagentLifecycleEvent)> = Vec::new();
+                for event in drained.into_iter() {
+                    match event {
+                        LlmStreamEvent::Delta(chunk) => {
+                            run.get_mut_streaming_text().push_str(&chunk);
+                            push_timeline_text_delta(run.get_mut_live_timeline(), &chunk);
+                            if delta_chunk.is_empty() {
+                                delta_chunk = chunk;
+                            } else {
+                                delta_chunk.push_str(&chunk);
+                            }
+                            if run.get_active_tool_hint().as_str() != streaming_hint {
+                                let _: &mut WebActiveThreadRun =
+                                    run.set_active_tool_hint(streaming_hint.to_string());
+                            }
+                        }
+                        LlmStreamEvent::ReasoningDelta(chunk) => {
+                            reasoning_chunk.push_str(&chunk);
+                            run.get_mut_streaming_reasoning().push_str(&chunk);
+                            push_timeline_reasoning_delta(run.get_mut_live_timeline(), &chunk);
+                            if run.get_streaming_text().is_empty()
+                                && run.get_active_tool_hint().as_str() != thinking_hint
+                            {
+                                let _: &mut WebActiveThreadRun =
+                                    run.set_active_tool_hint(thinking_hint.to_string());
+                            }
+                        }
+                        LlmStreamEvent::ToolStarted(tool_name) => {
+                            let _: &mut WebActiveThreadRun =
+                                run.set_active_tool_hint(tool_name.clone());
+                            tool_notice = Some(tool_name);
+                        }
+                        LlmStreamEvent::CallStarted(record) => {
+                            let target_label: String = record.display_target();
+                            let _: &mut WebActiveThreadRun =
+                                run.set_active_tool_hint(target_label.clone());
+                            tool_notice = Some(target_label);
+                            push_timeline_call(run.get_mut_live_timeline(), record.get_id());
+                            upsert_call_record_in_vec(
+                                run.get_mut_live_call_records(),
+                                record.clone(),
+                            );
+                            call_events.push((false, record));
+                        }
+                        LlmStreamEvent::CallFinished(record) => {
+                            push_timeline_call(run.get_mut_live_timeline(), record.get_id());
+                            upsert_call_record_in_vec(
+                                run.get_mut_live_call_records(),
+                                record.clone(),
+                            );
+                            call_events.push((true, record));
+                        }
+                        LlmStreamEvent::CharterUpdated(updated) => {
+                            live_charter_update = Some(updated);
+                        }
+                        LlmStreamEvent::MetricsUpdated(updated) => {
+                            live_metrics_update = Some(updated);
+                        }
+                        LlmStreamEvent::DynamicUiMounted(block) => {
+                            let blk_idx: usize = run.get_streaming_dynamic_blocks().len();
+                            run.get_mut_streaming_dynamic_blocks().push(block.clone());
+                            push_timeline_dynamic_block(run.get_mut_live_timeline(), blk_idx);
+                            newly_mounted_blocks.push(block);
+                        }
+                        LlmStreamEvent::PromptEpochRefreshed(snapshot) => {
+                            live_prompt_snapshot = Some(snapshot);
+                        }
+                        LlmStreamEvent::TurnCheckpoint(cp_convo) => {
+                            let _: &mut WebActiveThreadRun =
+                                run.set_last_checkpoint_convo(cp_convo);
+                        }
+                        LlmStreamEvent::SubagentStarted(sub_ev) => {
+                            subagent_events.push((false, sub_ev));
+                        }
+                        LlmStreamEvent::SubagentFinished(sub_ev) => {
+                            subagent_events.push((true, sub_ev));
+                        }
+                        LlmStreamEvent::Completed(_) => {}
+                    }
+                }
+                let elapsed_secs: u64 = now_ms.saturating_sub(run.get_started_at_ms()) / 1000;
+                let has_delta: bool = !delta_chunk.is_empty();
+                let has_reasoning: bool = !reasoning_chunk.is_empty();
+                let has_calls: bool = !call_events.is_empty();
+                let has_blocks: bool = !newly_mounted_blocks.is_empty();
+                let has_subagents: bool = !subagent_events.is_empty();
+                let timeline_changed: bool =
+                    (has_delta || has_reasoning) || (has_calls || has_blocks);
+                let had_events: bool = timeline_changed
+                    || has_subagents
+                    || live_charter_update.is_some()
+                    || live_metrics_update.is_some()
+                    || live_prompt_snapshot.is_some()
+                    || tool_notice.is_some();
+                let runtime_changed: bool = self
+                    .get_thread_run_states()
+                    .try_with_ref_untracked(|states: &BTreeMap<String, ThreadSidebarRuntime>| {
+                        states
+                            .get(tid.as_str())
+                            .is_none_or(|cur: &ThreadSidebarRuntime| {
+                                cur.get_status() != ThreadRunStatus::Running
+                                    || cur.get_elapsed_secs() != elapsed_secs
+                                    || cur.get_pending_approval_count() != 0
+                                    || cur.get_active_tool_hint()
+                                        != run.get_active_tool_hint().as_str()
+                            })
+                    })
+                    .unwrap_or(true);
+                if !had_events && !runtime_changed {
+                    continue;
+                }
+                let is_foreground: bool = self
+                    .get_active_thread_id()
+                    .try_with_ref_untracked(|aid: &String| aid.as_str() == tid.as_str())
+                    .unwrap_or(false);
+                let live_calls_snap: Vec<AgentCallRecord> = if is_foreground && has_calls {
+                    run.get_live_call_records().clone()
+                } else {
+                    Vec::new()
+                };
+                let streaming_dynamic_blocks_snap: Vec<DynamicUiBlock> =
+                    if is_foreground && has_blocks {
+                        run.get_streaming_dynamic_blocks().clone()
+                    } else {
+                        Vec::new()
+                    };
+                let needs_full_timeline_snap: bool =
+                    (has_calls || has_blocks) || (has_delta && has_reasoning);
+                let live_timeline_snap: Option<Vec<ChatTimelineSegment>> =
+                    if is_foreground && timeline_changed && needs_full_timeline_snap {
+                        Some(run.get_live_timeline().clone())
+                    } else {
+                        None
+                    };
+                let active_tool_hint: Option<String> = if runtime_changed {
+                    Some(run.get_active_tool_hint().clone())
+                } else {
+                    None
+                };
+                live_ticks.push(LiveThreadTick {
+                    thread_id: tid.clone(),
+                    delta_chunk,
+                    reasoning_chunk,
+                    tool_notice,
+                    call_events,
+                    live_charter_update,
+                    live_metrics_update,
+                    newly_mounted_blocks,
+                    live_calls_snap,
+                    streaming_dynamic_blocks_snap,
+                    live_timeline_snap,
+                    active_tool_hint,
+                    elapsed_secs,
+                    voice_call_bound: run.get_voice_call_bound(),
+                    live_prompt_snapshot,
+                    subagent_events,
+                });
+            }
+        }
+        if live_ticks.is_empty() {
+            return false;
+        }
+        ReactiveRuntime::batch(|| {
+            for tick in live_ticks.into_iter() {
+                let LiveThreadTick {
+                    thread_id,
+                    delta_chunk,
+                    reasoning_chunk,
+                    tool_notice,
+                    call_events,
+                    live_charter_update,
+                    live_metrics_update,
+                    newly_mounted_blocks,
+                    live_calls_snap,
+                    streaming_dynamic_blocks_snap,
+                    live_timeline_snap,
+                    active_tool_hint,
+                    elapsed_secs,
+                    voice_call_bound,
+                    live_prompt_snapshot,
+                    subagent_events,
+                } = tick;
+                for (sub_finished, sub_ev) in subagent_events.iter() {
+                    self.handle_subagent_lifecycle_event(&thread_id, *sub_finished, sub_ev);
+                }
+                if voice_call_bound
+                    && !delta_chunk.is_empty()
+                    && let Some(ctrl) = self.voice_call_controller_for_thread(&thread_id)
+                {
+                    let _: Vec<String> = ctrl.push_llm_delta(&delta_chunk);
+                    self.sync_voice_call_snapshot();
+                }
+                if let Some(prompt_snap) = live_prompt_snapshot {
+                    self.commit_thread_prompt_snapshot(&thread_id, Some(*prompt_snap), false);
+                    self.recompute_pending_prompt_refresh_for_all_threads();
+                }
+                if let Some(hint) = active_tool_hint {
+                    self.set_thread_run_state(
+                        &thread_id,
+                        ThreadSidebarRuntime::new(ThreadRunStatus::Running, elapsed_secs, 0, hint),
+                    );
+                }
+                let has_call_events: bool = !call_events.is_empty();
+                for (_, rec) in call_events.into_iter() {
+                    self.upsert_call_record_for_thread(&thread_id, rec);
+                }
+                let is_foreground: bool = self
+                    .get_active_thread_id()
+                    .try_with_ref_untracked(|aid: &String| aid.as_str() == thread_id.as_str())
+                    .unwrap_or(false);
+                if is_foreground {
+                    if let Some(updated_charter) = live_charter_update {
+                        let _: bool = self.get_task_charter().set(updated_charter);
+                        self.refresh_blackboard_snapshot();
+                    }
+                    if let Some(live_metrics) = live_metrics_update {
+                        let mut merged: CoordinationMetrics =
+                            self.get_coordination_metrics().get_untracked();
+                        let _: &mut CoordinationMetrics = merged
+                            .set_active_tool_count(live_metrics.get_active_tool_count())
+                            .set_total_tool_count(live_metrics.get_total_tool_count())
+                            .set_budget_tier(live_metrics.get_budget_tier());
+                        let _: bool = self.get_coordination_metrics().set(merged);
+                    }
+                    let had_tool_notice: bool = tool_notice.is_some();
+                    if let Some(tool_name) = tool_notice {
+                        let tool_banner: String = t_replace(
+                            self.active_locale_untracked(),
+                            I18N_KEY_STATE_BANNER_RUNNING_TOOL,
+                            &[(I18N_PH_TOOL, tool_name.as_str())],
+                        );
+                        let _: bool = self.get_status_banner().set_if_changed(tool_banner);
+                    }
+                    let has_new_dynamic_blocks: bool = !newly_mounted_blocks.is_empty();
+                    let timeline_changed: bool = !delta_chunk.is_empty()
+                        || !reasoning_chunk.is_empty()
+                        || has_call_events
+                        || has_new_dynamic_blocks;
+                    if !delta_chunk.is_empty() {
+                        let _: bool =
+                            self.get_streaming_msg_content().update(|buf: &mut String| {
+                                buf.push_str(&delta_chunk);
+                                true
+                            });
+                    }
+                    if !reasoning_chunk.is_empty() {
+                        let _: bool =
+                            self.get_streaming_reasoning_content()
+                                .update(|buf: &mut String| {
+                                    buf.push_str(&reasoning_chunk);
+                                    true
+                                });
+                    }
+                    if has_call_events {
+                        let _: bool = self.get_streaming_call_records().set(live_calls_snap);
+                    }
+                    if has_new_dynamic_blocks {
+                        let _: bool = self
+                            .get_streaming_dynamic_blocks()
+                            .set(streaming_dynamic_blocks_snap);
+                        for blk in newly_mounted_blocks.iter() {
+                            if let Some((url, title)) = DynamicUiBlock::find_auto_open_webview(blk)
+                            {
+                                let _: bool = self.open_dynamic_webview(&url, &title);
+                            }
+                        }
+                    }
+                    if let Some(full_timeline) = live_timeline_snap {
+                        let _: bool = self.get_streaming_timeline().set(full_timeline);
+                    } else if timeline_changed {
+                        let _: bool = self.get_streaming_timeline().update(
+                            |tl: &mut Vec<ChatTimelineSegment>| {
+                                if !reasoning_chunk.is_empty() {
+                                    push_timeline_reasoning_delta(tl, &reasoning_chunk);
+                                }
+                                if !delta_chunk.is_empty() {
+                                    push_timeline_text_delta(tl, &delta_chunk);
+                                }
+                                true
+                            },
                         );
                     }
-                    reasoning_changed = true;
-                }
-                LlmStreamEvent::ToolStarted(tool_name) => {
-                    let _: &mut WebActiveThreadRun = run.set_active_tool_hint(tool_name.clone());
-                    tool_notice = Some(tool_name);
-                }
-                LlmStreamEvent::CallStarted(record) => {
-                    let target_label: String = record.display_target();
-                    let _: &mut WebActiveThreadRun = run.set_active_tool_hint(target_label.clone());
-                    tool_notice = Some(target_label);
-                    push_timeline_call(run.get_mut_live_timeline(), record.get_id());
-                    upsert_call_record_in_vec(run.get_mut_live_call_records(), record.clone());
-                    call_event = Some((false, record));
-                }
-                LlmStreamEvent::CallFinished(record) => {
-                    push_timeline_call(run.get_mut_live_timeline(), record.get_id());
-                    upsert_call_record_in_vec(run.get_mut_live_call_records(), record.clone());
-                    call_event = Some((true, record));
-                }
-                LlmStreamEvent::CharterUpdated(updated) => {
-                    charter_update = Some(updated);
-                }
-                LlmStreamEvent::MetricsUpdated(updated) => {
-                    metrics_update = Some(updated);
-                }
-                LlmStreamEvent::DynamicUiMounted(block) => {
-                    let blk_idx: usize = run.get_streaming_dynamic_blocks().len();
-                    run.get_mut_streaming_dynamic_blocks().push(block.clone());
-                    push_timeline_dynamic_block(run.get_mut_live_timeline(), blk_idx);
-                    mounted_block = Some(block);
-                }
-                LlmStreamEvent::PromptEpochRefreshed(snapshot) => {
-                    prompt_snapshot_update = Some(snapshot);
-                }
-                LlmStreamEvent::TurnCheckpoint(cp_convo) => {
-                    let _: &mut WebActiveThreadRun = run.set_last_checkpoint_convo(cp_convo);
-                }
-                LlmStreamEvent::SubagentStarted(sub_ev) => {
-                    subagent_event = Some((false, sub_ev));
-                }
-                LlmStreamEvent::SubagentFinished(sub_ev) => {
-                    subagent_event = Some((true, sub_ev));
-                }
-                LlmStreamEvent::Completed(_) => return,
-            }
-            let elapsed_secs: u64 =
-                current_epoch_ms().saturating_sub(run.get_started_at_ms()) / 1000;
-            Some((
-                run.get_streaming_text().clone(),
-                run.get_streaming_reasoning().clone(),
-                run.get_live_call_records().clone(),
-                run.get_streaming_dynamic_blocks().clone(),
-                run.get_live_timeline().clone(),
-                run.get_active_tool_hint().clone(),
-                elapsed_secs,
-            ))
-        };
-        let Some((
-            text_snap,
-            reasoning_snap,
-            calls_snap,
-            blocks_snap,
-            timeline_snap,
-            tool_hint,
-            elapsed_secs,
-        )) = snap
-        else {
-            return;
-        };
-        if let Some((sub_finished, sub_ev)) = subagent_event {
-            self.handle_subagent_lifecycle_event(thread_id, sub_finished, &sub_ev);
-        }
-        if let Some(prompt_snap) = prompt_snapshot_update {
-            self.commit_thread_prompt_snapshot(thread_id, Some(*prompt_snap), false);
-            self.recompute_pending_prompt_refresh_for_all_threads();
-        }
-        self.set_thread_run_state(
-            thread_id,
-            ThreadSidebarRuntime::new(ThreadRunStatus::Running, elapsed_secs, 0, tool_hint),
-        );
-        let has_call: bool = call_event.is_some();
-        if let Some((_, rec)) = call_event {
-            self.upsert_call_record_for_thread(thread_id, rec);
-        }
-        let active_id: String = self.get_active_thread_id().get_untracked();
-        let is_foreground: bool = thread_id == active_id.as_str();
-        if is_foreground {
-            if let Some(updated_charter) = charter_update {
-                let _: bool = self.get_task_charter().set(updated_charter);
-                self.refresh_blackboard_snapshot();
-            }
-            if let Some(live_metrics) = metrics_update {
-                let mut merged: CoordinationMetrics =
-                    self.get_coordination_metrics().get_untracked();
-                let _: &mut CoordinationMetrics = merged
-                    .set_active_tool_count(live_metrics.get_active_tool_count())
-                    .set_total_tool_count(live_metrics.get_total_tool_count())
-                    .set_budget_tier(live_metrics.get_budget_tier());
-                let _: bool = self.get_coordination_metrics().set(merged);
-            }
-            if let Some(tool_name) = tool_notice {
-                let tool_banner: String = t_replace(
-                    self.active_locale_untracked(),
-                    I18N_KEY_STATE_BANNER_RUNNING_TOOL,
-                    &[(I18N_PH_TOOL, tool_name.as_str())],
-                );
-                let _: bool = self.get_status_banner().set_if_changed(tool_banner);
-            }
-            if delta_changed {
-                let _: bool = self.get_streaming_msg_content().set(text_snap);
-            }
-            if reasoning_changed {
-                let _: bool = self.get_streaming_reasoning_content().set(reasoning_snap);
-            }
-            if has_call {
-                let _: bool = self.get_streaming_call_records().set(calls_snap);
-            }
-            if let Some(blk) = mounted_block {
-                let _: bool = self.get_streaming_dynamic_blocks().set(blocks_snap);
-                if let Some((url, title)) = DynamicUiBlock::find_auto_open_webview(&blk) {
-                    let _: bool = self.open_dynamic_webview(&url, &title);
+                    if timeline_changed || had_tool_notice {
+                        self.refresh_composer_telemetry();
+                    }
+                } else if live_charter_update.is_some() || live_metrics_update.is_some() {
+                    self.apply_background_thread_coord_updates(
+                        &thread_id,
+                        live_charter_update,
+                        live_metrics_update,
+                    );
                 }
             }
-            let _: bool = self.get_streaming_timeline().set(timeline_snap);
-            self.refresh_composer_telemetry();
-        } else if charter_update.is_some() || metrics_update.is_some() {
-            self.apply_background_thread_coord_updates(thread_id, charter_update, metrics_update);
-        }
+        });
+        true
     }
 
     /// Finalizes a completed or failed WebAssembly streaming turn through the exact same `finalize_thread_llm_turn` pipeline as desktop and mobile hosts.
@@ -15237,6 +15556,7 @@ impl AgentClientState {
         generation: u64,
         outcome: LlmTurnOutcome,
     ) {
+        let _: bool = self.flush_pending_web_stream_events();
         let removed: Option<WebActiveThreadRun> = {
             let Self {
                 web_active_thread_runs,

@@ -898,3 +898,103 @@ fn cold_start_deferred_init_skips_directory_walk_and_web_shell_streams_wasm() {
     ReactiveRuntime::reset();
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }
+
+#[test]
+fn streaming_openui_incremental_cache_and_threads_json_round_trip_and_bounded_keep_alive() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let mut cache: StreamingOpenUiParseCache = StreamingOpenUiParseCache::default();
+    let mut acc: String = String::new();
+    for idx in 0..8usize {
+        acc.push_str(&format!("Line {idx} plain prose chunk.\n"));
+        let (prose, blocks): (String, Vec<DynamicUiBlock>) =
+            split_streaming_markdown_and_openui_cached(&acc, &mut cache);
+        assert!(blocks.is_empty());
+        assert!(prose.contains(&format!("Line {idx}")));
+    }
+    acc.push_str("```openui\nroot = Badge(\"Ready\", \"success\")\n```\n");
+    let (prose_closed, blocks_closed): (String, Vec<DynamicUiBlock>) =
+        split_streaming_markdown_and_openui_cached(&acc, &mut cache);
+    assert_eq!(blocks_closed.len(), 1);
+    assert!(prose_closed.contains("Line 0"));
+    acc.push_str("Post-fence trailing summary line 1.\n");
+    let (prose_tail1, blocks_tail1): (String, Vec<DynamicUiBlock>) =
+        split_streaming_markdown_and_openui_cached(&acc, &mut cache);
+    assert_eq!(blocks_tail1.len(), 1);
+    assert!(prose_tail1.contains("Post-fence trailing summary line 1."));
+    acc.push_str("Post-fence trailing summary line 2.\n");
+    let (prose_tail2, blocks_tail2): (String, Vec<DynamicUiBlock>) =
+        split_streaming_markdown_and_openui_cached(&acc, &mut cache);
+    assert_eq!(blocks_tail2.len(), 1);
+    assert!(prose_tail2.contains("Post-fence trailing summary line 2."));
+    let reset_input: &str = "Completely replaced non-monotonic prose without fences";
+    let (prose_reset, blocks_reset): (String, Vec<DynamicUiBlock>) =
+        split_streaming_markdown_and_openui_cached(reset_input, &mut cache);
+    assert!(blocks_reset.is_empty());
+    assert_eq!(prose_reset, reset_input);
+
+    ReactiveRuntime::reset();
+    let ws: PathBuf = make_app_temp_dir("perf-json-keepalive");
+    seed_sample_workspace(&ws);
+    let (mut app, state): (App, AgentClientState) = AgentClientState::create_app_with_viewport(
+        true,
+        RenderMode::Software,
+        1280,
+        820,
+        1.0,
+        ws.clone(),
+        PermissionMode::Yolo,
+    )
+    .unwrap();
+    state.push_chat_turn(
+        ChatRole::User,
+        "You",
+        "Check JSON \"escaping\" & 中文 round-trip\nline 2".to_string(),
+        Vec::new(),
+    );
+    state.push_chat_turn(
+        ChatRole::Assistant,
+        CHAT_AUTHOR_CLIENT,
+        "Verified round-trip reply.".to_string(),
+        Vec::new(),
+    );
+    let active_id: String = state.get_active_thread_id().get_untracked();
+    let threads_snap: Vec<AgentConversationThread> = state.get_threads().get_untracked();
+    let bundle: PersistedThreadsBundle =
+        PersistedThreadsBundle::new(THREADS_BUNDLE_VERSION, active_id.clone(), threads_snap);
+    let serialized: String = serialize_threads_bundle_json(&bundle).unwrap();
+    let reloaded: PersistedThreadsBundle = deserialize_threads_bundle_json(&serialized).unwrap();
+    assert_eq!(reloaded.get_active_thread_id(), &active_id);
+    assert_eq!(reloaded.get_threads().len(), bundle.get_threads().len());
+    assert_eq!(
+        reloaded.get_threads()[0].get_messages().len(),
+        bundle.get_threads()[0].get_messages().len()
+    );
+    assert_eq!(
+        reloaded.get_threads()[0].get_messages()[0].get_content(),
+        bundle.get_threads()[0].get_messages()[0].get_content()
+    );
+
+    let views: [WorkspaceCenterView; 5] = [
+        WorkspaceCenterView::Chat,
+        WorkspaceCenterView::Terminal,
+        WorkspaceCenterView::Swarm,
+        WorkspaceCenterView::Skills,
+        WorkspaceCenterView::Chat,
+    ];
+    for view_kind in views.iter() {
+        state.switch_center_view(*view_kind);
+        let _: FrameStats = settle_app_animations(&mut app);
+    }
+    let alive_nodes: usize = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_nodes()
+                .iter()
+                .filter(|n: &&SceneNode| n.get_alive())
+                .count()
+        },
+        0,
+    );
+    assert!(alive_nodes < 2_500);
+    ReactiveRuntime::reset();
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}

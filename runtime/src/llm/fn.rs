@@ -8445,6 +8445,15 @@ fn execute_harness_subagent_turn(
     cancel_flag: &AtomicBool,
     nested_subagent_events: &mut Vec<LlmStreamEvent>,
 ) -> Result<LlmAgentTurnResult, String> {
+    /// Body of the `noop_plugin` free function.
+    ///
+    /// # Arguments
+    ///
+    /// - `&PluginToolCallRequest` - Shared reference to a `PluginToolCallRequest`.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<PluginToolCallResult>` - `Some(...)` on success, `None` otherwise.
     fn noop_plugin(_: &PluginToolCallRequest) -> Option<PluginToolCallResult> {
         None
     }
@@ -9516,6 +9525,8 @@ where
         let mut active_records: Vec<AgentCallRecord> = Vec::with_capacity(calls.len());
         let mut descriptors: Vec<ToolCallDescriptor> = Vec::with_capacity(calls.len());
         let has_parallel_plugin: bool = parallel_plugin_dispatcher.is_some();
+        let plugin_tool_index: HashMap<&str, &PluginToolSpec> =
+            ToolExecutionScheduler::build_plugin_index(plugin_tools);
         for (idx, call) in calls.iter().enumerate() {
             on_event(LlmStreamEvent::ToolStarted(call.get_name().clone()));
             let preflight: PreFlightValidationResult =
@@ -9584,12 +9595,12 @@ where
                     on_event(LlmStreamEvent::SubagentStarted(start_ev));
                 }
             }
-            let desc: ToolCallDescriptor = ToolExecutionScheduler::classify_call(
+            let desc: ToolCallDescriptor = ToolExecutionScheduler::classify_call_indexed(
                 idx,
                 call.get_call_id(),
                 call.get_name(),
                 &normalized_args,
-                plugin_tools,
+                &plugin_tool_index,
                 has_parallel_plugin,
             );
             descriptors.push(desc);
