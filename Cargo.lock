@@ -597,7 +597,7 @@ dependencies = [
 
 [[package]]
 name = "euv-agent-app"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "chrono",
  "console_error_panic_hook",
@@ -606,6 +606,7 @@ dependencies = [
  "euv-agent-plugins",
  "euv-agent-protocol",
  "euv-agent-runtime",
+ "euv-agent-session",
  "euv-automation",
  "euv-ui",
  "flate2",
@@ -619,8 +620,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "euv-agent-cli"
+version = "0.11.1"
+dependencies = [
+ "chrono",
+ "euv-agent-kernel",
+ "euv-agent-plugins",
+ "euv-agent-protocol",
+ "euv-agent-runtime",
+ "euv-agent-session",
+ "lombok-macros",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "euv-agent-kernel"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "euv-agent-protocol",
  "lombok-macros",
@@ -630,7 +647,7 @@ dependencies = [
 
 [[package]]
 name = "euv-agent-plugins"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "euv-agent-kernel",
  "euv-agent-protocol",
@@ -643,7 +660,7 @@ dependencies = [
 
 [[package]]
 name = "euv-agent-protocol"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "flate2",
  "lombok-macros",
@@ -654,7 +671,7 @@ dependencies = [
 
 [[package]]
 name = "euv-agent-runtime"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "chrono",
  "euv-agent-kernel",
@@ -670,6 +687,22 @@ dependencies = [
  "serde",
  "serde_json",
  "sparse-engram",
+ "tokio",
+]
+
+[[package]]
+name = "euv-agent-session"
+version = "0.11.1"
+dependencies = [
+ "chrono",
+ "euv-agent-kernel",
+ "euv-agent-plugins",
+ "euv-agent-protocol",
+ "euv-agent-runtime",
+ "flate2",
+ "lombok-macros",
+ "serde",
+ "serde_json",
  "tokio",
 ]
 

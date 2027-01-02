@@ -2,7 +2,10 @@
 pub const SANDBOX_DEFAULT_AUDIT_CAPACITY: usize = 256;
 
 /// Default maximum wall-clock execution time in milliseconds for a sandboxed command.
-pub const SANDBOX_DEFAULT_TIMEOUT_MS: u64 = 30_000;
+pub const SANDBOX_DEFAULT_TIMEOUT_MS: u64 = 120_000;
+
+/// Maximum explicit per-command wall-clock timeout override in milliseconds (`10` minutes).
+pub const SANDBOX_MAX_TIMEOUT_OVERRIDE_MS: u64 = 600_000;
 
 /// Default maximum CPU time limit in seconds applied by rlimit-capable backends.
 pub const SANDBOX_DEFAULT_MAX_CPU_SECS: u64 = 60;
@@ -601,6 +604,83 @@ pub(crate) const SB_DOTENV_NAME: &str = ".env";
 /// Filename prefix denied when sensitive defaults are enabled (matches `.env.local`, `.env.production`, etc.).
 pub(crate) const SB_DOTENV_PREFIX: &str = ".env.";
 
+/// Non-secret `.env.*` template filenames exempted from sensitive-path blocking.
+pub(crate) const SB_DOTENV_SAFE_EXEMPTIONS: [&str; 3] =
+    [".env.example", ".env.sample", ".env.template"];
+
+/// Standard POSIX safe device node paths permitted for redirection and arguments without workspace escape errors.
+pub(crate) const SB_SAFE_DEVICE_PATHS: [&str; 5] = [
+    "/dev/null",
+    "/dev/zero",
+    "/dev/tty",
+    "/dev/stdout",
+    "/dev/stderr",
+];
+
+/// Sandbox deny rule codes that escalate to interactive user approval when `PermissionMode != PlanReadOnly`.
+pub(crate) const SB_ESCALATABLE_RULES: [&str; 7] = [
+    SB_RULE_OUTSIDE_WS,
+    SB_RULE_NETWORK_DENIED,
+    SB_RULE_HOST_NOT_ALLOWED,
+    SB_RULE_SENSITIVE_PATH,
+    SB_RULE_CMD_DENIED,
+    SB_RULE_DANGEROUS_PATTERN,
+    SB_RULE_SHELL_INJECTION,
+];
+
+/// CLI flag prefixes whose `=value` payloads carry format strings, patterns, or headers rather than filesystem paths.
+pub(crate) const SB_NON_PATH_FLAGS: [&str; 31] = [
+    "--format",
+    "--pretty",
+    "--pattern",
+    "--regex",
+    "--regexp",
+    "--filter",
+    "--glob",
+    "--iglob",
+    "--include",
+    "--exclude",
+    "--header",
+    "--data",
+    "--body",
+    "--message",
+    "--expr",
+    "--match",
+    "--replace",
+    "--query",
+    "--grep",
+    "--author",
+    "--committer",
+    "--since",
+    "--until",
+    "--user-agent",
+    "--referer",
+    "--cookie",
+    "-e",
+    "-h",
+    "-d",
+    "-m",
+    "-g",
+];
+
+/// Shell reserved keywords that may precede an actual command name in compound shell scripts.
+pub(crate) const SB_SHELL_KEYWORDS: [&str; 16] = [
+    "if", "then", "else", "elif", "fi", "for", "in", "do", "done", "while", "until", "case",
+    "esac", "{", "}", "!",
+];
+
+/// Prefix inside a Git worktree `.git` file pointing to the worktree's Git metadata directory.
+pub(crate) const SB_GIT_GITDIR_PREFIX: &str = "gitdir:";
+
+/// Filename inside a Git worktree metadata directory naming the shared `.git` common directory.
+pub(crate) const SB_GIT_COMMONDIR_FILE: &str = "commondir";
+
+/// Prefix used in formatted sandbox denial error messages (`"sandbox denied ("`).
+pub(crate) const SB_DENIED_ERR_PREFIX: &str = "sandbox denied (";
+
+/// Lowercased `file://` URL scheme prefix checked across all targets including WebAssembly.
+pub(crate) const SB_FILE_SCHEME_PREFIX: &str = "file://";
+
 /// Lowercased file extensions denied when sensitive defaults are enabled.
 pub(crate) const SB_DEFAULT_DENIED_EXTENSIONS: [&str; 8] = [
     "pem",
@@ -791,6 +871,32 @@ pub(crate) const SB_SBPL_MACH_SERVICES: [&str; 6] = [
     "com.apple.cfprefsd.agent",
 ];
 
+/// Additional macOS Mach services required for DNS, TLS trust, and networking when network egress is enabled under Seatbelt.
+pub(crate) const SB_SBPL_NET_MACH_SERVICES: [&str; 5] = [
+    "com.apple.SystemConfiguration.configd",
+    "com.apple.networkd",
+    "com.apple.trustd.agent",
+    "com.apple.mDNSResponder",
+    "com.apple.CoreServices.coreservicesd",
+];
+
+/// macOS Seatbelt rule permitting POSIX shared memory when network services are enabled.
+pub(crate) const SB_SBPL_ALLOW_IPC_POSIX_SHM: &str = "(allow ipc-posix-shm*)\n";
+
+/// macOS Seatbelt regex re-allowing non-secret `.env.example`, `.env.sample`, and `.env.template` files inside permitted roots.
+pub(crate) const SB_SBPL_ALLOW_DOTENV_EXAMPLES_REGEX: &str =
+    r#"(^|/)\.env\.(example|sample|template)$"#;
+
+/// Canonical macOS `/private/tmp` directory allowed for read and write in `WorkspaceWrite`.
+pub(crate) const SB_PATH_PRIVATE_TMP: &str = "/private/tmp";
+
+/// Standard `/dev/fd` path allowed for stdio redirections under macOS Seatbelt.
+pub(crate) const SB_PATH_DEV_FD: &str = "/dev/fd";
+
+/// User-home relative toolchain cache directories writable under `WorkspaceWrite` Seatbelt profiles (credentials remain denied downstream).
+pub(crate) const SB_SBPL_WRITE_HOME_TOOLCHAIN_CACHES: [&str; 4] =
+    [".cargo", ".rustup", ".npm", ".cache"];
+
 /// Baseline macOS system ancestor literal paths allowed for `file-read-metadata` traversal.
 pub(crate) const SB_SBPL_META_LITERALS: [&str; 13] = [
     "/",
@@ -809,7 +915,7 @@ pub(crate) const SB_SBPL_META_LITERALS: [&str; 13] = [
 ];
 
 /// macOS Seatbelt literal paths readable for symlink traversal and standard device nodes.
-pub(crate) const SB_SBPL_READ_LITERALS: [&str; 14] = [
+pub(crate) const SB_SBPL_READ_LITERALS: [&str; 16] = [
     "/",
     "/private",
     "/private/var",
@@ -822,6 +928,8 @@ pub(crate) const SB_SBPL_READ_LITERALS: [&str; 14] = [
     "/dev/urandom",
     "/dev/tty",
     "/dev/zero",
+    "/dev/stdout",
+    "/dev/stderr",
     "/dev/dtracehelper",
     "/private/var/select/sh",
 ];
@@ -847,21 +955,37 @@ pub(crate) const SB_SBPL_READ_SUBPATHS: [&str; 16] = [
 ];
 
 /// macOS Seatbelt user-home read-only developer toolchain subpaths (credentials remain explicitly denied downstream).
-pub(crate) const SB_SBPL_READ_HOME_TOOLCHAIN_SUBPATHS: [&str; 9] = [
-    ".cargo/bin",
-    ".cargo/registry",
-    ".cargo/config.toml",
+pub(crate) const SB_SBPL_READ_HOME_TOOLCHAIN_SUBPATHS: [&str; 19] = [
+    ".cargo",
     ".rustup",
     ".nvm",
     ".fnm",
     ".volta",
     ".pyenv",
     ".local/bin",
+    ".npm",
+    ".cache",
+    ".gitconfig",
+    ".config/git",
+    ".bun",
+    ".deno",
+    ".go",
+    ".rbenv",
+    ".asdf",
+    ".mise",
+    ".pnpm-store",
+    ".yarn",
 ];
 
 /// macOS Seatbelt literal device paths writable in all active modes.
-pub(crate) const SB_SBPL_WRITE_LITERALS: [&str; 4] =
-    ["/dev/null", "/dev/zero", "/dev/tty", "/dev/dtracehelper"];
+pub(crate) const SB_SBPL_WRITE_LITERALS: [&str; 6] = [
+    "/dev/null",
+    "/dev/zero",
+    "/dev/tty",
+    "/dev/stdout",
+    "/dev/stderr",
+    "/dev/dtracehelper",
+];
 
 /// macOS Seatbelt rule permitting minimal terminal and dtrace `ioctl` calls.
 pub(crate) const SB_SBPL_ALLOW_IOCTL: &str =

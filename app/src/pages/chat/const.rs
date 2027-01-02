@@ -688,12 +688,6 @@ pub(crate) const CHAT_VISION_PLACEHOLDER_ICON_PX: f32 = 16.0;
 /// Live streaming group prefix for grouped consecutive tool-call burst drawers.
 pub(crate) const CHAT_LIVE_BURST_PREFIX: &str = "live";
 
-/// Template placeholder token replaced with the active tool name in burst summary strings.
-pub(crate) const CHAT_TPL_TOOL: &str = "{tool}";
-
-/// Template placeholder token replaced with the completed step count in burst summary strings.
-pub(crate) const CHAT_TPL_DONE: &str = "{done}";
-
 /// Template placeholder token replaced with the total call count in burst summary strings.
 pub(crate) const CHAT_TPL_TOTAL: &str = "{total}";
 
@@ -984,7 +978,7 @@ pub(crate) const CHAT_SLASH_POPOVER_MAX_H_MOBILE_PX: f32 = 220.0;
 pub(crate) const CHAT_SLASH_PAGE_STEP: usize = 5;
 
 /// Fixed width in logical pixels for the floating composer model-picker popover on desktop viewports.
-pub(crate) const CHAT_MODEL_PICKER_WIDTH_DESKTOP_PX: f32 = 300.0;
+pub(crate) const CHAT_MODEL_PICKER_WIDTH_DESKTOP_PX: f32 = 356.0;
 
 /// Logical height in pixels for selectable profile rows inside the floating composer model-picker on desktop viewports.
 pub(crate) const CHAT_MODEL_PICKER_ROW_DESKTOP_PX: f32 = 46.0;
@@ -993,19 +987,16 @@ pub(crate) const CHAT_MODEL_PICKER_ROW_DESKTOP_PX: f32 = 46.0;
 pub(crate) const CHAT_MODEL_PICKER_ROW_MOBILE_PX: f32 = 50.0;
 
 /// Maximum height in logical pixels for the floating composer model-picker popover on desktop viewports.
-pub(crate) const CHAT_MODEL_PICKER_MAX_H_DESKTOP_PX: f32 = 300.0;
+pub(crate) const CHAT_MODEL_PICKER_MAX_H_DESKTOP_PX: f32 = 420.0;
 
 /// Maximum height in logical pixels for the floating composer model-picker popover on compact mobile viewports.
-pub(crate) const CHAT_MODEL_PICKER_MAX_H_MOBILE_PX: f32 = 240.0;
+pub(crate) const CHAT_MODEL_PICKER_MAX_H_MOBILE_PX: f32 = 340.0;
 
-/// Width in logical pixels of the left vertical trunk + curved L-connector gutter column inside tool-call execution trees.
-pub(crate) const CHAT_CALL_TREE_GUTTER_W_PX: f32 = 22.0;
+/// Estimated height reserve in logical pixels for the model picker search bar header.
+pub(crate) const CHAT_MODEL_PICKER_HEADER_RESERVE_PX: f32 = 52.0;
 
-/// X offset in logical pixels of the vertical trunk rail inside the tool-call tree connector gutter.
-pub(crate) const CHAT_CALL_TREE_RAIL_X_PX: f32 = 8.0;
-
-/// Vertical center Y offset in logical pixels where each curved branch connector meets its tool-call status indicator.
-pub(crate) const CHAT_CALL_TREE_BRANCH_MID_Y_PX: f32 = 15.0;
+/// Estimated extra height reserve in logical pixels when the ephemeral privacy assurance strip is visible.
+pub(crate) const CHAT_MODEL_PICKER_PRIVACY_RESERVE_PX: f32 = 76.0;
 
 /// Diameter in logical pixels of the semantic tool-call status indicator (spinner arc, check circle, or alert badge).
 pub(crate) const CHAT_CALL_STATUS_ICON_PX: f32 = 14.0;
@@ -1013,21 +1004,47 @@ pub(crate) const CHAT_CALL_STATUS_ICON_PX: f32 = 14.0;
 /// Size in logical pixels of the monochrome tool/MCP/skill category micro-icon inside call tree rows.
 pub(crate) const CHAT_CALL_CATEGORY_ICON_PX: f32 = 13.0;
 
-/// Size in logical pixels of the high-contrast rounded icon badge leading a multi-call execution burst header.
-pub(crate) const CHAT_CALL_BURST_ICON_BADGE_PX: f32 = 22.0;
-
-/// Maximum grapheme length for the compact single-line green/red outcome preview shown beneath completed call rows.
+/// Maximum grapheme length for the compact single-line outcome preview shown beneath failed, waiting, or concise non-JSON call rows.
 pub(crate) const CHAT_CALL_OUTCOME_PREVIEW_MAX_CHARS: usize = 78;
-pub(crate) const CHAT_CALL_HEADER_DETAIL_MAX_CHARS: usize = 120;
 
-/// Prefix glyph rendered ahead of a succeeded call's compact single-line outcome summary.
-pub(crate) const CHAT_CALL_OUTCOME_OK_PREFIX: &str = "✓ ";
+/// Maximum grapheme length for single-line call header detail summaries.
+pub(crate) const CHAT_CALL_HEADER_DETAIL_MAX_CHARS: usize = 120;
 
 /// Prefix glyph rendered ahead of a failed call's compact single-line error summary.
 pub(crate) const CHAT_CALL_OUTCOME_ERR_PREFIX: &str = "! ";
 
-/// Prefix glyph rendered ahead of a running/pending status pill label.
-pub(crate) const CHAT_CALL_PILL_DOT_PREFIX: &str = "• ";
+/// Comma delimiter joining segments in human-readable multi-call burst summaries.
+pub(crate) const CHAT_CALL_BURST_JOIN_SEP: &str = ", ";
+
+/// Empty JSON object literal omitted from expanded tool input panels.
+pub(crate) const CHAT_CALL_EMPTY_JSON_OBJ: &str = "{}";
+
+/// Empty JSON array literal omitted from expanded tool input panels.
+pub(crate) const CHAT_CALL_EMPTY_JSON_ARR: &str = "[]";
+
+/// Singular English unit word for file counts in English burst summaries.
+pub(crate) const CHAT_CALL_WORD_FILE: &str = "file";
+
+/// Plural English unit word for file counts in English burst summaries.
+pub(crate) const CHAT_CALL_WORD_FILES: &str = "files";
+
+/// Singular English unit word for command counts in English burst summaries.
+pub(crate) const CHAT_CALL_WORD_COMMAND: &str = "command";
+
+/// Plural English unit word for command counts in English burst summaries.
+pub(crate) const CHAT_CALL_WORD_COMMANDS: &str = "commands";
+
+/// English past-tense verb for edited files in burst summaries.
+pub(crate) const CHAT_CALL_WORD_EDITED: &str = "edited";
+
+/// English past-tense verb for executed shell commands in burst summaries.
+pub(crate) const CHAT_CALL_WORD_RAN: &str = "ran";
+
+/// English past-tense verb for search calls in burst summaries.
+pub(crate) const CHAT_CALL_WORD_SEARCHED: &str = "searched";
+
+/// Exit code badge prefix rendered inside expanded shell call inspectors.
+pub(crate) const CHAT_CALL_EXIT_BADGE_PREFIX: &str = "exit ";
 
 /// Tool name substrings routed to the search magnifying-glass micro-icon in call trees.
 pub(crate) const CHAT_CALL_ICON_SEARCH_KEYS: [&str; 5] = ["search", "grep", "find", "web", "fetch"];
@@ -1046,3 +1063,87 @@ pub(crate) const CHAT_CALL_TARGET_SEP: &str = " · ";
 
 /// Accessibility label identifying the expanded execution-tree telemetry footer strip.
 pub(crate) const CHAT_CALL_TREE_FOOTER_A11Y: &str = "Execution tree telemetry";
+
+/// Expanded full-height cap in logical pixels when toggling a tool call inspector from Preview to Full.
+pub(crate) const CHAT_CALL_FULL_MAX_HEIGHT_PX: f32 = 560.0;
+
+/// Left semantic status rail width in logical pixels highlighted on active, failed, or approval-awaiting call rows.
+pub(crate) const CHAT_CALL_STATUS_RAIL_W_PX: f32 = 2.0;
+
+/// Square button size in logical pixels for the quick inline copy button on a tool call row.
+pub(crate) const CHAT_CALL_QUICK_COPY_BTN_PX: f32 = 22.0;
+
+/// Maximum percentage width allocated to the call verb label so long MCP names never crush detail text on mobile.
+pub(crate) const CHAT_CALL_VERB_MAX_WIDTH_PCT: f32 = 45.0;
+
+/// JSON argument key `path` inspected for file and directory tool summaries.
+pub(crate) const CHAT_CALL_ARG_KEY_PATH: &str = "path";
+
+/// JSON argument key `file_path` inspected for file tool summaries.
+pub(crate) const CHAT_CALL_ARG_KEY_FILE_PATH: &str = "file_path";
+
+/// JSON argument key `old_string` inspected for `edit_file` diff rendering.
+pub(crate) const CHAT_CALL_ARG_KEY_OLD_STRING: &str = "old_string";
+
+/// JSON argument key `new_string` inspected for `edit_file` diff rendering.
+pub(crate) const CHAT_CALL_ARG_KEY_NEW_STRING: &str = "new_string";
+
+/// JSON argument key `old_text` inspected for `edit_file` diff rendering.
+pub(crate) const CHAT_CALL_ARG_KEY_OLD_TEXT: &str = "old_text";
+
+/// JSON argument key `new_text` inspected for `edit_file` diff rendering.
+pub(crate) const CHAT_CALL_ARG_KEY_NEW_TEXT: &str = "new_text";
+
+/// JSON argument key `target` inspected for search-and-replace edit arguments.
+pub(crate) const CHAT_CALL_ARG_KEY_TARGET: &str = "target";
+
+/// JSON argument key `replacement` inspected for search-and-replace edit arguments.
+pub(crate) const CHAT_CALL_ARG_KEY_REPLACEMENT: &str = "replacement";
+
+/// JSON argument key `content` inspected for `write_file` and `read_file` code blocks.
+pub(crate) const CHAT_CALL_ARG_KEY_CONTENT: &str = "content";
+
+/// JSON argument key `query` inspected for search tool summaries.
+pub(crate) const CHAT_CALL_ARG_KEY_QUERY: &str = "query";
+
+/// JSON argument key `pattern` inspected for search tool summaries.
+pub(crate) const CHAT_CALL_ARG_KEY_PATTERN: &str = "pattern";
+
+/// JSON argument key `brief` inspected for subagent spawn summaries.
+pub(crate) const CHAT_CALL_ARG_KEY_BRIEF: &str = "brief";
+
+/// JSON argument key `task` inspected for subagent spawn summaries.
+pub(crate) const CHAT_CALL_ARG_KEY_TASK: &str = "task";
+
+/// JSON argument key `agent_name` inspected for subagent spawn summaries.
+pub(crate) const CHAT_CALL_ARG_KEY_AGENT_NAME: &str = "agent_name";
+
+/// JSON argument key `name` inspected for skill, agent, and MCP tool summaries.
+pub(crate) const CHAT_CALL_ARG_KEY_NAME: &str = "name";
+
+/// JSON argument key `skill` inspected for skill load summaries.
+pub(crate) const CHAT_CALL_ARG_KEY_SKILL: &str = "skill";
+
+/// JSON argument key `start_line` inspected for bounded `read_file` summaries.
+pub(crate) const CHAT_CALL_ARG_KEY_START_LINE: &str = "start_line";
+
+/// JSON argument key `end_line` inspected for bounded `read_file` summaries.
+pub(crate) const CHAT_CALL_ARG_KEY_END_LINE: &str = "end_line";
+
+/// JSON argument key `url` inspected for web and MCP call summaries.
+pub(crate) const CHAT_CALL_ARG_KEY_URL: &str = "url";
+
+/// JSON payload key `error` extracted for clean single-line error previews.
+pub(crate) const CHAT_CALL_ARG_KEY_ERROR: &str = "error";
+
+/// JSON payload key `message` extracted for clean single-line error previews.
+pub(crate) const CHAT_CALL_ARG_KEY_MESSAGE: &str = "message";
+
+/// Prefix of wire-only live screen share annotations stripped from visible chat bubbles.
+pub(crate) const CHAT_SANITIZE_SCREEN_PREFIX: &str = "[Live Screen Share attached";
+
+/// Prefix of wire-only live camera annotations stripped from visible chat bubbles.
+pub(crate) const CHAT_SANITIZE_CAMERA_PREFIX: &str = "[Live Camera attached";
+
+/// Error boundary name prefix isolating expanded tool call inspector views.
+pub(crate) const CHAT_CALL_INSPECTOR_BOUNDARY_PREFIX: &str = "call-inspector-";

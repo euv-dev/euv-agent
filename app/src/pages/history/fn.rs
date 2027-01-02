@@ -455,6 +455,56 @@ fn mark_history_nodes_theme_owned(nodes: &[NodeId]) {
     );
 }
 
+/// Formats a sidebar thread title, stripping legacy `↳` prefixes and deduplicating `@agent` when already prefixed on sub-session rows.
+///
+/// # Arguments
+///
+/// - `usize` - Tree nesting depth (`0` for root threads).
+/// - `&str` - Localized base thread title.
+/// - `Option<&str>` - Optional sub-agent roster name associated with this thread.
+///
+/// # Returns
+///
+/// - `String` - Clean single-line display title without duplicate `@agent` prefixes.
+#[must_use]
+pub(crate) fn format_sidebar_thread_title(
+    depth: usize,
+    base_title: &str,
+    subagent_name: Option<&str>,
+) -> String {
+    let clean_base: &str = base_title
+        .trim()
+        .trim_start_matches(HIST_LEGACY_CHILD_ARROW_PREFIX)
+        .trim();
+    if depth == 0 {
+        return clean_base.to_string();
+    }
+    let Some(raw_agent) = subagent_name else {
+        return clean_base.to_string();
+    };
+    let clean_agent: &str = raw_agent.trim().trim_start_matches('@');
+    if clean_agent.is_empty() {
+        return clean_base.to_string();
+    }
+    if clean_base.is_empty() {
+        return format!("@{clean_agent}");
+    }
+    let expected_prefix: String = format!("@{clean_agent}");
+    let base_lower: String = clean_base.to_ascii_lowercase();
+    let prefix_lower: String = expected_prefix.to_ascii_lowercase();
+    if let Some(rest) = base_lower.strip_prefix(prefix_lower.as_str()) {
+        let has_sep: bool = rest
+            .chars()
+            .next()
+            .is_some_and(|ch: char| !ch.is_ascii_alphanumeric() && ch != '_' && ch != '-');
+        let boundary_ok: bool = rest.is_empty() || has_sep;
+        if boundary_ok {
+            return clean_base.to_string();
+        }
+    }
+    format!("@{clean_agent} · {clean_base}")
+}
+
 /// Formats the pure text metadata line and accessibility suffix for a sidebar thread row without allocating any [`SceneNode`]s.
 ///
 /// # Arguments
@@ -530,21 +580,21 @@ fn format_thread_status_text(
     }
 }
 
-/// Builds the status badge pill, optional live running timer text [`NodeId`], metadata line, and accessibility suffix for a sidebar thread row.
+/// Builds the status badge pill, optional live running timer text handle, metadata line, and accessibility status suffix for a single conversation thread row.
 ///
 /// # Arguments
 ///
-/// - `usize` - Total message count in the thread.
-/// - `&str` - Formatted updated-at timestamp label.
-/// - `ThreadRunStatus` - Current thread run status.
-/// - `u64` - Elapsed execution duration in seconds.
-/// - `usize` - Pending approval count.
-/// - `&str` - Active tool status hint.
-/// - `(AppLocale, Color, ThemePalette)` - Locale, effective row background, and theme palette.
+/// - `usize` - Number of messages in the conversation thread.
+/// - `&str` - Last-updated timestamp display label.
+/// - `ThreadRunStatus` - Effective live or persisted thread run status.
+/// - `u64` - Active or last run elapsed duration in seconds.
+/// - `usize` - Number of pending approval gates on this thread.
+/// - `&str` - Active tool or runtime status hint text.
+/// - `(AppLocale, Color, ThemePalette, bool)` - Active UI locale, effective row background color, live theme palette tokens, and whether this is a nested child row.
 ///
 /// # Returns
 ///
-/// - `(Option<NodeId>, Option<NodeId>, String, String)` - Optional badge node, optional live timer text node, metadata line, and a11y suffix.
+/// - `(Option<NodeId>, Option<NodeId>, String, String)` - Optional status badge node, optional live running timer text node, formatted metadata line, and a11y label suffix.
 #[must_use]
 fn build_thread_status_decoration(
     msg_count: usize,
@@ -553,9 +603,9 @@ fn build_thread_status_decoration(
     elapsed_secs: u64,
     pending_approvals: usize,
     active_hint: &str,
-    row_theme: (AppLocale, Color, ThemePalette),
+    row_theme: (AppLocale, Color, ThemePalette, bool),
 ) -> (Option<NodeId>, Option<NodeId>, String, String) {
-    let (locale, row_eff_bg, lp): (AppLocale, Color, ThemePalette) = row_theme;
+    let (locale, row_eff_bg, lp, is_child_row): (AppLocale, Color, ThemePalette, bool) = row_theme;
     let elapsed_text: String = format_elapsed_compact(elapsed_secs);
     let approval_lbl: &str =
         I18nLabels::thread_run_status(locale, ThreadRunStatus::AwaitingApproval);
@@ -627,8 +677,8 @@ fn build_thread_status_decoration(
                 ThemeTokens::blend_over(pri_col.with_alpha(HIST_BADGE_TINT_ALPHA), row_eff_bg);
             let badge_fg: Color = lp.readable_foreground_with(pri_col, badge_bg);
             let dot_style: Style = style! {
-                Width::Size(Length::Number(6.0))
-                Height::Size(Length::Number(6.0))
+                Width::Size(Length::Number(HIST_SUBTREE_DOT_SIZE_PX))
+                Height::Size(Length::Number(HIST_SUBTREE_DOT_SIZE_PX))
                 Paint::Radius(Length::Number(RADIUS_PILL))
                 Paint::Background(pri_col)
                 Flex::Shrink(FlexFactor::None)
@@ -676,65 +726,87 @@ fn build_thread_status_decoration(
             )
         }
         ThreadRunStatus::Completed => {
-            let ok_col: Color = lp.get_success();
-            let badge_bg: Color =
-                ThemeTokens::blend_over(ok_col.with_alpha(HIST_BADGE_TINT_ALPHA), row_eff_bg);
-            let badge_fg: Color = lp.readable_foreground_with(ok_col, badge_bg);
-            let icon_style: Style = style! {
-                Width::Size(Length::Number(HIST_STATUS_ICON_PX))
-                Height::Size(Length::Number(HIST_STATUS_ICON_PX))
-                Flex::Shrink(FlexFactor::None)
-                Interact::PointerEvents(PointerEvents::None)
-            };
-            let paint_check = move |bounds: Rect, dl: &mut DisplayList| {
-                draw_exquisite_icon_by_key(ICON_KEY_CHECK, bounds, dl, badge_fg);
-            };
-            let pill_style: Style = style! {
-                Width::Size(Length::FitContent)
-                Flex::Direction(FlexDirection::Row)
-                Flex::AlignItems(AlignItems::Center)
-                Space::Gap(Length::Number(3.0))
-                Paint::Background(badge_bg)
-                Paint::Radius(Length::Number(RADIUS_PILL))
-                Space::Padding(Edges::new(2.0, 6.0, 2.0, 6.0))
-                Flex::Shrink(FlexFactor::None)
-                Interact::PointerEvents(PointerEvents::None)
-            };
-            let badge_node: NodeId = if elapsed_secs > 0 {
-                let timer_style: Style = style! {
-                    Text::Family(FontFamily::Monospace)
-                    Text::Size(Length::Number(10.0))
-                    Text::Weight(FontWeight::SemiBold)
-                    Text::Color(badge_fg)
+            let badge_opt: Option<NodeId> = if is_child_row {
+                if elapsed_secs > 0 {
+                    let muted_dur_style: Style = style! {
+                        Text::Family(FontFamily::Monospace)
+                        Text::Size(Length::Number(10.0))
+                        Text::Color(lp.get_muted_foreground())
+                        Flex::Shrink(FlexFactor::None)
+                        Interact::PointerEvents(PointerEvents::None)
+                    };
+                    let dur_lbl: String = elapsed_text.clone();
+                    Some(view! {
+                        text {
+                            style: muted_dur_style
+                            { dur_lbl }
+                        }
+                    })
+                } else {
+                    None
+                }
+            } else {
+                let ok_col: Color = lp.get_success();
+                let badge_bg: Color =
+                    ThemeTokens::blend_over(ok_col.with_alpha(HIST_BADGE_TINT_ALPHA), row_eff_bg);
+                let badge_fg: Color = lp.readable_foreground_with(ok_col, badge_bg);
+                let icon_style: Style = style! {
+                    Width::Size(Length::Number(HIST_STATUS_ICON_PX))
+                    Height::Size(Length::Number(HIST_STATUS_ICON_PX))
                     Flex::Shrink(FlexFactor::None)
                     Interact::PointerEvents(PointerEvents::None)
                 };
-                let timer_lbl: String = elapsed_text;
-                view! {
-                    row {
-                        style: pill_style
-                        canvas {
-                            style: icon_style
-                            painter: paint_check
-                        }
-                        text {
-                            style: timer_style
-                            { timer_lbl }
+                let paint_check = move |bounds: Rect, dl: &mut DisplayList| {
+                    draw_exquisite_icon_by_key(ICON_KEY_CHECK, bounds, dl, badge_fg);
+                };
+                let pill_style: Style = style! {
+                    Width::Size(Length::FitContent)
+                    Flex::Direction(FlexDirection::Row)
+                    Flex::AlignItems(AlignItems::Center)
+                    Space::Gap(Length::Number(3.0))
+                    Paint::Background(badge_bg)
+                    Paint::Radius(Length::Number(RADIUS_PILL))
+                    Space::Padding(Edges::new(2.0, 6.0, 2.0, 6.0))
+                    Flex::Shrink(FlexFactor::None)
+                    Interact::PointerEvents(PointerEvents::None)
+                };
+                let node: NodeId = if elapsed_secs > 0 {
+                    let timer_style: Style = style! {
+                        Text::Family(FontFamily::Monospace)
+                        Text::Size(Length::Number(10.0))
+                        Text::Weight(FontWeight::SemiBold)
+                        Text::Color(badge_fg)
+                        Flex::Shrink(FlexFactor::None)
+                        Interact::PointerEvents(PointerEvents::None)
+                    };
+                    let timer_lbl: String = elapsed_text;
+                    view! {
+                        row {
+                            style: pill_style
+                            canvas {
+                                style: icon_style
+                                painter: paint_check
+                            }
+                            text {
+                                style: timer_style
+                                { timer_lbl }
+                            }
                         }
                     }
-                }
-            } else {
-                view! {
-                    row {
-                        style: pill_style
-                        canvas {
-                            style: icon_style
-                            painter: paint_check
+                } else {
+                    view! {
+                        row {
+                            style: pill_style
+                            canvas {
+                                style: icon_style
+                                painter: paint_check
+                            }
                         }
                     }
-                }
+                };
+                Some(node)
             };
-            (Some(badge_node), None, meta_line, a11y_suffix)
+            (badge_opt, None, meta_line, a11y_suffix)
         }
         ThreadRunStatus::Failed => {
             let err_col: Color = lp.get_destructive();
@@ -1110,96 +1182,171 @@ where
     btn
 }
 
-/// Computes reachable descendant counts bottom-up with memoization in O(N) total time and zero `String` allocations.
+/// Maps a thread run status to an attention-priority rank for collapsed subtree status rollup dots.
 ///
 /// # Arguments
 ///
-/// - `&'a str` - Thread identifier to count descendants for.
-/// - `&HashMap<&'a str, Vec<&'a ThreadSidebarRowMeta>>` - Borrowed parent-to-children map.
-/// - `usize` - Current tree depth guard.
-/// - `&mut HashSet<&'a str>` - Active recursion stack preventing cycles.
-/// - `&mut HashMap<&'a str, usize>` - Memoized descendant counts.
+/// - `ThreadRunStatus` - Candidate descendant thread run status.
 ///
 /// # Returns
 ///
-/// - `usize` - Total count of reachable descendant threads.
-fn count_thread_descendants_memo<'a>(
+/// - `u8` - Priority rank (`3` = `AwaitingApproval`, `2` = `Running`, `1` = `Failed`, `0` = quiescent).
+#[must_use]
+fn subtree_rollup_priority(status: ThreadRunStatus) -> u8 {
+    match status {
+        ThreadRunStatus::AwaitingApproval => 3,
+        ThreadRunStatus::Running => 2,
+        ThreadRunStatus::Failed => 1,
+        ThreadRunStatus::Completed | ThreadRunStatus::Idle => 0,
+    }
+}
+
+/// Computes reachable descendant counts and highest-priority attention status bottom-up with memoization in O(N) total time and zero `String` allocations.
+///
+/// # Arguments
+///
+/// - `&'a str` - Parent thread identifier whose descendants are inspected.
+/// - `&ThreadTreeFlattenContext<'a>` - Shared borrowed thread hierarchy and live status context.
+/// - `usize` - Current recursion depth.
+/// - `&mut HashSet<&'a str>` - Active recursion stack preventing cycles.
+/// - `&mut HashMap<&'a str, (usize, Option<ThreadRunStatus>)>` - Memoized descendant summaries.
+///
+/// # Returns
+///
+/// - `(usize, Option<ThreadRunStatus>)` - Total descendant count and highest-priority attention status.
+fn inspect_thread_descendants_memo<'a>(
     thread_id: &'a str,
-    children_by_parent: &HashMap<&'a str, Vec<&'a ThreadSidebarRowMeta>>,
+    tree_ctx: &ThreadTreeFlattenContext<'a>,
     depth: usize,
     active_stack: &mut HashSet<&'a str>,
-    memo: &mut HashMap<&'a str, usize>,
-) -> usize {
+    memo: &mut HashMap<&'a str, (usize, Option<ThreadRunStatus>)>,
+) -> (usize, Option<ThreadRunStatus>) {
     if depth >= HIST_SUBTREE_MAX_DEPTH {
-        return 0;
+        return (0, None);
     }
     if let Some(&cached) = memo.get(thread_id) {
         return cached;
     }
+    let threads: &'a [ThreadSidebarRowMeta] = tree_ctx.get_threads();
+    let children_by_parent: &'a HashMap<&'a str, Vec<usize>> = tree_ctx.get_children_by_parent();
+    let run_struct: &'a BTreeMap<String, (ThreadRunStatus, usize)> = tree_ctx.get_run_struct();
     let Some(children) = children_by_parent.get(thread_id) else {
-        let _: Option<usize> = memo.insert(thread_id, 0);
-        return 0;
+        let _: Option<(usize, Option<ThreadRunStatus>)> = memo.insert(thread_id, (0, None));
+        return (0, None);
     };
     let mut total: usize = 0;
-    for child in children.iter() {
+    let mut best_status: Option<ThreadRunStatus> = None;
+    let mut best_rank: u8 = 0;
+    for &child_idx in children.iter() {
+        let Some(child) = threads.get(child_idx) else {
+            continue;
+        };
         let cid: &'a str = child.get_id().as_str();
         if !active_stack.insert(cid) {
             continue;
         }
         total = total.saturating_add(1);
-        total = total.saturating_add(count_thread_descendants_memo(
-            cid,
-            children_by_parent,
-            depth.saturating_add(1),
-            active_stack,
-            memo,
-        ));
+        let child_status: ThreadRunStatus = run_struct
+            .get(cid)
+            .map(|(st, _): &(ThreadRunStatus, usize)| *st)
+            .unwrap_or_else(|| child.get_last_run_status());
+        let child_rank: u8 = subtree_rollup_priority(child_status);
+        if child_rank > best_rank {
+            best_rank = child_rank;
+            best_status = Some(child_status);
+        }
+        let (sub_count, sub_status): (usize, Option<ThreadRunStatus>) =
+            inspect_thread_descendants_memo(
+                cid,
+                tree_ctx,
+                depth.saturating_add(1),
+                active_stack,
+                memo,
+            );
         let _: bool = active_stack.remove(cid);
+        total = total.saturating_add(sub_count);
+        if let Some(st) = sub_status {
+            let sub_rank: u8 = subtree_rollup_priority(st);
+            if sub_rank > best_rank {
+                best_rank = sub_rank;
+                best_status = Some(st);
+            }
+        }
     }
-    let _: Option<usize> = memo.insert(thread_id, total);
-    total
+    let summary: (usize, Option<ThreadRunStatus>) = (total, best_status);
+    let _: Option<(usize, Option<ThreadRunStatus>)> = memo.insert(thread_id, summary);
+    summary
 }
 
-/// Flattens a root thread and its currently expanded sub-agent descendants in depth-first order using borrowed `&str` keys and memoized O(N) descendant counts.
+/// Flattens a root thread and its currently expanded sub-agent descendants in depth-first order with continuous rail metadata using borrowed `&str` keys and memoized O(N) descendant summaries.
 ///
 /// # Arguments
 ///
-/// - `&'a ThreadSidebarRowMeta` - Thread metadata node to emit.
-/// - `usize` - Nesting depth (`0` for root threads).
-/// - `&HashMap<&'a str, Vec<&'a ThreadSidebarRowMeta>>` - Borrowed map of parent thread id to direct child rows.
-/// - `&BTreeSet<String>` - Currently expanded parent thread identifiers.
+/// - `usize` - Index of the thread metadata node inside `tree_ctx`.
+/// - `(usize, bool)` - Tuple of `(depth, is_last_sibling)` for this node.
+/// - `&ThreadTreeFlattenContext<'a>` - Shared read-only thread hierarchy and live status context.
+/// - `&[(bool, bool)]` - Ancestor rail continuation flags for levels above this node.
 /// - `&mut HashSet<&'a str>` - Borrowed visited thread identifiers guarding against cycles.
-/// - `&mut HashMap<&'a str, usize>` - Memoized descendant count cache.
-/// - `&mut Vec<(&'a ThreadSidebarRowMeta, usize, usize, bool)>` - Output list of `(entry, depth, descendant_count, is_expanded)`.
+/// - `&mut HashMap<&'a str, (usize, Option<ThreadRunStatus>)>` - Memoized descendant count and rollup cache.
+/// - `&mut Vec<FlattenedThreadTreeRow>` - Destination flattened tree rows.
 fn flatten_thread_subtree<'a>(
-    entry: &'a ThreadSidebarRowMeta,
-    depth: usize,
-    children_by_parent: &HashMap<&'a str, Vec<&'a ThreadSidebarRowMeta>>,
-    expanded: &BTreeSet<String>,
+    entry_index: usize,
+    pos_info: (usize, bool),
+    tree_ctx: &ThreadTreeFlattenContext<'a>,
+    ancestor_rails: &[(bool, bool)],
     visited: &mut HashSet<&'a str>,
-    desc_memo: &mut HashMap<&'a str, usize>,
-    out: &mut Vec<(&'a ThreadSidebarRowMeta, usize, usize, bool)>,
+    desc_memo: &mut HashMap<&'a str, (usize, Option<ThreadRunStatus>)>,
+    out: &mut Vec<FlattenedThreadTreeRow>,
 ) {
+    let (depth, is_last_sibling): (usize, bool) = pos_info;
+    let threads: &'a [ThreadSidebarRowMeta] = tree_ctx.get_threads();
+    let children_by_parent: &'a HashMap<&'a str, Vec<usize>> = tree_ctx.get_children_by_parent();
+    let expanded: &BTreeSet<String> = tree_ctx.get_expanded();
+    let active_ancestors: &HashSet<&'a str> = tree_ctx.get_active_ancestors();
+    let Some(entry) = threads.get(entry_index) else {
+        return;
+    };
     let tid: &'a str = entry.get_id().as_str();
     if !visited.insert(tid) {
         return;
     }
     let mut active_stack: HashSet<&'a str> = HashSet::new();
     let _: bool = active_stack.insert(tid);
-    let descendant_count: usize =
-        count_thread_descendants_memo(tid, children_by_parent, depth, &mut active_stack, desc_memo);
+    let (descendant_count, rollup_opt): (usize, Option<ThreadRunStatus>) =
+        inspect_thread_descendants_memo(tid, tree_ctx, depth, &mut active_stack, desc_memo);
     let is_expanded: bool = descendant_count > 0 && expanded.contains(tid);
-    out.push((entry, depth, descendant_count, is_expanded));
+    let is_on_active_path: bool = active_ancestors.contains(tid);
+    let collapsed_rollup_status: Option<ThreadRunStatus> =
+        if is_expanded { None } else { rollup_opt };
+    let mut row: FlattenedThreadTreeRow = FlattenedThreadTreeRow::new(
+        entry_index,
+        depth,
+        descendant_count,
+        is_expanded,
+        is_last_sibling,
+        is_on_active_path,
+    );
+    let _: &mut FlattenedThreadTreeRow = row
+        .set_ancestor_rails(ancestor_rails.to_vec())
+        .set_collapsed_rollup_status(collapsed_rollup_status);
+    out.push(row);
     if !is_expanded || depth >= HIST_SUBTREE_MAX_DEPTH {
         return;
     }
     if let Some(children) = children_by_parent.get(tid) {
-        for child in children.iter() {
+        let child_len: usize = children.len();
+        let mut next_rails: Vec<(bool, bool)> = Vec::with_capacity(ancestor_rails.len() + 1);
+        next_rails.extend_from_slice(ancestor_rails);
+        if depth > 0 {
+            next_rails.push((!is_last_sibling, is_on_active_path));
+        }
+        for (c_idx, &child_entry_idx) in children.iter().enumerate() {
+            let child_is_last: bool = c_idx + 1 == child_len;
             flatten_thread_subtree(
-                child,
-                depth.saturating_add(1),
-                children_by_parent,
-                expanded,
+                child_entry_idx,
+                (depth.saturating_add(1), child_is_last),
+                tree_ctx,
+                &next_rails,
                 visited,
                 desc_memo,
                 out,
@@ -1208,57 +1355,209 @@ fn flatten_thread_subtree<'a>(
     }
 }
 
-/// Builds the interactive expand/collapse chevron toggle for a thread with sub-agent children.
+/// Paints continuous VS-Code-style `1px` ancestor tree rails and a smooth `├`/`└` elbow for a nested sidebar sub-session row.
 ///
 /// # Arguments
 ///
-/// - `String` - Thread identifier toggled on click.
-/// - `bool` - Whether the thread subtree is currently expanded.
-/// - `usize` - Total descendant count used for accessible description.
-/// - `Color` - Foreground chevron stroke color.
+/// - `usize` - Visual tree nesting depth (`>= 1`).
+/// - `bool` - `true` when this row is the last sibling under its parent (terminates rail at midpoint).
+/// - `bool` - `true` when this row lies along the active thread ancestor path.
+/// - `&[(bool, bool)]` - Ancestor rail flags `(continues_below, is_active_ancestor)` for columns `0..(depth - 1)`.
+/// - `Rect` - Gutter canvas bounding rectangle in logical pixels.
+/// - `&mut DisplayList` - Target GPU display list.
+/// - `ThemePalette` - Active resolved theme palette.
+fn draw_sidebar_tree_rail_gutter(
+    depth: usize,
+    is_last_sibling: bool,
+    is_on_active_path: bool,
+    ancestor_rails: &[(bool, bool)],
+    bounds: Rect,
+    dl: &mut DisplayList,
+    pal: ThemePalette,
+) {
+    if depth == 0 || bounds.get_width() < 4.0 || bounds.get_height() < 4.0 {
+        return;
+    }
+    let vis_depth: usize = depth.min(HIST_SUBTREE_MAX_INDENT_LEVELS);
+    let top_y: f32 = bounds.get_y();
+    let bot_y: f32 = bounds.get_y() + bounds.get_height();
+    let mid_y: f32 = top_y + bounds.get_height() * 0.5;
+    let sw: f32 = HIST_SUBTREE_RAIL_STROKE_PX;
+    let base_col: Color = pal.get_border();
+    let active_col: Color = pal.get_primary();
+    for (col_idx, &(continues_below, is_active_anc)) in ancestor_rails
+        .iter()
+        .take(vis_depth.saturating_sub(1))
+        .enumerate()
+    {
+        if !continues_below {
+            continue;
+        }
+        let rail_x: f32 =
+            bounds.get_x() + SPACE_SM + (col_idx as f32) * HIST_SUBTREE_INDENT_STEP_PX + 4.0;
+        let col: Color = if is_active_anc { active_col } else { base_col };
+        dl.push(DrawCommand::Line {
+            from: Point::new(rail_x, top_y),
+            to: Point::new(rail_x, bot_y),
+            color: col,
+            width: sw,
+        });
+    }
+    let own_col_idx: usize = vis_depth.saturating_sub(1);
+    let own_x: f32 =
+        bounds.get_x() + SPACE_SM + (own_col_idx as f32) * HIST_SUBTREE_INDENT_STEP_PX + 4.0;
+    let end_x: f32 = (bounds.get_x() + bounds.get_width() - 2.0).max(own_x + 4.0);
+    let curve_r: f32 = HIST_SUBTREE_RAIL_CURVE_R_PX
+        .min((end_x - own_x) * 0.55)
+        .min((mid_y - top_y).max(1.5));
+    let own_col: Color = if is_on_active_path {
+        active_col
+    } else {
+        base_col
+    };
+    let elbow_top_y: f32 = (mid_y - curve_r).max(top_y);
+    if elbow_top_y > top_y {
+        dl.push(DrawCommand::Line {
+            from: Point::new(own_x, top_y),
+            to: Point::new(own_x, elbow_top_y),
+            color: own_col,
+            width: sw,
+        });
+    }
+    if !is_last_sibling && bot_y > elbow_top_y {
+        dl.push(DrawCommand::Line {
+            from: Point::new(own_x, elbow_top_y),
+            to: Point::new(own_x, bot_y),
+            color: base_col,
+            width: sw,
+        });
+    }
+    let arc_cx: f32 = own_x + curve_r;
+    let arc_cy: f32 = elbow_top_y;
+    let arc_segs: usize = 4;
+    for step in 0..arc_segs {
+        let a0: f32 = PI - (PI * 0.5) * (step as f32 / arc_segs as f32);
+        let a1: f32 = PI - (PI * 0.5) * ((step + 1) as f32 / arc_segs as f32);
+        dl.push(DrawCommand::Line {
+            from: Point::new(arc_cx + curve_r * a0.cos(), arc_cy + curve_r * a0.sin()),
+            to: Point::new(arc_cx + curve_r * a1.cos(), arc_cy + curve_r * a1.sin()),
+            color: own_col,
+            width: sw,
+        });
+    }
+    if end_x > arc_cx {
+        dl.push(DrawCommand::Line {
+            from: Point::new(arc_cx, mid_y),
+            to: Point::new(end_x, mid_y),
+            color: own_col,
+            width: sw,
+        });
+    }
+}
+
+/// Builds the right-aligned clickable subtree pill toggle with vector chevron, descendant count, collapsed status rollup dot, and stopped event bubbling.
+///
+/// # Arguments
+///
+/// - `String` - Parent thread identifier toggled on click.
+/// - `(bool, usize, Option<ThreadRunStatus>)` - Tuple of `(is_expanded, descendant_count, collapsed_rollup)`.
+/// - `Color` - Effective opaque resting background of the enclosing row for WCAG contrast.
 /// - `AppLocale` - Active UI locale for accessible expand/collapse copy.
 /// - `ThemeTokens` - Active resolved design tokens.
 /// - `AgentClientState` - Shared reactive client state.
 ///
 /// # Returns
 ///
-/// - `NodeId` - Mounted chevron toggle button node with event bubbling stopped.
-fn build_subtree_toggle_button(
+/// - `NodeId` - Mounted interactive subtree toggle pill node with event bubbling stopped.
+fn build_subtree_toggle_pill(
     thread_id: String,
-    is_expanded: bool,
-    descendant_count: usize,
-    title_fg: Color,
+    pill_state: (bool, usize, Option<ThreadRunStatus>),
+    row_eff_bg: Color,
     locale: AppLocale,
     tokens: ThemeTokens,
     state: AgentClientState,
 ) -> NodeId {
+    let (is_expanded, descendant_count, collapsed_rollup): (bool, usize, Option<ThreadRunStatus>) =
+        pill_state;
     let lp: ThemePalette = tokens.get_palette();
     let lg: ThemeGeometry = tokens.get_geometry();
-    let radius: f32 = lg.get_radius_sm();
+    let pill_bg: Color = if is_expanded {
+        ThemeTokens::blend_over(lp.get_primary().with_alpha(26), row_eff_bg)
+    } else {
+        ThemeTokens::blend_over(lp.get_muted().with_alpha(180), row_eff_bg)
+    };
+    let pill_fg: Color = if is_expanded {
+        lp.readable_foreground_with(lp.get_primary(), pill_bg)
+    } else {
+        lp.readable_foreground_with(lp.get_foreground(), pill_bg)
+    };
+    let pill_border: Border = Border::new(
+        lg.get_border_width(),
+        if is_expanded {
+            lp.get_primary().with_alpha(96)
+        } else {
+            lp.get_border()
+        },
+    );
+    let hover_bg: Color = ThemeTokens::blend_over(lp.get_primary().with_alpha(38), row_eff_bg);
+    let press_bg: Color = ThemeTokens::blend_over(lp.get_primary().with_alpha(54), row_eff_bg);
     let btn_style: Style = style! {
-        Width::Size(Length::Number(HIST_SUBTREE_TOGGLE_SIZE_PX))
-        Height::Size(Length::Number(HIST_SUBTREE_TOGGLE_SIZE_PX))
+        Width::Size(Length::FitContent)
+        Height::Size(Length::Number(HIST_SUBTREE_PILL_HEIGHT_PX))
         Flex::Direction(FlexDirection::Row)
         Flex::AlignItems(AlignItems::Center)
         Flex::JustifyContent(JustifyContent::Center)
+        Space::Gap(Length::Number(3.5))
+        Space::Padding(Edges::new(0.0, 7.0, 0.0, 6.0))
         Flex::Shrink(FlexFactor::None)
-        Paint::Background(COLOR_TRANSPARENT)
-        Paint::Radius(Length::Number(radius))
+        Paint::Background(pill_bg)
+        Paint::Border(Border::new(pill_border.get_width(), pill_border.get_color()))
+        Paint::Radius(Length::Number(RADIUS_PILL))
         Interact::Cursor(CursorIcon::Pointer)
         Interact::StopEvent(Toggle::On)
     };
     let icon_style: Style = style! {
-        Width::Size(Length::Number(12.0))
-        Height::Size(Length::Number(12.0))
+        Width::Size(Length::Number(10.0))
+        Height::Size(Length::Number(10.0))
         Flex::Shrink(FlexFactor::None)
         Interact::PointerEvents(PointerEvents::None)
     };
     let paint_chevron = move |bounds: Rect, dl: &mut DisplayList| {
-        EuvIcon::draw_disclosure_chevron(is_expanded, bounds, dl, title_fg);
+        EuvIcon::draw_disclosure_chevron(is_expanded, bounds, dl, pill_fg);
     };
-    let tid_click: String = thread_id.clone();
-    let st_click: AgentClientState = state.clone();
+    let count_lbl_style: Style = style! {
+        Text::Family(FontFamily::Monospace)
+        Text::Size(Length::Number(10.5))
+        Text::Weight(FontWeight::SemiBold)
+        Text::Color(pill_fg)
+        Flex::Shrink(FlexFactor::None)
+        Interact::PointerEvents(PointerEvents::None)
+    };
+    let rollup_dot_opt: Option<NodeId> = collapsed_rollup.and_then(|st: ThreadRunStatus| {
+        let dot_col: Color = match st {
+            ThreadRunStatus::AwaitingApproval => lp.get_warning(),
+            ThreadRunStatus::Running => lp.get_primary(),
+            ThreadRunStatus::Failed => lp.get_destructive(),
+            ThreadRunStatus::Completed | ThreadRunStatus::Idle => return None,
+        };
+        let dot_style: Style = style! {
+            Width::Size(Length::Number(HIST_SUBTREE_DOT_SIZE_PX))
+            Height::Size(Length::Number(HIST_SUBTREE_DOT_SIZE_PX))
+            Paint::Background(dot_col)
+            Paint::Radius(Length::Number(RADIUS_PILL))
+            Flex::Shrink(FlexFactor::None)
+            Interact::PointerEvents(PointerEvents::None)
+        };
+        Some(view! {
+            view {
+                style: dot_style
+            }
+        })
+    });
+    let tid_click: String = thread_id;
+    let st_click: AgentClientState = state;
     let count_str: String = descendant_count.to_string();
+    let count_badge_text: String = format!("+{descendant_count}");
     let a11y_key: &str = if is_expanded {
         I18N_KEY_HISTORY_COLLAPSE_SUBAGENTS
     } else {
@@ -1273,9 +1572,16 @@ fn build_subtree_toggle_button(
             on_click: move |_: &Event| {
                 st_click.toggle_thread_subtree_expanded(&tid_click);
             }
+            if let Some(dot_node) = rollup_dot_opt {
+                { dot_node }
+            }
             canvas {
                 style: icon_style
                 painter: paint_chevron
+            }
+            text {
+                style: count_lbl_style
+                { count_badge_text }
             }
         }
     };
@@ -1289,18 +1595,7 @@ fn build_subtree_toggle_button(
         },
         (),
     );
-    let hover_bg: Color =
-        ThemeTokens::blend_over(lp.get_foreground().with_alpha(20), lp.get_card());
-    let press_bg: Color =
-        ThemeTokens::blend_over(lp.get_foreground().with_alpha(34), lp.get_card());
-    attach_history_interactive_paint(
-        btn,
-        COLOR_TRANSPARENT,
-        hover_bg,
-        press_bg,
-        Border::new(0.0, COLOR_TRANSPARENT),
-        radius,
-    );
+    attach_history_interactive_paint(btn, pill_bg, hover_bg, press_bg, pill_border, RADIUS_PILL);
     btn
 }
 
@@ -1584,11 +1879,33 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
     let multi_select_sig: Signal<bool> = state.get_history_multi_select();
     let selected_ids_sig: Signal<BTreeSet<String>> = state.get_history_selected_ids();
     let locale_head_sig: Signal<AppLocale> = state.get_active_locale();
+    let threads_head_sig: Signal<Vec<AgentConversationThread>> = state.get_threads();
+    let expanded_head_sig: Signal<BTreeSet<String>> = state.get_expanded_thread_subtrees();
+    let st_head: AgentClientState = state.clone();
     let build_threads_heading = move || -> Vec<NodeId> {
         let head_loc: AppLocale = locale_head_sig.get();
         let is_ms: bool = multi_select_sig.get();
         let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let lp: ThemePalette = live_tok.get_palette();
+        let lg: ThemeGeometry = live_tok.get_geometry();
+        let expanded_set: BTreeSet<String> = expanded_head_sig.get();
+        let parent_ids: BTreeSet<String> =
+            threads_head_sig.with_ref(|items: &Vec<AgentConversationThread>| -> BTreeSet<String> {
+                let known: BTreeSet<&str> = items
+                    .iter()
+                    .map(|item: &AgentConversationThread| item.get_id().as_str())
+                    .collect();
+                let mut parents: BTreeSet<String> = BTreeSet::new();
+                for item in items.iter() {
+                    if let Some(pid) = item.try_get_parent_thread_id()
+                        && known.contains(pid.as_str())
+                        && pid.as_str() != item.get_id().as_str()
+                    {
+                        let _: bool = parents.insert(pid.clone());
+                    }
+                }
+                parents
+            });
         let heading_txt_style: Style = style! {
             Text::Size(Length::Number(11.0))
             Text::Weight(FontWeight::SemiBold)
@@ -1605,7 +1922,72 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
             Space::Padding(Edges::new(SPACE_XS, SPACE_SM, 4.0, SPACE_SM))
             Flex::Shrink(FlexFactor::None)
         };
-        let _is_ms: bool = is_ms;
+        let toggle_all_opt: Option<NodeId> = if !is_ms && !parent_ids.is_empty() {
+            let all_expanded: bool = parent_ids
+                .iter()
+                .all(|pid: &String| expanded_set.contains(pid.as_str()));
+            let lbl_text: &str = if all_expanded {
+                t(head_loc, I18N_KEY_HISTORY_COLLAPSE_ALL)
+            } else {
+                t(head_loc, I18N_KEY_HISTORY_EXPAND_ALL)
+            };
+            let idle_surf: SurfaceColors =
+                lp.interaction_colors(InteractionRole::GhostSurface, false, false, false);
+            let hov_surf: SurfaceColors =
+                lp.interaction_colors(InteractionRole::GhostSurface, false, true, false);
+            let press_surf: SurfaceColors =
+                lp.interaction_colors(InteractionRole::GhostSurface, false, true, true);
+            let btn_rad: f32 = lg.get_radius_sm();
+            let btn_style: Style = style! {
+                Width::Size(Length::FitContent)
+                Height::Size(Length::Number(20.0))
+                Flex::Direction(FlexDirection::Row)
+                Flex::AlignItems(AlignItems::Center)
+                Space::Padding(Edges::new(0.0, 6.0, 0.0, 6.0))
+                Paint::Background(idle_surf.get_bg())
+                Paint::Radius(Length::Number(btn_rad))
+                Flex::Shrink(FlexFactor::None)
+                Interact::Cursor(CursorIcon::Pointer)
+            };
+            let txt_style: Style = style! {
+                Text::Size(Length::Number(10.5))
+                Text::Weight(FontWeight::Medium)
+                Text::Color(lp.get_muted_foreground())
+                Flex::Shrink(FlexFactor::None)
+                Interact::PointerEvents(PointerEvents::None)
+            };
+            let st_toggle_all: AgentClientState = st_head.clone();
+            let a11y_lbl: String = lbl_text.to_string();
+            let btn: NodeId = view! {
+                row {
+                    style: btn_style
+                    role: A11yRole::Button
+                    a11y_label: a11y_lbl
+                    on_click: move |_: &Event| {
+                        if all_expanded {
+                            st_toggle_all.collapse_all_thread_subtrees();
+                        } else {
+                            st_toggle_all.expand_all_thread_subtrees();
+                        }
+                    }
+                    text {
+                        style: txt_style
+                        { lbl_text }
+                    }
+                }
+            };
+            attach_history_interactive_paint(
+                btn,
+                idle_surf.get_bg(),
+                hov_surf.get_bg(),
+                press_surf.get_bg(),
+                Border::new(0.0, COLOR_TRANSPARENT),
+                btn_rad,
+            );
+            Some(btn)
+        } else {
+            None
+        };
         let sec_threads_title: &str = t(head_loc, I18N_KEY_SIDEBAR_THREADS);
         let heading_row: NodeId = view! {
             row {
@@ -1613,6 +1995,9 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                 text {
                     style: heading_txt_style
                     { sec_threads_title }
+                }
+                if let Some(toggle_all_btn) = toggle_all_opt {
+                    { toggle_all_btn }
                 }
             }
         };
@@ -1881,8 +2266,30 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
             .iter()
             .map(|entry: &ThreadSidebarRowMeta| entry.get_id().as_str())
             .collect();
-        let mut children_by_parent: HashMap<&str, Vec<&ThreadSidebarRowMeta>> = HashMap::new();
-        for entry in threads.iter() {
+        let index_by_id: HashMap<&str, usize> = threads
+            .iter()
+            .enumerate()
+            .map(|(idx, entry): (usize, &ThreadSidebarRowMeta)| (entry.get_id().as_str(), idx))
+            .collect();
+        let mut active_ancestors: HashSet<&str> = HashSet::new();
+        {
+            let mut cursor: &str = active_id.as_str();
+            while active_ancestors.insert(cursor) {
+                let parent_opt: Option<&str> = index_by_id
+                    .get(cursor)
+                    .and_then(|&idx: &usize| threads.get(idx))
+                    .and_then(|t: &ThreadSidebarRowMeta| t.try_get_parent_thread_id().as_deref());
+                let Some(pid) = parent_opt else {
+                    break;
+                };
+                if !known_ids.contains(pid) || pid == cursor {
+                    break;
+                }
+                cursor = pid;
+            }
+        }
+        let mut children_by_parent: HashMap<&str, Vec<usize>> = HashMap::new();
+        for (idx, entry) in threads.iter().enumerate() {
             if let Some(pid) = entry.try_get_parent_thread_id()
                 && known_ids.contains(pid.as_str())
                 && pid.as_str() != entry.get_id().as_str()
@@ -1890,38 +2297,54 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                 children_by_parent
                     .entry(pid.as_str())
                     .or_default()
-                    .push(entry);
+                    .push(idx);
             }
         }
-        let is_root_thread = |entry: &&ThreadSidebarRowMeta| -> bool {
-            match entry.try_get_parent_thread_id() {
-                Some(pid) => {
-                    !known_ids.contains(pid.as_str()) || pid.as_str() == entry.get_id().as_str()
-                }
-                None => true,
-            }
-        };
-        let local_threads: Vec<&ThreadSidebarRowMeta> = threads
+        let local_threads: Vec<usize> = threads
             .iter()
-            .filter(|entry: &&ThreadSidebarRowMeta| {
-                is_root_thread(entry) && !entry.get_execution_target().is_remote()
+            .enumerate()
+            .filter(|(_, entry): &(usize, &ThreadSidebarRowMeta)| {
+                let is_root: bool = match entry.try_get_parent_thread_id() {
+                    Some(pid) => {
+                        !known_ids.contains(pid.as_str()) || pid.as_str() == entry.get_id().as_str()
+                    }
+                    None => true,
+                };
+                is_root && !entry.get_execution_target().is_remote()
             })
+            .map(|(idx, _): (usize, &ThreadSidebarRowMeta)| idx)
             .collect();
-        let remote_threads: Vec<&ThreadSidebarRowMeta> = threads
+        let remote_threads: Vec<usize> = threads
             .iter()
-            .filter(|entry: &&ThreadSidebarRowMeta| {
-                is_root_thread(entry) && entry.get_execution_target().is_remote()
+            .enumerate()
+            .filter(|(_, entry): &(usize, &ThreadSidebarRowMeta)| {
+                let is_root: bool = match entry.try_get_parent_thread_id() {
+                    Some(pid) => {
+                        !known_ids.contains(pid.as_str()) || pid.as_str() == entry.get_id().as_str()
+                    }
+                    None => true,
+                };
+                is_root && entry.get_execution_target().is_remote()
             })
+            .map(|(idx, _): (usize, &ThreadSidebarRowMeta)| idx)
             .collect();
         let show_split_headers: bool = !remote_threads.is_empty();
-        let thread_groups: [(&str, Vec<&ThreadSidebarRowMeta>); 2] = [
+        let thread_groups: [(&str, Vec<usize>); 2] = [
             (t(list_loc, I18N_KEY_SIDEBAR_LOCAL_THREADS), local_threads),
             (t(list_loc, I18N_KEY_SIDEBAR_REMOTE_THREADS), remote_threads),
         ];
+        let tree_ctx: ThreadTreeFlattenContext<'_> = ThreadTreeFlattenContext::new(
+            &threads,
+            &children_by_parent,
+            &expanded_subtrees,
+            &active_ancestors,
+            &run_struct,
+        );
         let mut rows: Vec<NodeId> = Vec::with_capacity(threads.len() + 2);
         let mut next_visuals: HashMap<String, HistoryRowVisuals> =
             HashMap::with_capacity(threads.len());
-        let mut desc_memo: HashMap<&str, usize> = HashMap::with_capacity(threads.len());
+        let mut desc_memo: HashMap<&str, (usize, Option<ThreadRunStatus>)> =
+            HashMap::with_capacity(threads.len());
         let row_radius: f32 = lg.get_radius_md();
         let active_press_default: Color = lp
             .interaction_colors(InteractionRole::NavItem, true, true, true)
@@ -1933,15 +2356,16 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
             if group_items.is_empty() {
                 continue;
             }
-            let mut flat_items: Vec<(&ThreadSidebarRowMeta, usize, usize, bool)> =
-                Vec::with_capacity(group_items.len());
+            let mut flat_items: Vec<FlattenedThreadTreeRow> = Vec::with_capacity(group_items.len());
             let mut visited: HashSet<&str> = HashSet::with_capacity(group_items.len());
-            for root_entry in group_items.iter() {
+            let root_count: usize = group_items.len();
+            for (r_idx, &root_idx) in group_items.iter().enumerate() {
+                let is_last_root: bool = r_idx + 1 == root_count;
                 flatten_thread_subtree(
-                    root_entry,
-                    0,
-                    &children_by_parent,
-                    &expanded_subtrees,
+                    root_idx,
+                    (0, is_last_root),
+                    &tree_ctx,
+                    &[],
                     &mut visited,
                     &mut desc_memo,
                     &mut flat_items,
@@ -1953,7 +2377,7 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                     Flex::Direction(FlexDirection::Row)
                     Flex::AlignItems(AlignItems::Center)
                     Flex::JustifyContent(JustifyContent::SpaceBetween)
-                    Space::Padding(Edges::new(3.0, SPACE_SM, 1.0, SPACE_SM))
+                    Space::Padding(Edges::new(4.0, SPACE_SM, 2.0, SPACE_SM))
                     Flex::Shrink(FlexFactor::None)
                 };
                 let grp_title_style: Style = style! {
@@ -1982,7 +2406,18 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                     }
                 });
             }
-            for (entry, depth, descendant_count, is_expanded) in flat_items.into_iter() {
+            for (flat_idx, flat_row) in flat_items.into_iter().enumerate() {
+                let Some(entry) = threads.get(flat_row.get_entry_index()) else {
+                    continue;
+                };
+                let depth: usize = flat_row.get_depth();
+                let descendant_count: usize = flat_row.get_descendant_count();
+                let is_expanded: bool = flat_row.get_is_expanded();
+                let is_last_sibling: bool = flat_row.get_is_last_sibling();
+                let is_on_active_path: bool = flat_row.get_is_on_active_path();
+                let collapsed_rollup: Option<ThreadRunStatus> =
+                    flat_row.try_get_collapsed_rollup_status();
+                let is_child_row: bool = depth > 0;
                 let is_active: bool = entry.get_id().as_str() == active_id.as_str();
                 let thread_id: String = entry.get_id().clone();
                 let is_selected: bool =
@@ -2004,59 +2439,80 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                     .map(|rt: &ThreadSidebarRuntime| rt.get_active_tool_hint().as_str())
                     .unwrap_or("");
                 let is_approval: bool = status == ThreadRunStatus::AwaitingApproval;
-                let (row_bg, row_border, hover_bg, row_eff_bg): (Color, Border, Color, Color) =
-                    if is_selected {
-                        let pri_col: Color = lp.get_primary();
-                        let fill: Color = ThemeTokens::blend_over(
-                            pri_col.with_alpha(HIST_SELECTED_BG_ALPHA),
-                            lp.get_card(),
-                        );
-                        let h_fill: Color = ThemeTokens::blend_over(
-                            pri_col.with_alpha(HIST_SELECTED_HOVER_ALPHA),
-                            lp.get_card(),
-                        );
-                        let border: Border = Border::new(HIST_SELECTED_BORDER_PX, pri_col);
-                        (fill, border, h_fill, fill)
-                    } else if is_approval && !is_multi_select {
-                        let warn_col: Color = lp.get_warning();
-                        let bg_alpha: u8 = if is_active {
-                            HIST_APPROVAL_ACTIVE_BG_ALPHA
-                        } else {
-                            HIST_APPROVAL_BG_ALPHA
-                        };
-                        let fill: Color =
-                            ThemeTokens::blend_over(warn_col.with_alpha(bg_alpha), lp.get_card());
-                        let h_fill: Color = ThemeTokens::blend_over(
-                            warn_col.with_alpha(HIST_APPROVAL_HOVER_ALPHA),
-                            lp.get_card(),
-                        );
-                        let border: Border = Border::new(HIST_APPROVAL_BORDER_PX, warn_col);
-                        (fill, border, h_fill, fill)
+                let nav_active: bool = is_active && !is_multi_select;
+                let nav_idle: SurfaceColors =
+                    lp.interaction_colors(InteractionRole::NavItem, nav_active, false, false);
+                let nav_hover: SurfaceColors =
+                    lp.interaction_colors(InteractionRole::NavItem, nav_active, true, false);
+                let nav_press: SurfaceColors =
+                    lp.interaction_colors(InteractionRole::NavItem, nav_active, true, true);
+                let (row_bg, row_border, hover_bg, press_bg, row_eff_bg, title_fg): (
+                    Color,
+                    Border,
+                    Color,
+                    Color,
+                    Color,
+                    Color,
+                ) = if is_selected {
+                    let pri_col: Color = lp.get_primary();
+                    let fill: Color = ThemeTokens::blend_over(
+                        pri_col.with_alpha(HIST_SELECTED_BG_ALPHA),
+                        lp.get_card(),
+                    );
+                    let h_fill: Color = ThemeTokens::blend_over(
+                        pri_col.with_alpha(HIST_SELECTED_HOVER_ALPHA),
+                        lp.get_card(),
+                    );
+                    let p_fill: Color = ThemeTokens::blend_over(
+                        pri_col.with_alpha(HIST_SELECTED_HOVER_ALPHA.saturating_add(16)),
+                        lp.get_card(),
+                    );
+                    let border: Border = Border::new(HIST_SELECTED_BORDER_PX, pri_col);
+                    let fg: Color = lp.readable_foreground_with(lp.get_foreground(), fill);
+                    (fill, border, h_fill, p_fill, fill, fg)
+                } else if is_approval && !is_multi_select {
+                    let warn_col: Color = lp.get_warning();
+                    let bg_alpha: u8 = if is_active {
+                        HIST_APPROVAL_ACTIVE_BG_ALPHA
                     } else {
-                        let fill: Color = if is_active && !is_multi_select {
-                            lp.get_accent()
-                        } else {
-                            COLOR_TRANSPARENT
-                        };
-                        let eff: Color = if is_active && !is_multi_select {
-                            lp.get_accent()
-                        } else {
-                            lp.get_card()
-                        };
-                        (
-                            fill,
-                            Border::new(0.0, COLOR_TRANSPARENT),
-                            lp.get_accent(),
-                            eff,
-                        )
+                        HIST_APPROVAL_BG_ALPHA
                     };
-                let title_fg: Color = lp.readable_foreground_with(lp.get_foreground(), row_eff_bg);
+                    let fill: Color =
+                        ThemeTokens::blend_over(warn_col.with_alpha(bg_alpha), lp.get_card());
+                    let h_fill: Color = ThemeTokens::blend_over(
+                        warn_col.with_alpha(HIST_APPROVAL_HOVER_ALPHA),
+                        lp.get_card(),
+                    );
+                    let p_fill: Color = ThemeTokens::blend_over(
+                        warn_col.with_alpha(HIST_APPROVAL_HOVER_ALPHA.saturating_add(16)),
+                        lp.get_card(),
+                    );
+                    let border: Border = Border::new(HIST_APPROVAL_BORDER_PX, warn_col);
+                    let fg: Color = lp.readable_foreground_with(lp.get_foreground(), fill);
+                    (fill, border, h_fill, p_fill, fill, fg)
+                } else {
+                    let fill: Color = nav_idle.get_bg();
+                    let eff: Color = if fill.get_alpha() == 0 {
+                        lp.get_card()
+                    } else {
+                        ThemeTokens::blend_over(fill, lp.get_card())
+                    };
+                    let fg: Color = lp.readable_foreground_with(nav_idle.get_fg(), eff);
+                    (
+                        fill,
+                        Border::new(0.0, COLOR_TRANSPARENT),
+                        nav_hover.get_bg(),
+                        nav_press.get_bg(),
+                        eff,
+                        fg,
+                    )
+                };
                 let meta_fg: Color = if is_approval || is_selected {
                     lp.readable_foreground_with(lp.get_foreground(), row_eff_bg)
                 } else {
                     lp.get_muted_foreground()
                 };
-                let (badge_opt, timer_text_opt, meta_line, a11y_suffix): (
+                let (badge_opt, running_timer_node_opt, meta_line, a11y_suffix): (
                     Option<NodeId>,
                     Option<NodeId>,
                     String,
@@ -2068,7 +2524,7 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                     elapsed_secs,
                     pending_approvals,
                     active_hint,
-                    (list_loc, row_eff_bg, lp),
+                    (list_loc, row_eff_bg, lp, is_child_row),
                 );
                 let st_sel: AgentClientState = st_list.clone();
                 let consumed_click: Rc<Cell<bool>> = Rc::clone(&consumed_list);
@@ -2089,11 +2545,16 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                 } else {
                     FontWeight::Normal
                 };
+                let title_font_px: f32 = if is_child_row {
+                    HIST_CHILD_ROW_FONT_PX
+                } else {
+                    HIST_ROOT_ROW_FONT_PX
+                };
                 let row_title_style: Style = style! {
                     Flex::Grow(FlexFactor::One)
                     Flex::Shrink(FlexFactor::One)
                     Width::Min(Length::Number(0.0))
-                    Text::Size(Length::Number(13.0))
+                    Text::Size(Length::Number(title_font_px))
                     Text::Weight(title_weight)
                     Text::Color(title_fg)
                     Layout::Overflow(Overflow::Hidden)
@@ -2116,15 +2577,24 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                     Text::Overflow(TextOverflow::Ellipsis)
                     Interact::PointerEvents(PointerEvents::None)
                 };
-                let indent_px: f32 = (depth.min(HIST_SUBTREE_MAX_INDENT_LEVELS) as f32)
-                    * HIST_SUBTREE_INDENT_STEP_PX;
+                let pill_pad: Edges = if is_child_row {
+                    Edges::new(5.0, SPACE_SM, 5.0, SPACE_SM)
+                } else {
+                    Edges::new(6.0, SPACE_SM, 6.0, 4.0)
+                };
+                let pill_radius: f32 = if is_child_row {
+                    lg.get_radius_sm()
+                } else {
+                    row_radius
+                };
                 let item_style: Style = style! {
                     Width::Size(Length::Percent(100.0))
+                    Width::Min(Length::Number(0.0))
                     Flex::Direction(FlexDirection::Row)
                     Flex::AlignItems(AlignItems::Center)
                     Space::Gap(Length::Number(6.0))
-                    Space::Padding(Edges::new(6.0, SPACE_SM, 6.0, SPACE_SM + indent_px))
-                    Paint::Radius(Length::Number(row_radius))
+                    Space::Padding(pill_pad)
+                    Paint::Radius(Length::Number(pill_radius))
                     Paint::Background(row_bg)
                     Paint::Border(Border::new(row_border.get_width(), row_border.get_color()))
                     Layout::Overflow(Overflow::Hidden)
@@ -2142,16 +2612,11 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                 };
                 let base_title: String =
                     I18nLabels::default_thread_title(list_loc, entry.get_title());
-                let title_text: String = if depth > 0 {
-                    match entry.try_get_subagent_name() {
-                        Some(agent_name) if !agent_name.trim().is_empty() => {
-                            format!("↳ @{agent_name} · {base_title}")
-                        }
-                        _ => format!("↳ {base_title}"),
-                    }
-                } else {
-                    base_title
-                };
+                let title_text: String = format_sidebar_thread_title(
+                    depth,
+                    &base_title,
+                    entry.try_get_subagent_name().as_deref(),
+                );
                 let remote_pc_name_opt: Option<&str> = entry.get_execution_target().pc_name_ref();
                 let pc_prefix: &str = t(list_loc, I18N_KEY_COMMON_PC_PREFIX);
                 let remote_a11y: String = remote_pc_name_opt
@@ -2226,35 +2691,6 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                         }
                     }
                 };
-                if descendant_count > 0 && !is_multi_select {
-                    let count_bg: Color =
-                        ThemeTokens::blend_over(lp.get_primary().with_alpha(26), row_eff_bg);
-                    let count_fg: Color = lp.readable_foreground_with(lp.get_primary(), count_bg);
-                    let count_pill_style: Style = style! {
-                        Flex::Shrink(FlexFactor::None)
-                        Space::Padding(Edges::new(1.0, 5.0, 1.0, 5.0))
-                        Paint::Background(count_bg)
-                        Paint::Radius(Length::Number(999.0))
-                        Text::Size(Length::Number(10.0))
-                        Text::Weight(FontWeight::SemiBold)
-                        Text::Color(count_fg)
-                        Interact::PointerEvents(PointerEvents::None)
-                    };
-                    let count_label: String = format!("+{descendant_count}");
-                    let count_pill: NodeId = view! {
-                        text {
-                            style: count_pill_style
-                            { count_label }
-                        }
-                    };
-                    let ctx_cnt: Context = Context::current();
-                    ctx_cnt.get_scene().with_write(
-                        |tree: &mut SceneTree| {
-                            tree.append_child(title_row_node, count_pill);
-                        },
-                        (),
-                    );
-                }
                 if !is_multi_select && let Some(badge_node) = badge_opt {
                     let ctx_b: Context = Context::current();
                     ctx_b.get_scene().with_write(
@@ -2264,38 +2700,15 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                         (),
                     );
                 }
-                let toggle_opt: Option<NodeId> = if descendant_count > 0 {
-                    Some(build_subtree_toggle_button(
+                let toggle_pill_opt: Option<NodeId> = if descendant_count > 0 && !is_multi_select {
+                    Some(build_subtree_toggle_pill(
                         thread_id.clone(),
-                        is_expanded,
-                        descendant_count,
-                        title_fg,
+                        (is_expanded, descendant_count, collapsed_rollup),
+                        row_eff_bg,
                         list_loc,
                         live_tok,
                         st_list.clone(),
                     ))
-                } else {
-                    None
-                };
-                let tree_guide_opt: Option<NodeId> = if depth > 0 {
-                    let guide_color: Color = ThemeTokens::blend_over(
-                        lp.get_muted_foreground()
-                            .with_alpha(HIST_SUBTREE_GUIDE_ALPHA),
-                        row_eff_bg,
-                    );
-                    let guide_style: Style = style! {
-                        Width::Size(Length::Number(HIST_SUBTREE_GUIDE_W_PX))
-                        Height::Size(Length::Number(HIST_SUBTREE_GUIDE_H_PX))
-                        Paint::Background(guide_color)
-                        Paint::Radius(Length::Number(1.0))
-                        Flex::Shrink(FlexFactor::None)
-                        Interact::PointerEvents(PointerEvents::None)
-                    };
-                    Some(view! {
-                        view {
-                            style: guide_style
-                        }
-                    })
                 } else {
                     None
                 };
@@ -2307,35 +2720,125 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                         on_click: on_select
                     }
                 };
-                let mut leading_children: Vec<NodeId> = Vec::with_capacity(4);
+                let mut item_children: Vec<NodeId> = Vec::with_capacity(4);
                 if is_multi_select {
-                    leading_children.push(build_history_checkbox(is_selected, lp, lg));
-                }
-                if let Some(guide_node) = tree_guide_opt {
-                    leading_children.push(guide_node);
-                }
-                if let Some(toggle_node) = toggle_opt {
-                    leading_children.push(toggle_node);
-                } else if depth > 0 {
-                    let leaf_spacer_style: Style = style! {
-                        Width::Size(Length::Number(HIST_SUBTREE_TOGGLE_SIZE_PX))
-                        Height::Size(Length::Number(HIST_SUBTREE_TOGGLE_SIZE_PX))
+                    item_children.push(build_history_checkbox(is_selected, lp, lg));
+                } else if !is_child_row {
+                    let active_bar_col: Color = if is_active {
+                        nav_idle.get_border()
+                    } else {
+                        COLOR_TRANSPARENT
+                    };
+                    let active_bar_style: Style = style! {
+                        Width::Size(Length::Number(HIST_ACTIVE_BAR_W_PX))
+                        Height::Size(Length::Number(HIST_ACTIVE_BAR_H_PX))
+                        Paint::Background(active_bar_col)
+                        Paint::Radius(Length::Number(RADIUS_PILL))
                         Flex::Shrink(FlexFactor::None)
                         Interact::PointerEvents(PointerEvents::None)
                     };
-                    leading_children.push(view! {
+                    item_children.push(view! {
                         view {
-                            style: leaf_spacer_style
+                            style: active_bar_style
+                        }
+                    });
+                } else {
+                    let child_dot_col: Color = match status {
+                        ThreadRunStatus::Running => lp.get_primary(),
+                        ThreadRunStatus::AwaitingApproval => lp.get_warning(),
+                        ThreadRunStatus::Failed => lp.get_destructive(),
+                        ThreadRunStatus::Completed => lp.get_success(),
+                        ThreadRunStatus::Idle => lp.get_muted_foreground().with_alpha(140),
+                    };
+                    let child_dot_style: Style = style! {
+                        Width::Size(Length::Number(HIST_SUBTREE_DOT_SIZE_PX))
+                        Height::Size(Length::Number(HIST_SUBTREE_DOT_SIZE_PX))
+                        Paint::Background(child_dot_col)
+                        Paint::Radius(Length::Number(RADIUS_PILL))
+                        Flex::Shrink(FlexFactor::None)
+                        Interact::PointerEvents(PointerEvents::None)
+                    };
+                    item_children.push(view! {
+                        view {
+                            style: child_dot_style
                         }
                     });
                 }
-                leading_children.push(content_col);
+                item_children.push(content_col);
+                if let Some(toggle_pill) = toggle_pill_opt {
+                    item_children.push(toggle_pill);
+                }
                 Context::current().get_scene().with_write(
                     |tree: &mut SceneTree| {
-                        tree.append_children(item_node, &leading_children);
+                        tree.append_children(item_node, &item_children);
                     },
                     (),
                 );
+                let final_row_node: NodeId = if is_child_row {
+                    let gutter_w: f32 = SPACE_SM
+                        + (depth.min(HIST_SUBTREE_MAX_INDENT_LEVELS) as f32)
+                            * HIST_SUBTREE_INDENT_STEP_PX;
+                    let gutter_style: Style = style! {
+                        Width::Size(Length::Number(gutter_w))
+                        Flex::Shrink(FlexFactor::None)
+                        Interact::PointerEvents(PointerEvents::None)
+                    };
+                    let anc_rails_paint: Vec<(bool, bool)> = flat_row.get_ancestor_rails().clone();
+                    let paint_rails = move |bounds: Rect, dl: &mut DisplayList| {
+                        let cur_pal: ThemePalette =
+                            UiThemeState::live_tokens_untracked(tokens).get_palette();
+                        draw_sidebar_tree_rail_gutter(
+                            depth,
+                            is_last_sibling,
+                            is_on_active_path,
+                            &anc_rails_paint,
+                            bounds,
+                            dl,
+                            cur_pal,
+                        );
+                    };
+                    let pill_inset_style: Style = style! {
+                        Flex::Grow(FlexFactor::One)
+                        Flex::Shrink(FlexFactor::One)
+                        Width::Min(Length::Number(0.0))
+                        Flex::Direction(FlexDirection::Column)
+                        Space::Padding(Edges::new(1.5, 0.0, 1.5, 0.0))
+                    };
+                    let tree_row_style: Style = style! {
+                        Width::Size(Length::Percent(100.0))
+                        Flex::Direction(FlexDirection::Row)
+                        Flex::AlignItems(AlignItems::Stretch)
+                        Space::Gap(Length::Number(0.0))
+                        Flex::Shrink(FlexFactor::None)
+                    };
+                    view! {
+                        row {
+                            style: tree_row_style
+                            canvas {
+                                style: gutter_style
+                                painter: paint_rails
+                            }
+                            column {
+                                style: pill_inset_style
+                                { item_node }
+                            }
+                        }
+                    }
+                } else {
+                    let root_top_pad: f32 = if flat_idx > 0 { 2.0 } else { 0.0 };
+                    let root_wrap_style: Style = style! {
+                        Width::Size(Length::Percent(100.0))
+                        Flex::Direction(FlexDirection::Column)
+                        Space::Padding(Edges::new(root_top_pad, 0.0, 0.0, 0.0))
+                        Flex::Shrink(FlexFactor::None)
+                    };
+                    view! {
+                        column {
+                            style: root_wrap_style
+                            { item_node }
+                        }
+                    }
+                };
                 if matches!(
                     status,
                     ThreadRunStatus::Running | ThreadRunStatus::AwaitingApproval
@@ -2347,7 +2850,7 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                     let last_seen: RefCell<(u64, String)> =
                         RefCell::new((elapsed_secs, active_hint.to_string()));
                     let ctx_tick: Context = Context::current();
-                    let sc_tick: SceneHandle = ctx_tick.get_scene().clone();
+                    let sc_weak: WeakSceneHandle = ctx_tick.get_scene().downgrade();
                     let run_tick_scope = move |_: Scope| -> Effect {
                         let tick_eff = move || {
                             let next_pair_opt: Option<(u64, String)> = run_states_sig
@@ -2375,39 +2878,44 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                                     &next_hint,
                                     locale_list_sig.get_untracked(),
                                 );
-                            let next_timer_text: Option<String> = if timer_text_opt.is_some() {
-                                Some(format_elapsed_compact(next_secs))
-                            } else {
-                                None
-                            };
+                            let next_timer_text: Option<String> =
+                                if running_timer_node_opt.is_some() {
+                                    Some(format_elapsed_compact(next_secs))
+                                } else {
+                                    None
+                                };
                             let next_item_a11y: String =
                                 format!("{a11y_base_tick}{next_a11y_suffix}");
-                            let write_meta = move |tree: &mut SceneTree| {
-                                if let Some(mnode) = tree.get_node_mut(meta_text_node) {
-                                    let _: &mut SceneNode =
-                                        mnode.set_kind(NodeKind::Text(next_meta));
-                                    tree.mark_dirty(meta_text_node, DIRTY_TEXT | DIRTY_PAINT);
-                                }
-                                if let (Some(tnid), Some(t_txt)) = (timer_text_opt, next_timer_text)
-                                    && let Some(tnode) = tree.get_node_mut(tnid)
-                                {
-                                    let _: &mut SceneNode = tnode.set_kind(NodeKind::Text(t_txt));
-                                    tree.mark_dirty(tnid, DIRTY_TEXT | DIRTY_PAINT);
-                                }
-                                if let Some(inode) = tree.get_node_mut(item_node)
-                                    && let Some(mut props) = inode.a11y_props_ref().cloned()
-                                {
-                                    let _: &mut A11yProps = props.set_label(next_item_a11y);
-                                    let _: &mut SceneNode = inode.set_a11y(Some(props));
-                                }
-                            };
-                            sc_tick.with_write(write_meta, ());
+                            if let Some(sc_live) = sc_weak.upgrade() {
+                                let write_meta = move |tree: &mut SceneTree| {
+                                    if let Some(mnode) = tree.get_node_mut(meta_text_node) {
+                                        let _: &mut SceneNode =
+                                            mnode.set_kind(NodeKind::Text(next_meta));
+                                        tree.mark_dirty(meta_text_node, DIRTY_TEXT | DIRTY_PAINT);
+                                    }
+                                    if let (Some(tnid), Some(t_txt)) =
+                                        (running_timer_node_opt, next_timer_text)
+                                        && let Some(tnode) = tree.get_node_mut(tnid)
+                                    {
+                                        let _: &mut SceneNode =
+                                            tnode.set_kind(NodeKind::Text(t_txt));
+                                        tree.mark_dirty(tnid, DIRTY_TEXT | DIRTY_PAINT);
+                                    }
+                                    if let Some(inode) = tree.get_node_mut(item_node)
+                                        && let Some(mut props) = inode.a11y_props_ref().cloned()
+                                    {
+                                        let _: &mut A11yProps = props.set_label(next_item_a11y);
+                                        let _: &mut SceneNode = inode.set_a11y(Some(props));
+                                    }
+                                };
+                                sc_live.with_write(write_meta, ());
+                            }
                         };
                         Effect::new(tick_eff)
                     };
                     let (tick_scope, _): (Scope, Effect) = Scope::run(run_tick_scope);
                     let attach_tick = move |tree: &mut SceneTree| {
-                        tree.attach_scope(item_node, tick_scope);
+                        tree.attach_scope(final_row_node, tick_scope);
                     };
                     ctx_tick.get_scene().with_write(attach_tick, ());
                 }
@@ -2430,11 +2938,6 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                 } else {
                     (COLOR_TRANSPARENT, COLOR_TRANSPARENT)
                 };
-                let press_bg: Color = if is_active {
-                    active_press_default
-                } else {
-                    inactive_press_default
-                };
                 let idle_bg_cell: Rc<Cell<Color>> = Rc::new(Cell::new(row_bg));
                 let press_bg_cell: Rc<Cell<Color>> = Rc::new(Cell::new(press_bg));
                 attach_history_thread_row_interaction(
@@ -2446,7 +2949,7 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                         hover_bg,
                         Rc::clone(&press_bg_cell),
                         row_border,
-                        row_radius,
+                        pill_radius,
                     ),
                     (
                         Rc::clone(&consumed_list),
@@ -2487,7 +2990,7 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                         let _: usize = st_row_key.delete_selected_history_threads();
                     }
                 });
-                rows.push(item_node);
+                rows.push(final_row_node);
             }
         }
         if let Ok(mut map) = mounted_row_visuals_build.try_borrow_mut() {
@@ -2501,7 +3004,7 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
         Width::Min(Length::Number(0.0))
         Flex::Direction(FlexDirection::Column)
         Flex::Grow(FlexFactor::One)
-        Space::Gap(Length::Number(3.0))
+        Space::Gap(Length::Number(0.0))
         Space::Padding(Edges::new(2.0, 6.0, SPACE_SM, 6.0))
         Flex::Shrink(FlexFactor::None)
     };
@@ -2695,6 +3198,65 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
             let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
             let lp: ThemePalette = live_tok.get_palette();
             let lg: ThemeGeometry = live_tok.get_geometry();
+            let st_ctx_threads: Vec<AgentConversationThread> =
+                st_ctx_items.get_threads().get_untracked();
+            let has_children: bool = st_ctx_threads.iter().any(|t: &AgentConversationThread| {
+                t.try_get_parent_thread_id().as_deref() == Some(target_tid.as_str())
+            });
+            let parent_tid_opt: Option<String> = st_ctx_threads
+                .iter()
+                .find(|t: &&AgentConversationThread| t.get_id().as_str() == target_tid.as_str())
+                .and_then(|t: &AgentConversationThread| t.try_get_parent_thread_id().clone())
+                .filter(|pid: &String| {
+                    pid.as_str() != target_tid.as_str()
+                        && st_ctx_threads
+                            .iter()
+                            .any(|t: &AgentConversationThread| t.get_id().as_str() == pid.as_str())
+                });
+            let mut built: Vec<NodeId> = Vec::with_capacity(6);
+            if has_children {
+                let is_exp: bool = st_ctx_items
+                    .get_expanded_thread_subtrees()
+                    .get_untracked()
+                    .contains(target_tid.as_str());
+                let st_sub: AgentClientState = st_ctx_items.clone();
+                let tid_sub: String = target_tid.clone();
+                let sub_lbl: &str = if is_exp {
+                    t(loc, I18N_KEY_HISTORY_CTX_COLLAPSE_SUBSESSIONS)
+                } else {
+                    t(loc, I18N_KEY_HISTORY_CTX_EXPAND_SUBSESSIONS)
+                };
+                let sub_icon: &'static str = if is_exp {
+                    ICON_KEY_CHEVRON_DOWN
+                } else {
+                    ICON_KEY_CHEVRON_RIGHT
+                };
+                built.push(mount_history_context_menu_row(
+                    sub_icon,
+                    sub_lbl.to_string(),
+                    false,
+                    lp,
+                    lg,
+                    move |_: &Event| {
+                        let _: bool = ctx_menu_sig.set(None);
+                        st_sub.toggle_thread_subtree_expanded(&tid_sub);
+                    },
+                ));
+            }
+            if let Some(parent_tid) = parent_tid_opt {
+                let st_parent: AgentClientState = st_ctx_items.clone();
+                built.push(mount_history_context_menu_row(
+                    ICON_KEY_SIDEBAR,
+                    t(loc, I18N_KEY_HISTORY_CTX_GO_TO_PARENT).to_string(),
+                    false,
+                    lp,
+                    lg,
+                    move |_: &Event| {
+                        let _: bool = ctx_menu_sig.set(None);
+                        st_parent.select_thread(&parent_tid);
+                    },
+                ));
+            }
             let st_ms: AgentClientState = st_ctx_items.clone();
             let tid_ms: String = target_tid.clone();
             let select_row: NodeId = mount_history_context_menu_row(
@@ -2741,7 +3303,10 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                     let _: usize = st_del.delete_threads_batch(slice::from_ref(&tid_del));
                 },
             );
-            let built: Vec<NodeId> = vec![select_row, export_row, div_node, delete_row];
+            built.push(select_row);
+            built.push(export_row);
+            built.push(div_node);
+            built.push(delete_row);
             mark_history_nodes_theme_owned(&built);
             built
         };

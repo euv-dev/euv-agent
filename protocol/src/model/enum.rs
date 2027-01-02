@@ -95,6 +95,13 @@ pub enum LlmStreamEvent {
     SubagentStarted(SubagentLifecycleEvent),
     /// Live notification emitted when a harness subagent completes or fails with its transcript summary.
     SubagentFinished(SubagentLifecycleEvent),
+    /// Live nested streaming event emitted by a running harness or async subagent identified by `agent_id`.
+    SubagentEvent {
+        /// Deterministic subagent identifier routing this live stream event to the child session.
+        agent_id: String,
+        /// Inner live streaming event emitted by the child subagent turn.
+        event: Box<LlmStreamEvent>,
+    },
     /// Terminal completion payload containing the finalized turn result or error string.
     Completed(Box<Result<LlmAgentTurnResult, String>>),
 }

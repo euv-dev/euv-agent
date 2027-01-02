@@ -31,6 +31,10 @@ pub(crate) struct AsyncSubAgentSchedulerInner {
     pub(crate) user_typing: bool,
     /// `true` while context compaction is running; parks arriving background events until idle.
     pub(crate) compacting: bool,
+    /// Bounded FIFO queue of live streaming events emitted by running async sub-agents.
+    pub(crate) live_events: VecDeque<(String, LlmStreamEvent)>,
+    /// Rich completed handover reports keyed by task ID or agent name awaiting final task merge.
+    pub(crate) pending_handovers: HashMap<String, HandoverReport>,
 }
 
 /// Lock-free-reader asynchronous sub-agent scheduler backed by `tokio::sync::RwLock`, `Notify`, and `Semaphore` (zero `std::sync::Mutex`).
@@ -42,6 +46,8 @@ pub struct AsyncSubAgentScheduler {
     pub(crate) state_notify: Arc<Notify>,
     /// Optional registered live LLM + tool work executor replacing the fallback echo stub when configured by the host client.
     pub(crate) work_executor: Arc<RwLock<Option<SubAgentWorkExecutor>>>,
+    /// Optional live event listener invoked immediately whenever a background sub-agent emits a streaming event.
+    pub(crate) live_event_listener: Arc<RwLock<Option<SubAgentLiveEventListener>>>,
     /// Dynamic semaphore holder capping simultaneous running sub-agents to `max_concurrent_agents`.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) concurrency_sem: Arc<RwLock<Arc<Semaphore>>>,

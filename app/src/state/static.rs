@@ -1,8 +1,5 @@
 use super::*;
 
-/// Process-wide async-safe write lock serializing `threads.json` persistence so background and shutdown writes never race.
-pub(crate) static THREADS_IO_LOCK: OnceLock<RwLock<()>> = OnceLock::new();
-
 /// Latest-wins pending `threads.json` snapshot drained by the single serialized background writer.
 pub(crate) static THREADS_PENDING_WRITE: OnceLock<
     RwLock<Option<(PathBuf, PersistedThreadsBundle)>>,

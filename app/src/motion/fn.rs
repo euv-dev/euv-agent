@@ -786,7 +786,7 @@ fn compute_fullscreen_slide_distance(tree: &SceneTree, backdrop: NodeId, surface
     }
 }
 
-/// Plays a smooth `360ms EaseOutQuint` vertical slide-up, subtle `0.97 -> 1.0` scale, and fade-in entrance for edge-to-edge full-screen overlays such as Voice Call and Mobile Code Viewer.
+/// Plays a lightweight snappy fade and gentle vertical settle entrance for edge-to-edge full-screen overlays without full-viewport scaling, keeping the outer backdrop opaque and focusing `surface` so Escape dismissal works immediately.
 ///
 /// # Arguments
 ///
@@ -800,26 +800,17 @@ pub(crate) fn animate_fullscreen_sheet_enter(
     surface: NodeId,
     reduced_motion: bool,
 ) {
-    let slide_y: f32 = compute_fullscreen_slide_distance(tree, backdrop, surface);
     let was_visible: bool = is_node_displayed(tree, backdrop) && is_node_displayed(tree, surface);
-    let start_bg_op: f32 = if was_visible {
-        read_node_opacity(tree, backdrop, MOTION_FULLSCREEN_FROM_OPACITY)
-    } else {
-        MOTION_FULLSCREEN_FROM_OPACITY
-    };
     let start_surface_op: f32 = if was_visible {
         read_node_opacity(tree, surface, MOTION_FULLSCREEN_FROM_OPACITY)
     } else {
         MOTION_FULLSCREEN_FROM_OPACITY
     };
-    let (start_ty, start_sc): (f32, f32) = if was_visible {
-        let (_, cur_ty, cur_sc): (f32, f32, f32) = read_node_transform_metrics(tree, surface);
-        (
-            cur_ty.clamp(0.0, slide_y),
-            cur_sc.clamp(MOTION_FULLSCREEN_FROM_SCALE, 1.0),
-        )
+    let start_ty: f32 = if was_visible {
+        let (_, cur_ty, _): (f32, f32, f32) = read_node_transform_metrics(tree, surface);
+        cur_ty.clamp(0.0, MOTION_MODAL_ENTER_Y_PX)
     } else {
-        (slide_y, MOTION_FULLSCREEN_FROM_SCALE)
+        MOTION_MODAL_ENTER_Y_PX
     };
     tree.cancel_node_transitions(backdrop);
     tree.cancel_node_transitions(surface);
@@ -829,7 +820,7 @@ pub(crate) fn animate_fullscreen_sheet_enter(
         let _: &mut PaintStyle = style_mut
             .get_mut_paint()
             .set_pointer_events(PointerEvents::Auto)
-            .set_opacity(if reduced_motion { 1.0 } else { start_bg_op })
+            .set_opacity(1.0)
             .set_transform(Transform2D::default());
     }
     if let Some(node) = tree.get_node_mut(surface) {
@@ -838,6 +829,7 @@ pub(crate) fn animate_fullscreen_sheet_enter(
             .get_mut_layout()
             .set_display(Display::Flex);
     }
+    tree.update_focus(Some(surface));
     let dirty_all: u16 = DIRTY_LAYOUT + DIRTY_SUBTREE_LAYOUT + DIRTY_PAINT;
     tree.mark_dirty(backdrop, dirty_all);
     if reduced_motion {
@@ -850,33 +842,24 @@ pub(crate) fn animate_fullscreen_sheet_enter(
             .get_mut_style()
             .get_mut_paint()
             .set_opacity(start_surface_op)
-            .set_transform(Transform2D::new(0.0, start_ty, start_sc, start_sc, 0.0));
+            .set_transform(Transform2D::new(0.0, start_ty, 1.0, 1.0, 0.0));
         tree.mark_dirty(surface, dirty_all);
     }
-    let bg_fade: NodeTransition = {
-        let mut item_val: NodeTransition =
-            NodeTransition::fade(backdrop, start_bg_op, 1.0, MOTION_FULLSCREEN_SECS, false);
-        let _: &mut NodeTransition = item_val.set_easing(MOTION_EASE_DEFAULT);
-        item_val
-    };
-    tree.start_transition(bg_fade);
     let sheet_enter: NodeTransition = {
         let mut item_val: NodeTransition = NodeTransition::for_node(surface);
         let _: &mut NodeTransition = item_val
-            .set_duration(MOTION_FULLSCREEN_SECS)
+            .set_duration(APP_MOTION_MICRO_SECS)
             .set_easing(MOTION_EASE_DEFAULT)
             .set_from_opacity(start_surface_op)
             .set_to_opacity(1.0)
             .set_from_ty(start_ty)
-            .set_to_ty(0.0)
-            .set_from_scale(start_sc)
-            .set_to_scale(1.0);
+            .set_to_ty(0.0);
         item_val
     };
     tree.start_transition(sheet_enter);
 }
 
-/// Plays a smooth `300ms EaseOutCubic` vertical slide-down, subtle `1.0 -> 0.97` scale, and fade-out dismiss transition for edge-to-edge full-screen overlays, hiding both backdrop and surface only upon completion.
+/// Plays a lightweight snappy fade-out and subtle downward settle dismiss transition for edge-to-edge full-screen overlays without full-viewport scaling, hiding both backdrop and surface upon completion.
 ///
 /// # Arguments
 ///
@@ -894,22 +877,22 @@ pub(crate) fn animate_fullscreen_sheet_exit(
         hide_overlay_immediately(tree, backdrop, surface);
         return;
     }
-    let slide_y: f32 = compute_fullscreen_slide_distance(tree, backdrop, surface);
     let cur_bg_op: f32 = read_node_opacity(tree, backdrop, 1.0);
     let cur_surface_op: f32 = read_node_opacity(tree, surface, 1.0);
-    let (_, cur_ty, cur_sc): (f32, f32, f32) = read_node_transform_metrics(tree, surface);
+    let (_, cur_ty, _): (f32, f32, f32) = read_node_transform_metrics(tree, surface);
     tree.clear_subtree_hover(backdrop);
     tree.cancel_subtree_transitions(backdrop);
     if let Some(node) = tree.get_node_mut(backdrop) {
         let _: &mut PaintStyle = node
             .get_mut_style()
             .get_mut_paint()
-            .set_pointer_events(PointerEvents::None);
+            .set_pointer_events(PointerEvents::None)
+            .set_transform(Transform2D::default());
         tree.mark_dirty(backdrop, DIRTY_PAINT);
     }
     let bg_out: NodeTransition = {
         let mut item_val: NodeTransition =
-            NodeTransition::fade(backdrop, cur_bg_op, 0.0, MOTION_FULLSCREEN_EXIT_SECS, true);
+            NodeTransition::fade(backdrop, cur_bg_op, 0.0, APP_MOTION_MICRO_SECS, true);
         let _: &mut NodeTransition = item_val.set_easing(MOTION_EASE_EXIT);
         item_val
     };
@@ -917,14 +900,12 @@ pub(crate) fn animate_fullscreen_sheet_exit(
     let sheet_out: NodeTransition = {
         let mut item_val: NodeTransition = NodeTransition::for_node(surface);
         let _: &mut NodeTransition = item_val
-            .set_duration(MOTION_FULLSCREEN_EXIT_SECS)
+            .set_duration(APP_MOTION_MICRO_SECS)
             .set_easing(MOTION_EASE_EXIT)
             .set_from_opacity(cur_surface_op)
             .set_to_opacity(0.0)
             .set_from_ty(cur_ty)
-            .set_to_ty(slide_y)
-            .set_from_scale(cur_sc)
-            .set_to_scale(MOTION_FULLSCREEN_FROM_SCALE)
+            .set_to_ty(MOTION_MODAL_ENTER_Y_PX)
             .set_hide_on_complete(true);
         item_val
     };

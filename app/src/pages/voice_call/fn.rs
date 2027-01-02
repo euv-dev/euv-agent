@@ -2068,16 +2068,30 @@ pub(crate) fn render_voice_call_overlay(
             let (next_status_text, next_status_dot_col): (&'static str, Color) =
                 resolve_voice_call_status_badge(call_state, current_ui_locale(), pal);
             let next_timer: String = format_voice_call_elapsed(live_elapsed);
-            let timer_changed: bool = prev_timer.borrow().as_str() != next_timer;
-            if timer_changed {
-                let _: String = prev_timer.replace(next_timer.clone());
-            }
+            let timer_changed: bool = prev_timer
+                .try_borrow_mut()
+                .map(|mut prev: RefMut<'_, String>| {
+                    if prev.as_str() != next_timer.as_str() {
+                        *prev = next_timer.clone();
+                        true
+                    } else {
+                        false
+                    }
+                })
+                .unwrap_or(true);
             let (next_caption, next_caption_muted): (String, bool) =
                 resolve_live_voice_caption(&snap);
-            let caption_text_changed: bool = prev_caption.borrow().as_str() != next_caption;
-            if caption_text_changed {
-                let _: String = prev_caption.replace(next_caption.clone());
-            }
+            let caption_text_changed: bool = prev_caption
+                .try_borrow_mut()
+                .map(|mut prev: RefMut<'_, String>| {
+                    if prev.as_str() != next_caption.as_str() {
+                        *prev = next_caption.clone();
+                        true
+                    } else {
+                        false
+                    }
+                })
+                .unwrap_or(true);
             let caption_tone_changed: bool =
                 prev_caption_muted.replace(next_caption_muted) != next_caption_muted;
             let models_ready: bool = snap.get_models_ready();
@@ -2903,9 +2917,18 @@ pub(crate) fn render_voice_call_mini_pill(state: &AgentClientState, tokens: Them
                         });
                     let Some((next_timer, next_title, muted_val)) = item else {
                         let next_fallback: String = format_session_badge_label(fallback_title);
-                        let fallback_changed: bool = prev_title.borrow().as_str() != next_fallback;
+                        let fallback_changed: bool = prev_title
+                            .try_borrow_mut()
+                            .map(|mut prev: RefMut<'_, String>| {
+                                if prev.as_str() != next_fallback.as_str() {
+                                    *prev = next_fallback.clone();
+                                    true
+                                } else {
+                                    false
+                                }
+                            })
+                            .unwrap_or(true);
                         if fallback_changed {
-                            let _: String = prev_title.replace(next_fallback.clone());
                             handle_item.with_write(
                                 |tree: &mut SceneTree| {
                                     tree.set_text(badge_text_node, next_fallback);
@@ -2915,14 +2938,28 @@ pub(crate) fn render_voice_call_mini_pill(state: &AgentClientState, tokens: Them
                         }
                         return;
                     };
-                    let timer_changed: bool = prev_timer.borrow().as_str() != next_timer;
-                    if timer_changed {
-                        let _: String = prev_timer.replace(next_timer.clone());
-                    }
-                    let title_changed: bool = prev_title.borrow().as_str() != next_title;
-                    if title_changed {
-                        let _: String = prev_title.replace(next_title.clone());
-                    }
+                    let timer_changed: bool = prev_timer
+                        .try_borrow_mut()
+                        .map(|mut prev: RefMut<'_, String>| {
+                            if prev.as_str() != next_timer.as_str() {
+                                *prev = next_timer.clone();
+                                true
+                            } else {
+                                false
+                            }
+                        })
+                        .unwrap_or(true);
+                    let title_changed: bool = prev_title
+                        .try_borrow_mut()
+                        .map(|mut prev: RefMut<'_, String>| {
+                            if prev.as_str() != next_title.as_str() {
+                                *prev = next_title.clone();
+                                true
+                            } else {
+                                false
+                            }
+                        })
+                        .unwrap_or(true);
                     let mute_changed: bool = prev_muted.replace(muted_val) != muted_val;
                     if !timer_changed && !title_changed && !mute_changed {
                         return;

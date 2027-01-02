@@ -94,16 +94,34 @@ fn mount_model_text_field(
     }
 }
 
+/// Returns `true` when an HTTP header name looks sensitive and should be masked as a password field in the Model Configuration editor.
+///
+/// # Arguments
+///
+/// - `&str` - Candidate HTTP header name.
+///
+/// # Returns
+///
+/// - `bool` - `true` when the header name matches any secret header marker.
+#[must_use]
+fn is_sensitive_custom_header_name(header_name: &str) -> bool {
+    let lower: String = header_name.trim().to_ascii_lowercase();
+    !lower.is_empty()
+        && CC_SNAP_SECRET_HEADER_MARKERS
+            .iter()
+            .any(|marker: &&str| lower.contains(*marker))
+}
+
 /// Mounts an editable generic key-value section (add, inline edit without focus loss, and delete) for arbitrary model request parameters or custom HTTP headers.
 ///
 /// # Arguments
 ///
-/// - `&str` - Section heading title.
-/// - `&str` - Empty-state helper hint text.
+/// - `(&str, &str)` - Section heading tuple `(title, empty_state_hint)`.
 /// - `(&str, &str)` - Placeholder tuple `(key_placeholder, value_placeholder)`.
 /// - `(&str, &str)` - Localized action labels `(add_button_label, remove_button_a11y_label)`.
 /// - `(Signal<Vec<(String, String)>>, Signal<u64>)` - Backing KV rows signal and structural revision signal.
 /// - `(AddFn, UpdateFn, RemoveFn)` - Row add, in-place update, and remove callbacks.
+/// - `bool` - When `true`, masks values of secret-looking header keys (such as `Authorization` or `X-Api-Key`) using password inputs.
 /// - `ThemeTokens` - Active design tokens.
 ///
 /// # Returns
@@ -111,12 +129,12 @@ fn mount_model_text_field(
 /// - `NodeId` - Mounted generic key-value editor column handle.
 #[must_use]
 fn mount_model_kv_editor<AddFn, UpdateFn, RemoveFn>(
-    title: &str,
-    hint: &str,
+    heading: (&str, &str),
     placeholders: (&str, &str),
     action_labels: (&str, &str),
     signals: (Signal<Vec<(String, String)>>, Signal<u64>),
     callbacks: (AddFn, UpdateFn, RemoveFn),
+    mask_secret_values: bool,
     tokens: ThemeTokens,
 ) -> NodeId
 where
@@ -124,6 +142,7 @@ where
     UpdateFn: Fn(usize, String, String) + Clone + 'static,
     RemoveFn: Fn(usize) + Clone + 'static,
 {
+    let (title, hint): (&str, &str) = heading;
     let (key_ph, val_ph): (&str, &str) = placeholders;
     let (add_label, remove_a11y): (&str, &str) = action_labels;
     let (rows_sig, rev_sig): (Signal<Vec<(String, String)>>, Signal<u64>) = signals;
@@ -221,15 +240,7 @@ where
                     tokens: live_tok
                 }
             };
-            let val_input: NodeId = view! {
-                EuvInput {
-                    value: val_sig
-                    placeholder: val_ph_owned.clone()
-                    tokens: live_tok
-                }
-            };
             let key_hint_a11y: String = key_ph_owned.clone();
-            let val_hint_a11y: String = val_ph_owned.clone();
             Context::current().get_scene().with_write(
                 |tree: &mut SceneTree| {
                     if let Some(a11y) = tree
@@ -238,15 +249,70 @@ where
                     {
                         let _: &mut A11yProps = a11y.set_hint(key_hint_a11y);
                     }
-                    if let Some(a11y) = tree
-                        .get_node_mut(val_input)
-                        .and_then(|node: &mut SceneNode| node.get_mut_a11y().as_mut())
-                    {
-                        let _: &mut A11yProps = a11y.set_hint(val_hint_a11y);
-                    }
                 },
                 (),
             );
+            let val_cell: NodeId = if mask_secret_values {
+                let is_secret_memo: Memo<bool> =
+                    Memo::new(move || is_sensitive_custom_header_name(&key_sig.get()));
+                let val_ph_mask: String = val_ph_owned.clone();
+                let build_val_input = move || -> Vec<NodeId> {
+                    let masked: bool = is_secret_memo.get();
+                    let val_node: NodeId = view! {
+                        EuvInput {
+                            value: val_sig
+                            placeholder: val_ph_mask.clone()
+                            password: masked
+                            tokens: live_tok
+                        }
+                    };
+                    let val_hint_a11y: String = val_ph_mask.clone();
+                    Context::current().get_scene().with_write(
+                        |tree: &mut SceneTree| {
+                            if let Some(a11y) = tree
+                                .get_node_mut(val_node)
+                                .and_then(|node: &mut SceneNode| node.get_mut_a11y().as_mut())
+                            {
+                                let _: &mut A11yProps = a11y.set_hint(val_hint_a11y);
+                            }
+                        },
+                        (),
+                    );
+                    vec![val_node]
+                };
+                view! {
+                    column {
+                        style: kv_cell_style
+                        bind_children: build_val_input
+                    }
+                }
+            } else {
+                let val_input: NodeId = view! {
+                    EuvInput {
+                        value: val_sig
+                        placeholder: val_ph_owned.clone()
+                        tokens: live_tok
+                    }
+                };
+                let val_hint_a11y: String = val_ph_owned.clone();
+                Context::current().get_scene().with_write(
+                    |tree: &mut SceneTree| {
+                        if let Some(a11y) = tree
+                            .get_node_mut(val_input)
+                            .and_then(|node: &mut SceneNode| node.get_mut_a11y().as_mut())
+                        {
+                            let _: &mut A11yProps = a11y.set_hint(val_hint_a11y);
+                        }
+                    },
+                    (),
+                );
+                view! {
+                    column {
+                        style: kv_cell_style
+                        { val_input }
+                    }
+                }
+            };
             let rm_cb: RemoveFn = on_remove.clone();
             let rm_btn: NodeId = mount_icon_action_btn(
                 AppIconGlyph::Trash,
@@ -264,10 +330,7 @@ where
                         style: kv_cell_style
                         { key_input }
                     }
-                    column {
-                        style: kv_cell_style
-                        { val_input }
-                    }
+                    { val_cell }
                     { rm_btn }
                 }
             };
@@ -561,6 +624,7 @@ pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTo
                 WIRE_LABEL_OPENAI_CHAT.to_string(),
                 WIRE_LABEL_OPENAI_RESPONSES.to_string(),
                 WIRE_LABEL_ANTHROPIC_MESSAGES.to_string(),
+                WIRE_LABEL_GEMINI_GENERATE.to_string(),
             ]
             selected: state.get_model_form_wire_idx()
             tokens: tokens
@@ -606,8 +670,10 @@ pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTo
     let st_p_upd: AgentClientState = state.clone();
     let st_p_rm: AgentClientState = state.clone();
     let request_params_editor: NodeId = mount_model_kv_editor(
-        t(loc, I18N_KEY_MODELS_SEC_PARAMS),
-        t(loc, I18N_KEY_MODELS_SEC_PARAMS_HINT),
+        (
+            t(loc, I18N_KEY_MODELS_SEC_PARAMS),
+            t(loc, I18N_KEY_MODELS_SEC_PARAMS_HINT),
+        ),
         (
             t(loc, I18N_KEY_MODELS_PARAM_KEY_PLACEHOLDER),
             t(loc, I18N_KEY_MODELS_PARAM_VAL_PLACEHOLDER),
@@ -631,14 +697,17 @@ pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTo
                 st_p_rm.remove_model_form_request_param(idx);
             },
         ),
+        false,
         tokens,
     );
     let st_h_add: AgentClientState = state.clone();
     let st_h_upd: AgentClientState = state.clone();
     let st_h_rm: AgentClientState = state.clone();
     let custom_headers_editor: NodeId = mount_model_kv_editor(
-        t(loc, I18N_KEY_MODELS_SEC_HEADERS),
-        t(loc, I18N_KEY_MODELS_SEC_HEADERS_HINT),
+        (
+            t(loc, I18N_KEY_MODELS_SEC_HEADERS),
+            t(loc, I18N_KEY_MODELS_SEC_HEADERS_HINT),
+        ),
         (
             t(loc, I18N_KEY_MODELS_HEADER_KEY_PLACEHOLDER),
             t(loc, I18N_KEY_MODELS_HEADER_VAL_PLACEHOLDER),
@@ -662,6 +731,7 @@ pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTo
                 st_h_rm.remove_model_form_custom_header(idx);
             },
         ),
+        true,
         tokens,
     );
     let st_save: AgentClientState = state.clone();

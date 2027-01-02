@@ -1584,7 +1584,8 @@ pub(crate) fn web_pair_pc_from_uri_async(state: AgentClientState, payload: PeerP
         match from_str::<RemotePairClaimResponse>(&body_text) {
             Ok(claim) => {
                 let profile: PairedPcProfile = build_paired_pc_profile_from_claim(&payload, &claim);
-                let _: PairedPcProfile = state.apply_paired_pc_profile_from_web(profile);
+                let saved: PairedPcProfile = state.apply_paired_pc_profile_from_web(profile);
+                state.seed_remote_models_from_claim(saved.get_id().as_str(), &claim);
             }
             Err(err) => {
                 let err_detail: String = format!("{url}: {err}");
@@ -1665,6 +1666,100 @@ pub(crate) fn web_fetch_config_sync_async(state: AgentClientState, payload: Conf
                 state.push_log(LogLevel::Error, LOG_SRC_PEER, notice);
             }
         }
+    });
+}
+
+/// Resolves a pending remote PC tool or write approval asynchronously over browser `fetch()` via `POST /api/v1/approvals/resolve` and commits the decoded [`AgentRpcResponse`] back onto [`AgentClientState`].
+///
+/// # Arguments
+///
+/// - `AgentClientState` - Shared reactive client state.
+/// - `String` - Owning conversation thread identifier.
+/// - `PairedPcProfile` - Target paired remote PC profile.
+/// - `RemoteApprovalResolveRequest` - Serialized approval decision payload.
+/// - `Option<LlmPendingApproval>` - Matching suspended LLM approval metadata when present.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) fn web_resolve_remote_approval_async(
+    state: AgentClientState,
+    owner_thread_id: String,
+    peer: PairedPcProfile,
+    req: RemoteApprovalResolveRequest,
+    pending_llm_match: Option<LlmPendingApproval>,
+) {
+    spawn_local(async move {
+        let approval_id: String = req.get_approval_id().clone();
+        let approve: bool = req.get_approve();
+        let switch_to_yolo: bool = req.get_switch_to_yolo();
+        let url: String = build_web_remote_endpoint_url(
+            peer.get_endpoint_url(),
+            PAIR_APPROVALS_RESOLVE_HTTP_PATH,
+        );
+        let body_str: String = match to_string(&req) {
+            Ok(encoded) => encoded,
+            Err(err) => {
+                let err_resp: AgentRpcResponse = AgentRpcResponse::Error {
+                    code: RPC_ERR_EXECUTION_FAILED.to_string(),
+                    message: format!("encode remote approval request failed: {err}"),
+                };
+                state.finalize_resolved_approval_from_web(
+                    (&owner_thread_id, &approval_id),
+                    (approve, switch_to_yolo, true),
+                    pending_llm_match,
+                    err_resp,
+                );
+                return;
+            }
+        };
+        let headers: Vec<(String, String)> = vec![
+            (
+                HEADER_BRIDGE_CONTENT_TYPE.to_string(),
+                BRIDGE_MIME_JSON.to_string(),
+            ),
+            (
+                HEADER_BRIDGE_AUTHORIZATION.to_string(),
+                format!("{BRIDGE_BEARER_PREFIX}{}", peer.get_token()),
+            ),
+        ];
+        let resp: AgentRpcResponse = match web_fetch_response_with_retry(
+            WEB_HTTP_POST,
+            &url,
+            &headers,
+            Some(&body_str),
+            None,
+            None,
+        )
+        .await
+        {
+            Ok(http_resp) => {
+                let status: u16 = http_resp.status();
+                let body_text: String = web_response_text(&http_resp).await.unwrap_or_default();
+                if !(200..300).contains(&status) {
+                    let snippet: String = body_text.chars().take(240).collect();
+                    AgentRpcResponse::Error {
+                        code: RPC_ERR_EXECUTION_FAILED.to_string(),
+                        message: format!("HTTP {status} ({url}): {snippet}"),
+                    }
+                } else {
+                    match from_str::<AgentRpcResponse>(&body_text) {
+                        Ok(decoded) => decoded,
+                        Err(err) => AgentRpcResponse::Error {
+                            code: RPC_ERR_EXECUTION_FAILED.to_string(),
+                            message: format!("{url}: {err}"),
+                        },
+                    }
+                }
+            }
+            Err(message) => AgentRpcResponse::Error {
+                code: RPC_ERR_EXECUTION_FAILED.to_string(),
+                message,
+            },
+        };
+        state.finalize_resolved_approval_from_web(
+            (&owner_thread_id, &approval_id),
+            (approve, switch_to_yolo, true),
+            pending_llm_match,
+            resp,
+        );
     });
 }
 
@@ -1864,6 +1959,100 @@ pub(crate) fn web_dispatch_remote_chat_cancel(peer: PairedPcProfile, thread_id: 
         let url: String =
             build_web_remote_endpoint_url(peer.get_endpoint_url(), PAIR_CHAT_CANCEL_HTTP_PATH);
         let Ok(body_str) = to_string(&RemoteChatCancelRequest::new(thread_id)) else {
+            return;
+        };
+        let headers: Vec<(String, String)> = vec![
+            (
+                HEADER_BRIDGE_CONTENT_TYPE.to_string(),
+                BRIDGE_MIME_JSON.to_string(),
+            ),
+            (
+                HEADER_BRIDGE_AUTHORIZATION.to_string(),
+                format!("{BRIDGE_BEARER_PREFIX}{}", peer.get_token()),
+            ),
+        ];
+        let _: Result<Response, String> =
+            web_fetch_response(WEB_HTTP_POST, &url, &headers, Some(&body_str), None).await;
+    });
+}
+
+/// Fetches the sanitized remote model catalog (`GET /api/v1/models`) from a paired PC over browser `fetch()` with conditional `304 Not Modified` support.
+///
+/// # Arguments
+///
+/// - `AgentClientState` - Shared reactive client state updated on completion.
+/// - `PairedPcProfile` - Target paired PC profile.
+/// - `Option<u64>` - Optional cached catalog version sent via `since_version` and `If-None-Match`.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) fn web_fetch_remote_models(
+    state: AgentClientState,
+    peer: PairedPcProfile,
+    since_version: Option<u64>,
+) {
+    spawn_local(async move {
+        let base_url: String =
+            build_web_remote_endpoint_url(peer.get_endpoint_url(), PAIR_MODELS_HTTP_PATH);
+        let url: String = match since_version {
+            Some(ver) if ver > 0 => {
+                format!("{base_url}?{PAIR_MODELS_SINCE_VERSION_QUERY_KEY}={ver}")
+            }
+            _ => base_url,
+        };
+        let mut headers: Vec<(String, String)> = vec![(
+            HEADER_BRIDGE_AUTHORIZATION.to_string(),
+            format!("{BRIDGE_BEARER_PREFIX}{}", peer.get_token()),
+        )];
+        if let Some(ver) = since_version
+            && ver > 0
+        {
+            headers.push((WEB_HEADER_IF_NONE_MATCH.to_string(), format!("\"{ver}\"")));
+        }
+        let resp: Response =
+            match web_fetch_response(WEB_HTTP_GET, &url, &headers, None, None).await {
+                Ok(r) => r,
+                Err(err_msg) => {
+                    state.apply_remote_models_fetch_outcome(peer.get_id().as_str(), Err(err_msg));
+                    return;
+                }
+            };
+        let status: u16 = resp.status();
+        if status == WEB_HTTP_STATUS_NOT_MODIFIED {
+            state.apply_remote_models_fetch_outcome(peer.get_id().as_str(), Ok(None));
+            return;
+        }
+        let body_text: String = web_response_text(&resp).await.unwrap_or_default();
+        if !(200..300).contains(&status) {
+            let snippet: String = body_text.chars().take(240).collect();
+            let err_msg: String = format!("HTTP {status} ({url}): {snippet}");
+            state.apply_remote_models_fetch_outcome(peer.get_id().as_str(), Err(err_msg));
+            return;
+        }
+        match from_str::<RemoteModelCatalogResponse>(&body_text) {
+            Ok(catalog) => {
+                state.apply_remote_models_fetch_outcome(peer.get_id().as_str(), Ok(Some(catalog)));
+            }
+            Err(err) => {
+                state.apply_remote_models_fetch_outcome(
+                    peer.get_id().as_str(),
+                    Err(format!("{url}: {err}")),
+                );
+            }
+        }
+    });
+}
+
+/// Dispatches an asynchronous `POST /api/v1/ephemeral-models/revoke` request from WebAssembly to wipe an ephemeral forwarded model lease from remote host RAM.
+///
+/// # Arguments
+///
+/// - `PairedPcProfile` - Target paired PC profile holding the active lease.
+/// - `String` - Unique ephemeral lease identifier to revoke immediately.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) fn web_dispatch_ephemeral_revoke(peer: PairedPcProfile, lease_id: String) {
+    spawn_local(async move {
+        let url: String =
+            build_web_remote_endpoint_url(peer.get_endpoint_url(), PAIR_EPHEMERAL_REVOKE_HTTP_PATH);
+        let Ok(body_str) = to_string(&RemoteEphemeralRevokeRequest::new(lease_id)) else {
             return;
         };
         let headers: Vec<(String, String)> = vec![

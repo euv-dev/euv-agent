@@ -1,5 +1,307 @@
 use super::*;
 
+/// Automatic volatile zeroization of ephemeral credentials when [`ResolvedRemoteChatModel`] is dropped.
+impl Drop for ResolvedRemoteChatModel {
+    /// Zeroizes API key, base URL, and custom headers when this resolved model originated from an ephemeral lease.
+    fn drop(&mut self) {
+        let Self {
+            profile,
+            is_ephemeral,
+            ..
+        } = self;
+        if *is_ephemeral {
+            EphemeralCrypto::zeroize_string(profile.get_mut_api_key());
+            EphemeralCrypto::zeroize_string(profile.get_mut_base_url());
+            EphemeralCrypto::zeroize_map(profile.get_mut_custom_headers());
+        }
+    }
+}
+
+/// RAM-only ephemeral lease vault operations for [`EphemeralModelVault`].
+#[cfg(not(target_arch = "wasm32"))]
+impl EphemeralModelVault {
+    /// Sweeps expired leases and inserts a new ephemeral lease clamped to `10..=600` seconds.
+    ///
+    /// # Arguments
+    ///
+    /// - `String` - Unique ephemeral lease identifier.
+    /// - `EphemeralModelForwardPayload` - Decrypted ephemeral model payload.
+    /// - `u64` - Requested TTL in seconds (`0` defaults to `120`).
+    pub(crate) fn insert(
+        &self,
+        lease_id: String,
+        payload: EphemeralModelForwardPayload,
+        ttl_secs: u64,
+    ) {
+        let clamped: u64 = EphemeralCrypto::clamp_ephemeral_ttl(ttl_secs);
+        self.insert_with_duration(lease_id, payload, Duration::from_secs(clamped));
+    }
+
+    /// Sweeps expired leases and inserts a new ephemeral lease valid for `ttl`.
+    ///
+    /// # Arguments
+    ///
+    /// - `String` - Unique ephemeral lease identifier.
+    /// - `EphemeralModelForwardPayload` - Decrypted ephemeral model payload.
+    /// - `Duration` - Explicit lease lifetime duration.
+    pub(crate) fn insert_with_duration(
+        &self,
+        lease_id: String,
+        payload: EphemeralModelForwardPayload,
+        ttl: Duration,
+    ) {
+        let Self { leases } = self;
+        let now: Instant = Instant::now();
+        let mut guard: RwLockWriteGuard<'_, HashMap<String, EphemeralModelLease>> =
+            write_bridge_lock(leases);
+        guard.retain(|_key: &String, entry: &mut EphemeralModelLease| entry.expires_at > now);
+        let _: Option<EphemeralModelLease> = guard.insert(
+            lease_id,
+            EphemeralModelLease {
+                payload,
+                expires_at: now + ttl,
+            },
+        );
+    }
+
+    /// Resolves a live unexpired ephemeral lease into its synthetic [`ModelProviderProfile`], secret scrub list, and display label.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Active ephemeral lease identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<(ModelProviderProfile, Vec<String>, String)>` - Synthetic profile, secret scrub strings, and display label if live.
+    #[must_use]
+    pub(crate) fn resolve_profile(
+        &self,
+        lease_id: &str,
+    ) -> Option<(ModelProviderProfile, Vec<String>, String)> {
+        let Self { leases } = self;
+        let now: Instant = Instant::now();
+        let guard: RwLockReadGuard<'_, HashMap<String, EphemeralModelLease>> =
+            read_bridge_lock(leases);
+        let entry: &EphemeralModelLease = guard.get(lease_id)?;
+        if entry.expires_at <= now {
+            return None;
+        }
+        let eph_profile: ModelProviderProfile =
+            entry.payload.to_ephemeral_provider_profile(lease_id);
+        let secrets: Vec<String> = entry.payload.collect_sensitive_values();
+        let display_label: String = if entry.payload.get_model_id().trim().is_empty() {
+            BRIDGE_EPHEMERAL_FALLBACK_LABEL.to_string()
+        } else {
+            entry.payload.get_model_id().clone()
+        };
+        Some((eph_profile, secrets, display_label))
+    }
+
+    /// Removes and zeroizes all expired ephemeral leases from RAM.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Number of expired leases purged and zeroized.
+    pub(crate) fn sweep_expired(&self) -> usize {
+        let Self { leases } = self;
+        let now: Instant = Instant::now();
+        let mut guard: RwLockWriteGuard<'_, HashMap<String, EphemeralModelLease>> =
+            write_bridge_lock(leases);
+        let before: usize = guard.len();
+        guard.retain(|_key: &String, entry: &mut EphemeralModelLease| entry.expires_at > now);
+        before.saturating_sub(guard.len())
+    }
+
+    /// Immediately removes and zeroizes the lease matching `lease_id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Ephemeral lease identifier to purge.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when an active lease matched and was purged.
+    pub(crate) fn revoke(&self, lease_id: &str) -> bool {
+        let Self { leases } = self;
+        let now: Instant = Instant::now();
+        let mut guard: RwLockWriteGuard<'_, HashMap<String, EphemeralModelLease>> =
+            write_bridge_lock(leases);
+        guard.retain(|_key: &String, entry: &mut EphemeralModelLease| entry.expires_at > now);
+        guard.remove(lease_id).is_some()
+    }
+
+    /// Immediately clears and zeroizes every active ephemeral lease in RAM.
+    pub(crate) fn clear_all(&self) {
+        let Self { leases } = self;
+        let mut guard: RwLockWriteGuard<'_, HashMap<String, EphemeralModelLease>> =
+            write_bridge_lock(leases);
+        guard.clear();
+    }
+
+    /// Sweeps expired leases and returns the current number of active RAM leases.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Active unexpired ephemeral lease count.
+    #[must_use]
+    pub(crate) fn active_count(&self) -> usize {
+        let Self { leases } = self;
+        let now: Instant = Instant::now();
+        let mut guard: RwLockWriteGuard<'_, HashMap<String, EphemeralModelLease>> =
+            write_bridge_lock(leases);
+        guard.retain(|_key: &String, entry: &mut EphemeralModelLease| entry.expires_at > now);
+        guard.len()
+    }
+}
+
+/// RAII cleanup dropping and zeroizing the tracked ephemeral lease on every exit path.
+#[cfg(not(target_arch = "wasm32"))]
+impl Drop for EphemeralLeaseGuard {
+    /// Purges the active lease from the host vault and wipes the lease identifier.
+    fn drop(&mut self) {
+        let Self { vault, lease_id } = self;
+        let _: bool = vault.revoke(lease_id.as_str());
+        EphemeralCrypto::zeroize_string(lease_id);
+    }
+}
+
+/// Secret error scrubbing helpers for [`SecretScrubber`].
+#[cfg(not(target_arch = "wasm32"))]
+impl SecretScrubber {
+    /// Scrubs all tracked ephemeral secrets from `text`, replacing them with `"[REDACTED]"`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Candidate outbound error text.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Scrubbed error message safe for wire transmission.
+    #[must_use]
+    pub(crate) fn scrub(&self, text: &str) -> String {
+        let Self { secrets } = self;
+        EphemeralCrypto::scrub_secrets(text, secrets.as_slice())
+    }
+
+    /// Recursively scrubs all tracked ephemeral secrets from every text, call, checkpoint, and nested subagent payload on `event`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut RemoteStreamEvent` - Outbound SSE stream event mutated in place before serialization.
+    pub(crate) fn scrub_remote_stream_event(&self, event: &mut RemoteStreamEvent) {
+        let Self { secrets } = self;
+        if secrets.is_empty() {
+            return;
+        }
+        match event {
+            RemoteStreamEvent::Delta(text)
+            | RemoteStreamEvent::ReasoningDelta(text)
+            | RemoteStreamEvent::ToolStarted(text) => {
+                *text = self.scrub(text.as_str());
+            }
+            RemoteStreamEvent::CallStarted(record) | RemoteStreamEvent::CallFinished(record) => {
+                self.scrub_call_record(record);
+            }
+            RemoteStreamEvent::TurnCheckpoint(messages) => {
+                for message in messages.iter_mut() {
+                    self.scrub_chat_message(message);
+                }
+            }
+            RemoteStreamEvent::SubagentStarted(sub) | RemoteStreamEvent::SubagentFinished(sub) => {
+                self.scrub_subagent_event(sub);
+            }
+            RemoteStreamEvent::SubagentEvent { event: inner, .. } => {
+                self.scrub_remote_stream_event(inner);
+            }
+            RemoteStreamEvent::Completed(outcome_box) => match &mut **outcome_box {
+                Ok(turn_result) => {
+                    let clean_md: String = self.scrub(turn_result.get_assistant_markdown());
+                    let clean_reasoning: String = self.scrub(turn_result.get_reasoning_content());
+                    let _: &mut LlmAgentTurnResult = turn_result
+                        .set_assistant_markdown(clean_md)
+                        .set_reasoning_content(clean_reasoning);
+                    for record in turn_result.get_mut_call_records().iter_mut() {
+                        self.scrub_call_record(record);
+                    }
+                    for message in turn_result.get_mut_suspended_convo().iter_mut() {
+                        self.scrub_chat_message(message);
+                    }
+                }
+                Err(err_msg) => {
+                    *err_msg = self.scrub(err_msg.as_str());
+                }
+            },
+            RemoteStreamEvent::CharterUpdated(_)
+            | RemoteStreamEvent::MetricsUpdated(_)
+            | RemoteStreamEvent::DynamicUiMounted(_)
+            | RemoteStreamEvent::PromptEpochRefreshed(_) => {}
+        }
+    }
+
+    /// Scrubs all tracked ephemeral secrets from an [`AgentCallRecord`] payload in place.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut AgentCallRecord` - Call record mutated in place.
+    fn scrub_call_record(&self, record: &mut AgentCallRecord) {
+        let clean_args: String = self.scrub(record.get_arguments_json());
+        let clean_output: String = self.scrub(record.get_output_text());
+        let _: &mut AgentCallRecord = record
+            .set_arguments_json(clean_args)
+            .set_output_text(clean_output);
+    }
+
+    /// Scrubs all tracked ephemeral secrets from an [`LlmChatMessage`] payload in place.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut LlmChatMessage` - Chat message mutated in place.
+    fn scrub_chat_message(&self, message: &mut LlmChatMessage) {
+        let clean_content: String = self.scrub(message.get_content());
+        let clean_reasoning: String = self.scrub(message.get_reasoning_content());
+        let _: &mut LlmChatMessage = message
+            .set_content(clean_content)
+            .set_reasoning_content(clean_reasoning);
+        for call in message.get_mut_tool_calls().iter_mut() {
+            let clean_args: String = self.scrub(call.get_arguments_json());
+            let _: &mut LlmToolCall = call.set_arguments_json(clean_args);
+        }
+    }
+
+    /// Scrubs all tracked ephemeral secrets from a [`SubagentLifecycleEvent`] payload in place.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut SubagentLifecycleEvent` - Subagent lifecycle event mutated in place.
+    fn scrub_subagent_event(&self, sub: &mut SubagentLifecycleEvent) {
+        let clean_brief: String = self.scrub(sub.get_brief());
+        let clean_output: String = self.scrub(sub.get_output_markdown());
+        let clean_full_output: String = self.scrub(sub.get_full_output_markdown());
+        let clean_reasoning: String = self.scrub(sub.get_reasoning_content());
+        let _: &mut SubagentLifecycleEvent = sub
+            .set_brief(clean_brief)
+            .set_output_markdown(clean_output)
+            .set_full_output_markdown(clean_full_output)
+            .set_reasoning_content(clean_reasoning);
+        for record in sub.get_mut_call_records().iter_mut() {
+            self.scrub_call_record(record);
+        }
+    }
+}
+
+/// Automatic zeroization of tracked secret copies when [`SecretScrubber`] drops.
+#[cfg(not(target_arch = "wasm32"))]
+impl Drop for SecretScrubber {
+    /// Overwrites every stored secret string via volatile writes on drop.
+    fn drop(&mut self) {
+        let Self { secrets } = self;
+        for secret in secrets.iter_mut() {
+            EphemeralCrypto::zeroize_string(secret);
+        }
+        secrets.clear();
+    }
+}
+
 /// Debug formatter for native [`PeerBridgeServer`].
 #[cfg(not(target_arch = "wasm32"))]
 /// Formatting / debug-printing for [`PeerBridgeServer`].
@@ -114,6 +416,9 @@ impl PeerBridgeServer {
             Arc::new(RwLock::new(None));
         let active_model_label: Arc<RwLock<String>> = Arc::new(RwLock::new(active_model_label_str));
         let active_cancels: ActiveCancelMap = Arc::new(RwLock::new(BTreeMap::new()));
+        let model_catalog: Arc<RwLock<HostModelCatalogState>> =
+            Arc::new(RwLock::new(HostModelCatalogState::default()));
+        let ephemeral_vault: EphemeralModelVault = EphemeralModelVault::default();
         let loop_flag: Arc<AtomicBool> = shutdown.clone();
         let loop_ctx: BridgeRuntimeContext = BridgeRuntimeContext {
             engine,
@@ -122,6 +427,8 @@ impl PeerBridgeServer {
             config_exporter: config_exporter.clone(),
             active_model_label: active_model_label.clone(),
             active_cancels: active_cancels.clone(),
+            model_catalog: model_catalog.clone(),
+            ephemeral_vault: ephemeral_vault.clone(),
         };
         let thread_handle: JoinHandle<()> = spawn(move || {
             for incoming in listener.incoming() {
@@ -149,6 +456,8 @@ impl PeerBridgeServer {
             config_exporter,
             active_model_label,
             active_cancels,
+            model_catalog,
+            ephemeral_vault,
         })
     }
 
@@ -189,6 +498,57 @@ impl PeerBridgeServer {
         } = self;
         let mut guard: RwLockWriteGuard<'_, String> = write_bridge_lock(active_model_label);
         *guard = label;
+    }
+
+    /// Publishes the host's configured model profiles into the sanitized remote catalog and internal profile lookup table.
+    ///
+    /// # Arguments
+    ///
+    /// - `String` - Identifier of the host's currently active model profile.
+    /// - `Vec<ModelProviderProfile>` - Host-configured provider profiles (never includes ephemeral leases).
+    pub fn set_remote_model_catalog(
+        &self,
+        active_profile_id: String,
+        profiles: Vec<ModelProviderProfile>,
+    ) {
+        let Self { model_catalog, .. } = self;
+        let mut entries: Vec<RemoteModelCatalogEntry> = Vec::with_capacity(profiles.len());
+        let mut profiles_by_id: HashMap<String, ModelProviderProfile> =
+            HashMap::with_capacity(profiles.len());
+        for profile in profiles.into_iter() {
+            let pid: &str = profile.get_id().as_str();
+            if pid.trim().is_empty() || pid.starts_with(EPHEMERAL_PROFILE_ID_PREFIX) {
+                continue;
+            }
+            let is_active: bool = pid == active_profile_id.as_str();
+            entries.push(RemoteModelCatalogEntry::from_profile(&profile, is_active));
+            let _: Option<ModelProviderProfile> = profiles_by_id.insert(pid.to_string(), profile);
+        }
+        let mut guard: RwLockWriteGuard<'_, HostModelCatalogState> =
+            write_bridge_lock(model_catalog);
+        let changed: bool = guard.entries != entries
+            || guard.active_profile_id != active_profile_id
+            || (guard.catalog_version == 0 && !entries.is_empty());
+        if changed {
+            guard.catalog_version = guard.catalog_version.saturating_add(1);
+            guard.updated_at_ms = current_runtime_epoch_ms();
+        }
+        guard.active_profile_id = active_profile_id;
+        guard.entries = entries;
+        guard.profiles_by_id = profiles_by_id;
+    }
+
+    /// Returns the number of currently active unexpired ephemeral model leases held in host RAM.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Count of live RAM-only ephemeral leases.
+    #[must_use]
+    pub fn ephemeral_lease_count(&self) -> usize {
+        let Self {
+            ephemeral_vault, ..
+        } = self;
+        ephemeral_vault.active_count()
     }
 
     /// Returns the concrete bound socket address of this peer bridge.
@@ -233,16 +593,66 @@ impl PeerBridgeServer {
         auth_token.as_str()
     }
 
-    /// Stops the background listener cleanly, cancels all active remote turns, and joins the accept loop thread.
+    /// Generates a cryptographically secure lowercase hex bearer token backed by OS CSPRNG entropy (`ring::rand::SystemRandom`).
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Number of random entropy bytes to sample (clamped to `16..=64`).
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Lowercase hex-encoded cryptographically random token (`2 * clamped_bytes` hex chars).
+    #[must_use]
+    pub fn generate_secure_hex_token(num_bytes: usize) -> String {
+        let byte_len: usize = num_bytes.clamp(16, 64);
+        let mut buf: Vec<u8> = vec![0_u8; byte_len];
+        let rng: SystemRandom = SystemRandom::new();
+        if rand::SecureRandom::fill(&rng, &mut buf).is_err() {
+            let now_ns: u128 = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|dur: Duration| dur.as_nanos())
+                .unwrap_or(0);
+            let seed: String = format!("{now_ns}:{}:{}", process::id(), byte_len);
+            let digest: [u8; 32] = EphemeralCrypto::sha256(seed.as_bytes());
+            for (idx, slot) in buf.iter_mut().enumerate() {
+                *slot = digest[idx % digest.len()];
+            }
+        }
+        let mut hex: String = String::with_capacity(byte_len * 2);
+        for byte in buf.iter() {
+            let hi: u8 = byte >> 4;
+            let lo: u8 = byte & 0x0f;
+            hex.push(char::from(if hi < 10 { b'0' + hi } else { b'a' + hi - 10 }));
+            hex.push(char::from(if lo < 10 { b'0' + lo } else { b'a' + lo - 10 }));
+        }
+        hex
+    }
+
+    /// Stops the background listener cleanly, cancels all active remote turns, zeroizes ephemeral and cached host model secrets, and joins the accept loop thread.
     pub fn stop(&mut self) {
         let Self {
             local_addr,
             shutdown,
             thread_handle,
             active_cancels,
+            model_catalog,
+            ephemeral_vault,
             ..
         } = self;
         shutdown.store(true, Ordering::Release);
+        ephemeral_vault.clear_all();
+        {
+            let mut cat_guard: RwLockWriteGuard<'_, HostModelCatalogState> =
+                write_bridge_lock(model_catalog);
+            for mut prof in cat_guard
+                .profiles_by_id
+                .drain()
+                .map(|(_, p): (String, ModelProviderProfile)| p)
+            {
+                EphemeralCrypto::zeroize_string(prof.get_mut_api_key());
+                EphemeralCrypto::zeroize_map(prof.get_mut_custom_headers());
+            }
+        }
         {
             let guard: RwLockReadGuard<'_, BTreeMap<String, Arc<AtomicBool>>> =
                 read_bridge_lock(active_cancels);
@@ -356,6 +766,29 @@ impl PeerBridgeServer {
     ///
     /// - `String` - Ignored model label on WebAssembly.
     pub fn set_active_model_label(&self, _label: String) {}
+
+    /// No-op remote model catalog publisher on WebAssembly.
+    ///
+    /// # Arguments
+    ///
+    /// - `String` - Ignored active profile identifier on WebAssembly.
+    /// - `Vec<ModelProviderProfile>` - Ignored provider profiles on WebAssembly.
+    pub fn set_remote_model_catalog(
+        &self,
+        _active_profile_id: String,
+        _profiles: Vec<ModelProviderProfile>,
+    ) {
+    }
+
+    /// Returns `0` on WebAssembly where no host ephemeral vault runs.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Always `0` on WebAssembly.
+    #[must_use]
+    pub fn ephemeral_lease_count(&self) -> usize {
+        0
+    }
 
     /// Returns `0` on WebAssembly where no local TCP port is bound.
     ///
@@ -648,6 +1081,154 @@ impl PeerBridgeClient {
         Err(ERR_WASM_TCP_UNSUPPORTED.to_string())
     }
 
+    /// Fetches the paired remote host's sanitized model catalog via authenticated `GET /api/v1/models`, returning `Ok(None)` on `304 Not Modified`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Option<u64>` - Optional last observed `catalog_version` sent via `?since_version=` and `If-None-Match`.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Option<RemoteModelCatalogResponse>, String>` - `Ok(None)` when unchanged (`304`), `Ok(Some(catalog))` on `200 OK`, or auth/transport error.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn fetch_remote_models(
+        &self,
+        since_version: Option<u64>,
+    ) -> Result<Option<RemoteModelCatalogResponse>, String> {
+        let path: String = match since_version {
+            Some(ver) => {
+                format!("{PAIR_MODELS_HTTP_PATH}?{PAIR_MODELS_SINCE_VERSION_QUERY_KEY}={ver}")
+            }
+            None => PAIR_MODELS_HTTP_PATH.to_string(),
+        };
+        let url: String = self.build_target_url(path.as_str());
+        let client: HttpClient = build_bridge_http_client(BRIDGE_CONTROL_HTTP_TIMEOUT_SECS);
+        let policy: HttpRetryPolicy = bridge_control_retry_policy();
+        let cancel: AtomicBool = AtomicBool::new(false);
+        let mut attempt: usize = 0;
+        loop {
+            let mut req: RequestBuilder = client.get(&url);
+            self.apply_auth_headers(&mut req);
+            if let Some(ver) = since_version {
+                let etag_val: String = format!("\"{ver}\"");
+                let _: &mut RequestBuilder = req.header(HEADER_BRIDGE_IF_NONE_MATCH, etag_val);
+            }
+            match req.send() {
+                Ok(resp) => {
+                    let status: usize = resp.get_status_code();
+                    if status == BRIDGE_HTTP_304_STATUS {
+                        return Ok(None);
+                    }
+                    if status == BRIDGE_HTTP_401_STATUS {
+                        return Err(ERR_INVALID_PAIRING_TOKEN.to_string());
+                    }
+                    if (200..300).contains(&status) {
+                        let parsed: RemoteModelCatalogResponse =
+                            from_slice(resp.bytes()).map_err(|err: Error| {
+                                format!("decode remote models response failed: {err}")
+                            })?;
+                        return Ok(Some(parsed));
+                    }
+                    let status_u16: u16 = u16::try_from(status).unwrap_or(500);
+                    let err_body: String = resp.text();
+                    let err_msg: String =
+                        format!("fetch remote models failed with HTTP {status_u16}: {err_body}");
+                    if attempt >= policy.get_max_retries()
+                        || classify_http_failure(Some(status_u16), &err_msg)
+                            == HttpRetryDisposition::NonRetryable
+                    {
+                        return Err(err_msg);
+                    }
+                    let delay_ms: u64 = policy.compute_backoff_ms(attempt, None);
+                    attempt = attempt.saturating_add(1);
+                    if sleep_with_cancel_polling(delay_ms, policy.get_cancel_poll_ms(), &cancel) {
+                        return Err(ERR_REMOTE_CHAT_CANCELLED.to_string());
+                    }
+                }
+                Err(req_err) => {
+                    let err_msg: String = format!("fetch remote models `{url}` failed: {req_err}");
+                    if attempt >= policy.get_max_retries()
+                        || classify_http_failure(None, &err_msg)
+                            == HttpRetryDisposition::NonRetryable
+                    {
+                        return Err(err_msg);
+                    }
+                    let delay_ms: u64 = policy.compute_backoff_ms(attempt, None);
+                    attempt = attempt.saturating_add(1);
+                    if sleep_with_cancel_polling(delay_ms, policy.get_cancel_poll_ms(), &cancel) {
+                        return Err(ERR_REMOTE_CHAT_CANCELLED.to_string());
+                    }
+                }
+            }
+        }
+    }
+
+    /// WebAssembly stub returning an unsupported error for synchronous native remote model catalog fetches.
+    ///
+    /// # Arguments
+    ///
+    /// - `Option<u64>` - Ignored version parameter on WebAssembly.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Option<RemoteModelCatalogResponse>, String>` - Always returns `ERR_WASM_TCP_UNSUPPORTED`.
+    #[cfg(target_arch = "wasm32")]
+    pub fn fetch_remote_models(
+        &self,
+        _since_version: Option<u64>,
+    ) -> Result<Option<RemoteModelCatalogResponse>, String> {
+        Err(ERR_WASM_TCP_UNSUPPORTED.to_string())
+    }
+
+    /// Requests immediate host-side purge and zeroization of an ephemeral model lease via authenticated `POST /api/v1/ephemeral-models/revoke`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Ephemeral lease identifier to revoke.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<bool, String>` - `Ok(true)` when an active lease was revoked, `Ok(false)` when already absent, or error.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn revoke_ephemeral_model(&self, lease_id: &str) -> Result<bool, String> {
+        let url: String = self.build_target_url(PAIR_EPHEMERAL_REVOKE_HTTP_PATH);
+        let body: Vec<u8> = to_vec(&RemoteEphemeralRevokeRequest::new(lease_id.to_string()))
+            .map_err(|err: Error| format!("encode ephemeral revoke request failed: {err}"))?;
+        let client: HttpClient = build_bridge_http_client(BRIDGE_CONTROL_HTTP_TIMEOUT_SECS);
+        let policy: HttpRetryPolicy = bridge_control_retry_policy();
+        let cancel: AtomicBool = AtomicBool::new(false);
+        let resp: HttpResponse = send_http_with_retry(&policy, &cancel, &url, || {
+            let mut req: RequestBuilder = client.post(&url);
+            self.apply_auth_headers(&mut req);
+            let _: &mut RequestBuilder = req.body(body.clone());
+            req.send()
+        })
+        .map_err(|err: String| {
+            if err.contains(BRIDGE_HTTP_401_MARKER) {
+                ERR_INVALID_PAIRING_TOKEN.to_string()
+            } else {
+                format!("ephemeral model revoke failed: {err}")
+            }
+        })?;
+        let parsed: RemoteEphemeralRevokeResponse = from_slice(resp.bytes())
+            .map_err(|err: Error| format!("decode ephemeral revoke response failed: {err}"))?;
+        Ok(parsed.get_revoked())
+    }
+
+    /// WebAssembly stub returning an unsupported error for synchronous native ephemeral model revocation.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Ignored lease identifier on WebAssembly.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<bool, String>` - Always returns `ERR_WASM_TCP_UNSUPPORTED`.
+    #[cfg(target_arch = "wasm32")]
+    pub fn revoke_ephemeral_model(&self, _lease_id: &str) -> Result<bool, String> {
+        Err(ERR_WASM_TCP_UNSUPPORTED.to_string())
+    }
+
     /// Forwards a pending approval resolution strictly to the controlled remote host via authenticated `POST /api/v1/approvals/resolve`.
     ///
     /// # Arguments
@@ -665,22 +1246,30 @@ impl PeerBridgeClient {
         let url: String = self.build_target_url(PAIR_APPROVALS_RESOLVE_HTTP_PATH);
         let body: Vec<u8> = to_vec(resolve_req)
             .map_err(|err: Error| format!("encode approval resolve request failed: {err}"))?;
-        let client: HttpClient = build_bridge_http_client(BRIDGE_CONTROL_HTTP_TIMEOUT_SECS);
-        let policy: HttpRetryPolicy = bridge_control_retry_policy();
-        let cancel: AtomicBool = AtomicBool::new(false);
-        let resp: HttpResponse = send_http_with_retry(&policy, &cancel, &url, || {
-            let mut req: RequestBuilder = client.post(&url);
-            self.apply_auth_headers(&mut req);
-            let _: &mut RequestBuilder = req.body(body.clone());
-            req.send()
-        })
-        .map_err(|err: String| {
-            if err.contains(BRIDGE_HTTP_401_MARKER) {
+        let client: HttpClient = build_bridge_http_client(BRIDGE_APPROVAL_HTTP_TIMEOUT_SECS);
+        let mut req: RequestBuilder = client.post(&url);
+        self.apply_auth_headers(&mut req);
+        let _: &mut RequestBuilder = req.body(body);
+        let resp: HttpResponse = req.send().map_err(|err: RequestError| {
+            let msg: String = format!("HTTP request to `{url}` failed: {err}");
+            if msg.contains(BRIDGE_HTTP_401_MARKER) {
                 ERR_INVALID_PAIRING_TOKEN.to_string()
             } else {
-                format!("remote approval resolve failed: {err}")
+                format!("remote approval resolve failed: {msg}")
             }
         })?;
+        let status_usize: usize = resp.get_status_code();
+        let status_u16: u16 = u16::try_from(status_usize).unwrap_or(500);
+        if status_u16 == 401 {
+            return Err(ERR_INVALID_PAIRING_TOKEN.to_string());
+        }
+        if !(200..300).contains(&status_u16) {
+            let err_body: String = resp.text();
+            return Err(format!(
+                "remote approval resolve failed: {}",
+                format_http_status_error(&url, status_u16, &err_body)
+            ));
+        }
         from_slice(resp.bytes())
             .map_err(|err: Error| format!("decode remote approval response failed: {err}"))
     }
@@ -1012,5 +1601,134 @@ impl PeerBridgeClient {
         EventFn: FnMut(LlmStreamEvent),
     {
         consume_remote_sse_line(line, on_event)
+    }
+}
+
+/// Default 30-second TTL initialization for [`RemoteModelCatalogCache`].
+impl Default for RemoteModelCatalogCache {
+    /// Returns an empty [`RemoteModelCatalogCache`] configured with the default 30-second TTL.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Empty remote model catalog cache.
+    fn default() -> Self {
+        Self::with_ttl(Duration::from_secs(DEFAULT_REMOTE_MODEL_CATALOG_TTL_SECS))
+    }
+}
+
+/// TTL-bounded lookup, revalidation, and peer invalidation operations for [`RemoteModelCatalogCache`].
+impl RemoteModelCatalogCache {
+    /// Creates an empty [`RemoteModelCatalogCache`] using a custom freshness `ttl`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Duration` - Maximum age before [`Self::needs_refresh`] returns `true`.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Empty cache configured with `ttl`.
+    #[must_use]
+    pub fn with_ttl(ttl: Duration) -> Self {
+        Self {
+            ttl,
+            entries: HashMap::new(),
+        }
+    }
+
+    /// Returns the cached [`RemoteModelCatalogResponse`] for `pc_id` if present.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Paired PC device identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&RemoteModelCatalogResponse>` - Cached sanitized model catalog reference when present.
+    #[must_use]
+    pub fn get(&self, pc_id: &str) -> Option<&RemoteModelCatalogResponse> {
+        let Self { entries, .. } = self;
+        entries
+            .get(pc_id)
+            .map(|entry: &RemoteModelCatalogCacheEntry| &entry.response)
+    }
+
+    /// Returns `true` when `pc_id` has no cached catalog or its cached entry has exceeded the configured TTL.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Paired PC device identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the client should revalidate against `GET /api/v1/models`.
+    #[must_use]
+    pub fn needs_refresh(&self, pc_id: &str) -> bool {
+        let Self { ttl, entries } = self;
+        let Some(entry) = entries.get(pc_id) else {
+            return true;
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            entry.fetched_at.elapsed() >= *ttl
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let now_ms: u64 = current_runtime_epoch_ms();
+            let elapsed_ms: u64 = now_ms.saturating_sub(entry.fetched_at_ms);
+            Duration::from_millis(elapsed_ms) >= *ttl
+        }
+    }
+
+    /// Inserts or replaces the cached remote model catalog for `pc_id` and resets its freshness timer.
+    ///
+    /// # Arguments
+    ///
+    /// - `String` - Paired PC device identifier.
+    /// - `RemoteModelCatalogResponse` - Fresh sanitized remote model catalog response.
+    pub fn upsert(&mut self, pc_id: String, response: RemoteModelCatalogResponse) {
+        let Self { entries, .. } = self;
+        let entry: RemoteModelCatalogCacheEntry = RemoteModelCatalogCacheEntry {
+            response,
+            #[cfg(not(target_arch = "wasm32"))]
+            fetched_at: Instant::now(),
+            #[cfg(target_arch = "wasm32")]
+            fetched_at_ms: current_runtime_epoch_ms(),
+        };
+        let _: Option<RemoteModelCatalogCacheEntry> = entries.insert(pc_id, entry);
+    }
+
+    /// Resets the freshness timer for `pc_id` after receiving HTTP `304 Not Modified`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Paired PC device identifier whose cached catalog was confirmed unchanged.
+    pub fn mark_unchanged(&mut self, pc_id: &str) {
+        let Self { entries, .. } = self;
+        if let Some(entry) = entries.get_mut(pc_id) {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                entry.fetched_at = Instant::now();
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                entry.fetched_at_ms = current_runtime_epoch_ms();
+            }
+        }
+    }
+
+    /// Removes the cached remote model catalog for `pc_id` (for example on peer disconnect or unpair).
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Paired PC device identifier to evict.
+    pub fn invalidate_peer(&mut self, pc_id: &str) {
+        let Self { entries, .. } = self;
+        let _: Option<RemoteModelCatalogCacheEntry> = entries.remove(pc_id);
+    }
+
+    /// Evicts all cached remote model catalogs across every paired PC.
+    pub fn clear(&mut self) {
+        let Self { entries, .. } = self;
+        entries.clear();
     }
 }

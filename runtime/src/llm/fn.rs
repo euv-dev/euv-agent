@@ -3866,10 +3866,10 @@ pub(crate) fn execute_agent_tool_call(
     }
     if is_omni_tool_name(call.get_name()) {
         let mem_store: OmniMemoryStore = omni_memory_store_for_engine(engine);
-        if let Some((out, mutated)) =
+        if let Some((out, mutated, maybe_approval)) =
             try_execute_omni_tool(engine, &mem_store, call.get_name(), &args)
         {
-            return (out, mutated, None);
+            return (out, mutated, maybe_approval);
         }
     }
     let mut mutated: bool = false;
@@ -8323,7 +8323,16 @@ fn filter_tools_by_subagent_limits(
             .cloned()
             .collect()
     } else {
-        schemas.to_vec()
+        schemas
+            .iter()
+            .filter(|schema: &&Value| {
+                schema
+                    .pointer(JPTR_FUNCTION_NAME)
+                    .and_then(|v: &Value| v.as_str())
+                    != Some(HARNESS_TOOL_SUBAGENT_REPORT)
+            })
+            .cloned()
+            .collect()
     };
     if allowed_tools.is_empty() {
         return base;
@@ -8411,7 +8420,7 @@ pub(crate) fn summarize_compaction_slice_with_llm(
     }
 }
 
-/// Executes a single isolated DSH harness subagent turn (`spawn_subagent` or `fork_subagent`) using fixed non-generic callback function pointers to guarantee bounded monomorphization.
+/// Executes a single isolated DSH harness subagent turn (`spawn_subagent` or `fork_subagent`) using non-generic trait-object callbacks to stream live child events and guarantee bounded monomorphization.
 ///
 /// # Arguments
 ///
@@ -8420,8 +8429,8 @@ pub(crate) fn summarize_compaction_slice_with_llm(
 /// - `&[LlmChatMessage]` - Initial child conversation history (`Spawn` fresh window or `Fork` inherited prefix).
 /// - `(&[PluginToolSpec], Option<&str>, Option<&ClientControlHandler>)` - Active plugin tools, custom persona, and optional client control handler.
 /// - `(&CoordinationBlackboard, AgentCoordinationRole, Option<&FrozenPromptSnapshot>, SubAgentTurnLimits)` - Coordination context, optional shared parent prompt snapshot for `Fork`, and child guardrails.
-/// - `&AtomicBool` - Shared cancellation flag.
-/// - `&mut Vec<LlmStreamEvent>` - Collector receiving nested subagent lifecycle events emitted recursively by this child turn.
+/// - `(&AtomicBool, &str)` - Shared cancellation flag and deterministic child subagent identifier.
+/// - `SubAgentCallbackPair<'_>` - Live parent stream event callback and real plugin tool executor.
 ///
 /// # Returns
 ///
@@ -8442,29 +8451,41 @@ fn execute_harness_subagent_turn(
         Option<&FrozenPromptSnapshot>,
         SubAgentTurnLimits,
     ),
-    cancel_flag: &AtomicBool,
-    nested_subagent_events: &mut Vec<LlmStreamEvent>,
+    cancel_and_agent: (&AtomicBool, &str),
+    callbacks: SubAgentCallbackPair<'_>,
 ) -> Result<LlmAgentTurnResult, String> {
-    /// Body of the `noop_plugin` free function.
-    ///
-    /// # Arguments
-    ///
-    /// - `&PluginToolCallRequest` - Shared reference to a `PluginToolCallRequest`.
-    ///
-    /// # Returns
-    ///
-    /// - `Option<PluginToolCallResult>` - `Some(...)` on success, `None` otherwise.
-    fn noop_plugin(_: &PluginToolCallRequest) -> Option<PluginToolCallResult> {
-        None
-    }
     let (blackboard, role, shared_snapshot, limits): (
         &CoordinationBlackboard,
         AgentCoordinationRole,
         Option<&FrozenPromptSnapshot>,
         SubAgentTurnLimits,
     ) = coord_and_limits;
+    let (cancel_flag, agent_id): (&AtomicBool, &str) = cancel_and_agent;
+    let (on_parent_event, on_plugin): SubAgentCallbackPair<'_> = callbacks;
     let mut child_charter: TaskCharter = TaskCharter::default();
-    let on_plug: fn(&PluginToolCallRequest) -> Option<PluginToolCallResult> = noop_plugin;
+    let event_cb: &mut dyn FnMut(LlmStreamEvent) = &mut |ev: LlmStreamEvent| match ev {
+        LlmStreamEvent::SubagentStarted(_)
+        | LlmStreamEvent::SubagentFinished(_)
+        | LlmStreamEvent::SubagentEvent { .. } => {
+            on_parent_event(ev);
+        }
+        LlmStreamEvent::Delta(_)
+        | LlmStreamEvent::ReasoningDelta(_)
+        | LlmStreamEvent::ToolStarted(_)
+        | LlmStreamEvent::CallStarted(_)
+        | LlmStreamEvent::CallFinished(_)
+        | LlmStreamEvent::DynamicUiMounted(_)
+        | LlmStreamEvent::CharterUpdated(_)
+        | LlmStreamEvent::MetricsUpdated(_) => {
+            on_parent_event(LlmStreamEvent::SubagentEvent {
+                agent_id: agent_id.to_string(),
+                event: Box::new(ev),
+            });
+        }
+        LlmStreamEvent::PromptEpochRefreshed(_)
+        | LlmStreamEvent::TurnCheckpoint(_)
+        | LlmStreamEvent::Completed(_) => {}
+    };
     run_agent_turn_streaming_with_limits(
         engine,
         profile,
@@ -8472,18 +8493,7 @@ fn execute_harness_subagent_turn(
         control_context,
         (&mut child_charter, blackboard, role, 0, 80),
         (shared_snapshot, Some(&limits)),
-        (
-            cancel_flag,
-            |ev: LlmStreamEvent| {
-                if matches!(
-                    ev,
-                    LlmStreamEvent::SubagentStarted(_) | LlmStreamEvent::SubagentFinished(_)
-                ) {
-                    nested_subagent_events.push(ev);
-                }
-            },
-            on_plug,
-        ),
+        (cancel_flag, event_cb, on_plugin),
     )
 }
 
@@ -9047,18 +9057,66 @@ where
     let share_parent_prefix_for_subagent: bool = limits.is_some()
         && initial_snapshot
             .is_some_and(|snap: &FrozenPromptSnapshot| !snap.get_is_pending_freeze());
-    let mut all_tools: Vec<Value> =
-        if !share_parent_prefix_for_subagent && (depth > 0 || !allowed_tools.is_empty()) {
-            filter_tools_by_subagent_limits(
-                active_snapshot.get_frozen_tool_schemas(),
-                role,
-                depth,
-                allowed_tools,
-                plugin_tools,
-            )
+    let catalog_fallback: &[Value] = if active_snapshot.get_frozen_catalog_schemas().is_empty() {
+        active_snapshot.get_frozen_tool_schemas()
+    } else {
+        active_snapshot.get_frozen_catalog_schemas()
+    };
+    let mut all_tools: Vec<Value> = if !share_parent_prefix_for_subagent
+        && (depth > 0 || !allowed_tools.is_empty())
+    {
+        let source_schemas: &[Value] = if depth > 0 {
+            catalog_fallback
         } else {
-            active_snapshot.get_frozen_tool_schemas().clone()
+            active_snapshot.get_frozen_tool_schemas()
         };
+        filter_tools_by_subagent_limits(source_schemas, role, depth, allowed_tools, plugin_tools)
+    } else {
+        let mut tools: Vec<Value> = active_snapshot.get_frozen_tool_schemas().clone();
+        if depth >= MAX_DELEGATION_DEPTH {
+            tools.retain(|schema: &Value| {
+                let name: &str = schema
+                    .pointer(JPTR_FUNCTION_NAME)
+                    .and_then(|v: &Value| v.as_str())
+                    .unwrap_or("");
+                !matches!(
+                    name,
+                    HARNESS_TOOL_SPAWN_SUBAGENT | HARNESS_TOOL_FORK_SUBAGENT
+                )
+            });
+        }
+        if depth == 0 {
+            tools.retain(|schema: &Value| {
+                schema
+                    .pointer(JPTR_FUNCTION_NAME)
+                    .and_then(|v: &Value| v.as_str())
+                    != Some(HARNESS_TOOL_SUBAGENT_REPORT)
+            });
+        } else {
+            let report_allowed: bool = allowed_tools.is_empty()
+                || allowed_tools
+                    .iter()
+                    .any(|allow: &String| allow.as_str() == HARNESS_TOOL_SUBAGENT_REPORT);
+            let has_report: bool = tools.iter().any(|schema: &Value| {
+                schema
+                    .pointer(JPTR_FUNCTION_NAME)
+                    .and_then(|v: &Value| v.as_str())
+                    == Some(HARNESS_TOOL_SUBAGENT_REPORT)
+            });
+            if report_allowed
+                && !has_report
+                && let Some(rep_schema) = catalog_fallback.iter().find(|schema: &&Value| {
+                    schema
+                        .pointer(JPTR_FUNCTION_NAME)
+                        .and_then(|v: &Value| v.as_str())
+                        == Some(HARNESS_TOOL_SUBAGENT_REPORT)
+                })
+            {
+                tools.push(rep_schema.clone());
+            }
+        }
+        tools
+    };
     let mut full_catalog_tools: Vec<Value> =
         if active_snapshot.get_frozen_catalog_schemas().is_empty() {
             all_tools.clone()
@@ -9178,14 +9236,32 @@ where
                 (engine, plugin_tools, custom_system_persona, role),
             )
         {
+            let post_compact_catalog: &[Value] =
+                if active_snapshot.get_frozen_catalog_schemas().is_empty() {
+                    &all_tools
+                } else {
+                    active_snapshot.get_frozen_catalog_schemas()
+                };
             if depth > 0 || !allowed_tools.is_empty() {
+                let source_schemas: &[Value] = if depth > 0 {
+                    post_compact_catalog
+                } else {
+                    &all_tools
+                };
                 all_tools = filter_tools_by_subagent_limits(
-                    &all_tools,
+                    source_schemas,
                     role,
                     depth,
                     allowed_tools,
                     plugin_tools,
                 );
+            } else {
+                all_tools.retain(|schema: &Value| {
+                    schema
+                        .pointer(JPTR_FUNCTION_NAME)
+                        .and_then(|v: &Value| v.as_str())
+                        != Some(HARNESS_TOOL_SUBAGENT_REPORT)
+                });
             }
             full_catalog_tools = if active_snapshot.get_frozen_catalog_schemas().is_empty() {
                 all_tools.clone()
@@ -9595,7 +9671,7 @@ where
                     on_event(LlmStreamEvent::SubagentStarted(start_ev));
                 }
             }
-            let desc: ToolCallDescriptor = ToolExecutionScheduler::classify_call_indexed(
+            let mut desc: ToolCallDescriptor = ToolExecutionScheduler::classify_call_indexed(
                 idx,
                 call.get_call_id(),
                 call.get_name(),
@@ -9603,6 +9679,12 @@ where
                 &plugin_tool_index,
                 has_parallel_plugin,
             );
+            if matches!(
+                call.get_name().as_str(),
+                HARNESS_TOOL_SPAWN_SUBAGENT | HARNESS_TOOL_FORK_SUBAGENT
+            ) {
+                let _: &mut ToolCallDescriptor = desc.set_worker_thread_safe(false);
+            }
             descriptors.push(desc);
             active_records.push(active_record);
             preflights.push(preflight);
@@ -9623,7 +9705,6 @@ where
             Option<LlmPendingApproval>,
             f32,
             Option<(String, SubagentMode, SubagentReportPayload)>,
-            Vec<LlmStreamEvent>,
         );
         let caller_tid_for_plugins: Option<String> =
             if transcript_tid == DEFAULT_TRANSCRIPT_THREAD_ID || transcript_tid.trim().is_empty() {
@@ -9645,15 +9726,20 @@ where
                         && !allowed_tools
                             .iter()
                             .any(|allow: &String| allow.as_str() == call.get_name().as_str());
-                    let tool_denied_by_subagent_domain: bool = share_parent_prefix_for_subagent
-                        && !is_domain_authorized_for_role_at_depth(
-                            role,
-                            classify_tool_domain(call.get_name(), plugin_tools),
-                            depth,
-                        );
-                    let mut subagent_rep: Option<(String, SubagentMode, SubagentReportPayload)> =
-                        None;
-                    let mut subagent_stream_events: Vec<LlmStreamEvent> = Vec::new();
+                    let tool_denied_by_subagent_domain: bool =
+                        (call.get_name().as_str() == HARNESS_TOOL_SUBAGENT_REPORT && depth == 0)
+                            || (depth >= MAX_DELEGATION_DEPTH
+                                && matches!(
+                                    call.get_name().as_str(),
+                                    HARNESS_TOOL_SPAWN_SUBAGENT | HARNESS_TOOL_FORK_SUBAGENT
+                                ))
+                            || (share_parent_prefix_for_subagent
+                                && !is_domain_authorized_for_role_at_depth(
+                                    role,
+                                    classify_tool_domain(call.get_name(), plugin_tools),
+                                    depth,
+                                ));
+                    let subagent_rep: Option<(String, SubagentMode, SubagentReportPayload)> = None;
                     let (raw_tool_json, mutated, maybe_approval): (
                         String,
                         bool,
@@ -9692,177 +9778,6 @@ where
                             preflight.get_repaired_args(),
                         );
                         (out_json, false, None)
-                    } else if call.get_name().as_str() == HARNESS_TOOL_SPAWN_SUBAGENT
-                        || call.get_name().as_str() == HARNESS_TOOL_FORK_SUBAGENT
-                    {
-                        let mode: SubagentMode =
-                            if call.get_name().as_str() == HARNESS_TOOL_FORK_SUBAGENT {
-                                SubagentMode::Fork
-                            } else {
-                                SubagentMode::Spawn
-                            };
-                        if depth >= MAX_DELEGATION_DEPTH {
-                            (
-                                format_tool_error_with_hint(
-                                    call.get_name(),
-                                    ERR_CODE_TOOL_NOT_ALLOWED,
-                                    "maximum subagent delegation depth reached",
-                                    HINT_TOOL_NOT_ALLOWED,
-                                ),
-                                false,
-                                None,
-                            )
-                        } else {
-                            let task_prompt: String = preflight
-                                .get_repaired_args()
-                                .get(JKEY_TASK)
-                                .and_then(Value::as_str)
-                                .unwrap_or("")
-                                .trim()
-                                .to_string();
-                            if task_prompt.is_empty() {
-                                (
-                                    format_tool_error_with_hint(
-                                        call.get_name(),
-                                        RPC_ERR_BAD_REQUEST,
-                                        "subagent requires a non-empty `task` string",
-                                        HINT_RUNTIME_RPC_ERROR,
-                                    ),
-                                    false,
-                                    None,
-                                )
-                            } else {
-                                let req_rounds: usize = preflight
-                                    .get_repaired_args()
-                                    .get(JKEY_MAX_ROUNDS)
-                                    .and_then(Value::as_u64)
-                                    .map_or(HARNESS_SUBAGENT_DEFAULT_ROUNDS, |v: u64| v as usize)
-                                    .clamp(1, HARNESS_SUBAGENT_MAX_ROUNDS);
-                                let child_history: Vec<LlmChatMessage> =
-                                    SubagentIsolationEngine::prepare_initial_history(
-                                        mode,
-                                        &harness_log_snapshot,
-                                        &task_prompt,
-                                    );
-                                let agent_id: String = match parent_agent_id_opt.as_deref() {
-                                    Some(parent_aid) if !parent_aid.trim().is_empty() => {
-                                        format!("{parent_aid}/s{}-{}", step_idx + 1, idx + 1)
-                                    }
-                                    _ => format!("subagent-{}-{}", step_idx + 1, idx + 1),
-                                };
-                                let sub_role: &str = if mode == SubagentMode::Fork {
-                                    HARNESS_SUBAGENT_ROLE_FORK
-                                } else {
-                                    HARNESS_SUBAGENT_ROLE_SPAWN
-                                };
-                                let mut child_limits: SubAgentTurnLimits = SubAgentTurnLimits::new(
-                                    Vec::new(),
-                                    req_rounds,
-                                    0,
-                                    depth.saturating_add(1),
-                                );
-                                let _: &mut SubAgentTurnLimits =
-                                    child_limits.set_parent_agent_id(Some(agent_id.clone()));
-                                let shared_snap: Option<&FrozenPromptSnapshot> = match mode {
-                                    SubagentMode::Fork => Some(&active_snapshot),
-                                    SubagentMode::Spawn => None,
-                                };
-                                match execute_harness_subagent_turn(
-                                    engine,
-                                    profile,
-                                    &child_history,
-                                    (plugin_tools, custom_system_persona, client_control),
-                                    (blackboard, role, shared_snap, child_limits),
-                                    cancel_flag,
-                                    &mut subagent_stream_events,
-                                ) {
-                                    Ok(child_res) => {
-                                        let summary: String =
-                                            child_res.get_assistant_markdown().trim().to_string();
-                                        let clean_summary: String = if summary.is_empty() {
-                                            HARNESS_SUBAGENT_EMPTY_SUMMARY.to_string()
-                                        } else {
-                                            summary
-                                        };
-                                        let mut fin_ev: SubagentLifecycleEvent =
-                                            SubagentLifecycleEvent::new(
-                                                agent_id.clone(),
-                                                agent_id.clone(),
-                                                sub_role.to_string(),
-                                                task_prompt.clone(),
-                                                depth.saturating_add(1),
-                                            );
-                                        let _: &mut SubagentLifecycleEvent = fin_ev
-                                            .set_parent_agent_id(parent_agent_id_opt.clone())
-                                            .set_succeeded(true)
-                                            .set_output_markdown(clean_summary.clone())
-                                            .set_elapsed_ms(child_res.get_elapsed_ms());
-                                        subagent_stream_events
-                                            .push(LlmStreamEvent::SubagentFinished(fin_ev));
-                                        let payload: SubagentReportPayload =
-                                            SubagentReportPayload::new(
-                                                SubagentReportStatus::Completed,
-                                                clean_summary.clone(),
-                                                Vec::new(),
-                                            );
-                                        subagent_rep = Some((agent_id.clone(), mode, payload));
-                                        let out_val: Value = json_obj(vec![
-                                            (JKEY_OK, Value::Bool(true)),
-                                            (HARNESS_SUBAGENT_JKEY_AGENT_ID, jstr(&agent_id)),
-                                            (
-                                                HARNESS_SUBAGENT_JKEY_MODE,
-                                                jstr(if mode == SubagentMode::Fork {
-                                                    HARNESS_SUBAGENT_MODE_FORK
-                                                } else {
-                                                    HARNESS_SUBAGENT_MODE_SPAWN
-                                                }),
-                                            ),
-                                            (
-                                                HARNESS_JKEY_STATUS,
-                                                jstr(HARNESS_SUBAGENT_STATUS_COMPLETED),
-                                            ),
-                                            (HARNESS_JKEY_SUMMARY, jstr(&clean_summary)),
-                                        ]);
-                                        (
-                                            to_string(&out_val)
-                                                .unwrap_or_else(|_| EMPTY_JSON_OBJ.to_string()),
-                                            child_res.get_workspace_mutated(),
-                                            None,
-                                        )
-                                    }
-                                    Err(err_msg) => {
-                                        let mut fin_ev: SubagentLifecycleEvent =
-                                            SubagentLifecycleEvent::new(
-                                                agent_id.clone(),
-                                                agent_id,
-                                                sub_role.to_string(),
-                                                task_prompt.clone(),
-                                                depth.saturating_add(1),
-                                            );
-                                        let _: &mut SubagentLifecycleEvent =
-                                            fin_ev
-                                                .set_parent_agent_id(parent_agent_id_opt.clone())
-                                                .set_succeeded(false)
-                                                .set_output_markdown(err_msg.clone())
-                                                .set_elapsed_ms(
-                                                    tool_start.elapsed().as_millis() as u64
-                                                );
-                                        subagent_stream_events
-                                            .push(LlmStreamEvent::SubagentFinished(fin_ev));
-                                        (
-                                            format_tool_error_with_hint(
-                                                call.get_name(),
-                                                RPC_ERR_EXECUTION_FAILED,
-                                                &err_msg,
-                                                HINT_RUNTIME_RPC_ERROR,
-                                            ),
-                                            false,
-                                            None,
-                                        )
-                                    }
-                                }
-                            }
-                        }
                     } else if call.get_name().as_str() == TOOL_MCP_INVOKE {
                         match prepare_mcp_invoke_call(
                             &full_catalog_tools,
@@ -9993,7 +9908,7 @@ where
                     };
                     let tool_ms: f32 = tool_start.elapsed().as_secs_f32() * 1000.0;
                     let tool_dur_ms: u64 = tool_start.elapsed().as_millis() as u64;
-                    let halt_now: bool = false;
+                    let halt_now: bool = maybe_approval.is_some();
                     (
                         (
                             raw_tool_json,
@@ -10001,7 +9916,6 @@ where
                             maybe_approval,
                             tool_ms,
                             subagent_rep,
-                            subagent_stream_events,
                         ),
                         tool_dur_ms,
                         halt_now,
@@ -10016,15 +9930,16 @@ where
                         && !allowed_tools
                             .iter()
                             .any(|allow: &String| allow.as_str() == call.get_name().as_str());
-                    let tool_denied_by_subagent_domain: bool = share_parent_prefix_for_subagent
-                        && !is_domain_authorized_for_role_at_depth(
-                            role,
-                            classify_tool_domain(call.get_name(), plugin_tools),
-                            depth,
-                        );
+                    let tool_denied_by_subagent_domain: bool =
+                        (call.get_name().as_str() == HARNESS_TOOL_SUBAGENT_REPORT && depth == 0)
+                            || (share_parent_prefix_for_subagent
+                                && !is_domain_authorized_for_role_at_depth(
+                                    role,
+                                    classify_tool_domain(call.get_name(), plugin_tools),
+                                    depth,
+                                ));
                     let mut subagent_rep: Option<(String, SubagentMode, SubagentReportPayload)> =
                         None;
-                    let subagent_stream_events: Vec<LlmStreamEvent> = Vec::new();
                     let (raw_tool_json, mutated, maybe_approval): (
                         String,
                         bool,
@@ -10040,6 +9955,216 @@ where
                             false,
                             None,
                         )
+                    } else if call.get_name().as_str() == HARNESS_TOOL_SPAWN_SUBAGENT
+                        || call.get_name().as_str() == HARNESS_TOOL_FORK_SUBAGENT
+                    {
+                        let mode: SubagentMode =
+                            if call.get_name().as_str() == HARNESS_TOOL_FORK_SUBAGENT {
+                                SubagentMode::Fork
+                            } else {
+                                SubagentMode::Spawn
+                            };
+                        if depth >= MAX_DELEGATION_DEPTH {
+                            (
+                                format_tool_error_with_hint(
+                                    call.get_name(),
+                                    ERR_CODE_TOOL_NOT_ALLOWED,
+                                    ERR_HARNESS_SUBAGENT_MAX_DEPTH,
+                                    HINT_TOOL_NOT_ALLOWED,
+                                ),
+                                false,
+                                None,
+                            )
+                        } else {
+                            let task_prompt: String = preflight
+                                .get_repaired_args()
+                                .get(JKEY_TASK)
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .trim()
+                                .to_string();
+                            if task_prompt.is_empty() {
+                                (
+                                    format_tool_error_with_hint(
+                                        call.get_name(),
+                                        RPC_ERR_BAD_REQUEST,
+                                        ERR_HARNESS_SUBAGENT_EMPTY_TASK,
+                                        HINT_RUNTIME_RPC_ERROR,
+                                    ),
+                                    false,
+                                    None,
+                                )
+                            } else {
+                                let req_rounds: usize = preflight
+                                    .get_repaired_args()
+                                    .get(JKEY_MAX_ROUNDS)
+                                    .and_then(Value::as_u64)
+                                    .map_or(HARNESS_SUBAGENT_DEFAULT_ROUNDS, |v: u64| v as usize)
+                                    .clamp(1, HARNESS_SUBAGENT_MAX_ROUNDS);
+                                let child_history: Vec<LlmChatMessage> =
+                                    SubagentIsolationEngine::prepare_initial_history(
+                                        mode,
+                                        &harness_log_snapshot,
+                                        &task_prompt,
+                                    );
+                                let agent_id: String = match parent_agent_id_opt.as_deref() {
+                                    Some(parent_aid) if !parent_aid.trim().is_empty() => {
+                                        format!("{parent_aid}/s{}-{}", step_idx + 1, idx + 1)
+                                    }
+                                    _ => format!("subagent-{}-{}", step_idx + 1, idx + 1),
+                                };
+                                let sub_role: &str = if mode == SubagentMode::Fork {
+                                    HARNESS_SUBAGENT_ROLE_FORK
+                                } else {
+                                    HARNESS_SUBAGENT_ROLE_SPAWN
+                                };
+                                let mut child_limits: SubAgentTurnLimits = SubAgentTurnLimits::new(
+                                    Vec::new(),
+                                    req_rounds,
+                                    0,
+                                    depth.saturating_add(1),
+                                );
+                                let _: &mut SubAgentTurnLimits =
+                                    child_limits.set_parent_agent_id(Some(agent_id.clone()));
+                                let shared_snap: Option<&FrozenPromptSnapshot> = match mode {
+                                    SubagentMode::Fork => Some(&active_snapshot),
+                                    SubagentMode::Spawn => None,
+                                };
+                                let child_role: AgentCoordinationRole =
+                                    if role == AgentCoordinationRole::Coordinator {
+                                        if engine.device_info().get_permission_mode()
+                                            == PermissionMode::PlanReadOnly
+                                        {
+                                            AgentCoordinationRole::PlanReadOnly
+                                        } else {
+                                            AgentCoordinationRole::Builder
+                                        }
+                                    } else {
+                                        role
+                                    };
+                                let child_outcome: Result<LlmAgentTurnResult, String> = {
+                                    let child_plugin_cb: &mut dyn FnMut(
+                                        &PluginToolCallRequest,
+                                    ) -> Option<PluginToolCallResult> =
+                                        &mut |req: &PluginToolCallRequest| -> Option<PluginToolCallResult> {
+                                            let mut scoped_req: PluginToolCallRequest = req.clone();
+                                            if scoped_req.try_get_caller_thread_id().is_none() {
+                                                let _: &mut PluginToolCallRequest = scoped_req
+                                                    .set_caller_thread_id(
+                                                        caller_tid_for_plugins.clone(),
+                                                    );
+                                            }
+                                            if let Some(disp) = parallel_plugin_dispatcher.as_ref()
+                                                && let Some(res) = disp(&scoped_req)
+                                            {
+                                                return Some(res);
+                                            }
+                                            plugin_dispatch(&scoped_req)
+                                        };
+                                    execute_harness_subagent_turn(
+                                        engine,
+                                        profile,
+                                        &child_history,
+                                        (plugin_tools, custom_system_persona, client_control),
+                                        (blackboard, child_role, shared_snap, child_limits),
+                                        (cancel_flag, &agent_id),
+                                        (&mut on_event, child_plugin_cb),
+                                    )
+                                };
+                                match child_outcome {
+                                    Ok(child_res) => {
+                                        let full_md: String =
+                                            child_res.get_assistant_markdown().clone();
+                                        let summary: String = full_md.trim().to_string();
+                                        let clean_summary: String = if summary.is_empty() {
+                                            HARNESS_SUBAGENT_EMPTY_SUMMARY.to_string()
+                                        } else {
+                                            summary
+                                        };
+                                        let child_approval: Option<LlmPendingApproval> =
+                                            child_res.get_pending_approvals().first().cloned();
+                                        let mut fin_ev: SubagentLifecycleEvent =
+                                            SubagentLifecycleEvent::new(
+                                                agent_id.clone(),
+                                                agent_id.clone(),
+                                                sub_role.to_string(),
+                                                task_prompt.clone(),
+                                                depth.saturating_add(1),
+                                            );
+                                        fin_ev.apply_turn_result(&child_res);
+                                        let _: &mut SubagentLifecycleEvent = fin_ev
+                                            .set_parent_agent_id(parent_agent_id_opt.clone())
+                                            .set_succeeded(child_approval.is_none())
+                                            .set_output_markdown(clean_summary.clone());
+                                        if fin_ev.get_full_output_markdown().is_empty() {
+                                            let _: &mut SubagentLifecycleEvent = fin_ev
+                                                .set_full_output_markdown(clean_summary.clone());
+                                        }
+                                        on_event(LlmStreamEvent::SubagentFinished(fin_ev));
+                                        let payload: SubagentReportPayload =
+                                            SubagentReportPayload::new(
+                                                SubagentReportStatus::Completed,
+                                                clean_summary.clone(),
+                                                Vec::new(),
+                                            );
+                                        subagent_rep = Some((agent_id.clone(), mode, payload));
+                                        let out_val: Value = json_obj(vec![
+                                            (JKEY_OK, Value::Bool(true)),
+                                            (HARNESS_SUBAGENT_JKEY_AGENT_ID, jstr(&agent_id)),
+                                            (
+                                                HARNESS_SUBAGENT_JKEY_MODE,
+                                                jstr(if mode == SubagentMode::Fork {
+                                                    HARNESS_SUBAGENT_MODE_FORK
+                                                } else {
+                                                    HARNESS_SUBAGENT_MODE_SPAWN
+                                                }),
+                                            ),
+                                            (
+                                                HARNESS_JKEY_STATUS,
+                                                jstr(HARNESS_SUBAGENT_STATUS_COMPLETED),
+                                            ),
+                                            (HARNESS_JKEY_SUMMARY, jstr(&clean_summary)),
+                                        ]);
+                                        (
+                                            to_string(&out_val)
+                                                .unwrap_or_else(|_| EMPTY_JSON_OBJ.to_string()),
+                                            child_res.get_workspace_mutated(),
+                                            child_approval,
+                                        )
+                                    }
+                                    Err(err_msg) => {
+                                        let mut fin_ev: SubagentLifecycleEvent =
+                                            SubagentLifecycleEvent::new(
+                                                agent_id.clone(),
+                                                agent_id,
+                                                sub_role.to_string(),
+                                                task_prompt.clone(),
+                                                depth.saturating_add(1),
+                                            );
+                                        let _: &mut SubagentLifecycleEvent =
+                                            fin_ev
+                                                .set_parent_agent_id(parent_agent_id_opt.clone())
+                                                .set_succeeded(false)
+                                                .set_output_markdown(err_msg.clone())
+                                                .set_full_output_markdown(err_msg.clone())
+                                                .set_elapsed_ms(
+                                                    tool_start.elapsed().as_millis() as u64
+                                                );
+                                        on_event(LlmStreamEvent::SubagentFinished(fin_ev));
+                                        (
+                                            format_tool_error_with_hint(
+                                                call.get_name(),
+                                                RPC_ERR_EXECUTION_FAILED,
+                                                &err_msg,
+                                                HINT_RUNTIME_RPC_ERROR,
+                                            ),
+                                            false,
+                                            None,
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     } else if call.get_name().as_str() == HARNESS_TOOL_TODO_WRITE {
                         match TodoWriteEngine::execute_json(
                             &mut harness_log,
@@ -10260,7 +10385,7 @@ where
                     };
                     let tool_ms: f32 = tool_start.elapsed().as_secs_f32() * 1000.0;
                     let tool_dur_ms: u64 = tool_start.elapsed().as_millis() as u64;
-                    let halt_now: bool = false;
+                    let halt_now: bool = maybe_approval.is_some();
                     (
                         (
                             raw_tool_json,
@@ -10268,7 +10393,6 @@ where
                             maybe_approval,
                             tool_ms,
                             subagent_rep,
-                            subagent_stream_events,
                         ),
                         tool_dur_ms,
                         halt_now,
@@ -10288,20 +10412,11 @@ where
             ));
         }
         for (idx, maybe_out) in batch_outputs.into_iter().enumerate() {
-            let Some((
-                raw_tool_json,
-                mutated,
-                maybe_approval,
-                tool_ms,
-                maybe_subagent_rep,
-                emitted_subagent_events,
-            )) = maybe_out
+            let Some((raw_tool_json, mutated, maybe_approval, tool_ms, maybe_subagent_rep)) =
+                maybe_out
             else {
                 continue;
             };
-            for sub_ev in emitted_subagent_events.into_iter() {
-                on_event(sub_ev);
-            }
             let call: &LlmToolCall = &calls[idx];
             let preflight: &PreFlightValidationResult = &preflights[idx];
             let mut active_record: AgentCallRecord = active_records[idx].clone();

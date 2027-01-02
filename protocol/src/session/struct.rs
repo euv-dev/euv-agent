@@ -281,6 +281,10 @@ pub struct SessionSnapshotRecord {
     /// Chronological segment timelines indexed by originating message ID.
     #[new(skip)]
     pub(crate) message_timelines: BTreeMap<String, Vec<ChatTimelineSegment>>,
+    /// Supplementary wire-only prompt context entries indexed by originating message ID.
+    #[new(skip)]
+    #[serde(default)]
+    pub(crate) message_wire_supplements: BTreeMap<String, Vec<String>>,
     /// Persisted tool, shell, MCP, client-control, and skill call history.
     #[new(skip)]
     pub(crate) call_records: Vec<AgentCallRecord>,

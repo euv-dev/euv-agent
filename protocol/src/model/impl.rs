@@ -849,6 +849,50 @@ impl ModelProviderProfile {
     }
 }
 
+/// Redacting [`Debug`] formatting for [`ModelProviderProfile`] ensuring API keys and sensitive custom headers never print.
+impl Debug for ModelProviderProfile {
+    /// Formats provider profile metadata while masking `api_key` and sensitive custom headers with `"[REDACTED]"`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut Formatter<'_>` - Target formatter instance.
+    ///
+    /// # Returns
+    ///
+    /// - `fmt::Result` - Formatting outcome.
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        let Self {
+            id,
+            name,
+            wire_api,
+            base_url,
+            api_key,
+            model_id,
+            available_models,
+            context_window,
+            request_params,
+            custom_headers,
+            pricing,
+        } = self;
+        let masked_key: &str = redact_secret_display(api_key.as_str());
+        let masked_headers: BTreeMap<String, String> = redact_custom_headers(custom_headers);
+        formatter
+            .debug_struct(DBG_STRUCT_MODEL_PROFILE)
+            .field(PROFILE_FIELD_ID, id)
+            .field(PROFILE_FIELD_NAME, name)
+            .field(PROFILE_FIELD_WIRE_API, wire_api)
+            .field(PROFILE_FIELD_BASE_URL, base_url)
+            .field(PROFILE_FIELD_API_KEY, &masked_key)
+            .field(PROFILE_FIELD_MODEL_ID, model_id)
+            .field(PROFILE_FIELD_AVAILABLE_MODELS, available_models)
+            .field(PROFILE_FIELD_CONTEXT_WINDOW, context_window)
+            .field(PROFILE_FIELD_REQUEST_PARAMS, request_params)
+            .field(PROFILE_FIELD_CUSTOM_HEADERS, &masked_headers)
+            .field(PROFILE_FIELD_PRICING, pricing)
+            .finish()
+    }
+}
+
 /// Optional charter and prompt snapshot accessors for [`LlmAgentTurnResult`].
 impl LlmAgentTurnResult {
     /// Returns the updated [`TaskCharter`] snapshot when mutated during this agent turn.
@@ -906,13 +950,9 @@ impl ModelConfigStore {
     }
 }
 
-/// Optional parent-lineage accessors for [`SubagentLifecycleEvent`].
+/// Optional parent-lineage and telemetry helpers for [`SubagentLifecycleEvent`].
 impl SubagentLifecycleEvent {
     /// Returns the optional parent subagent identifier when spawned recursively inside another subagent.
-    ///
-    /// # Arguments
-    ///
-    /// - `&Self` - Lifecycle event reference.
     ///
     /// # Returns
     ///
@@ -923,5 +963,38 @@ impl SubagentLifecycleEvent {
             parent_agent_id, ..
         } = self;
         parent_agent_id.as_deref()
+    }
+
+    /// Populates full untruncated assistant Markdown, tool call records, reasoning, dynamic UI blocks, model identity, and token counters from a completed child [`LlmAgentTurnResult`].
+    ///
+    /// # Arguments
+    ///
+    /// - `&LlmAgentTurnResult` - Completed child turn result carrying full outputs and telemetry.
+    pub fn apply_turn_result(&mut self, result: &LlmAgentTurnResult) {
+        let cache_read_u32: u32 = u32::try_from(result.get_cache_read_tokens()).unwrap_or(u32::MAX);
+        let _: &mut Self = self
+            .set_call_records(result.get_call_records().clone())
+            .set_reasoning_content(result.get_reasoning_content().clone())
+            .set_dynamic_blocks(result.get_dynamic_blocks().clone())
+            .set_full_output_markdown(result.get_assistant_markdown().clone())
+            .set_model_id(result.get_model_id().clone())
+            .set_prompt_tokens(result.get_prompt_tokens())
+            .set_completion_tokens(result.get_completion_tokens())
+            .set_cache_read_tokens(cache_read_u32)
+            .set_elapsed_ms(result.get_elapsed_ms());
+    }
+
+    /// Returns the untruncated full assistant Markdown when present, falling back to `output_markdown`.
+    ///
+    /// # Returns
+    ///
+    /// - `&str` - Best available untruncated Markdown output for the child session view.
+    #[must_use]
+    pub fn effective_full_output(&self) -> &str {
+        if !self.get_full_output_markdown().is_empty() {
+            self.get_full_output_markdown().as_str()
+        } else {
+            self.get_output_markdown().as_str()
+        }
     }
 }

@@ -851,13 +851,20 @@ fn round9_deferred_prompt_refresh_compact_rollback_notice_status_and_pill() {
             .contains(PROMPT_AVAILABILITY_NOTICE_OPEN)
     );
     assert!(
-        state
+        !state
             .get_chat_messages()
             .get_untracked()
             .last()
             .unwrap()
             .get_content()
             .contains(PROMPT_AVAILABILITY_NOTICE_OPEN)
+    );
+    let supps_a: BTreeMap<String, Vec<String>> = state.thread_wire_supplements(&tid_a);
+    assert!(
+        supps_a
+            .values()
+            .flatten()
+            .any(|s: &String| s.contains(PROMPT_AVAILABILITY_NOTICE_OPEN))
     );
     let mut history_again: Vec<LlmChatMessage> = vec![LlmChatMessage::new(
         LlmMessageRole::User,
@@ -2338,11 +2345,25 @@ fn round10_wave_b2_mcp_vision_hints_harness_flags_and_voice_pill_locale() {
         .unwrap()
         .get_content()
         .as_str();
+    assert_eq!(last_user_text, "inspect frame");
+    let vision_supps: BTreeMap<String, Vec<String>> = state.thread_wire_supplements(&tid);
+    let wire_msgs: Vec<LlmChatMessage> = build_llm_history_from_messages_with_supplements(
+        &msgs_after_vision,
+        &vision_supps,
+        "inspect frame",
+    );
+    let wire_last_user: &str = wire_msgs
+        .iter()
+        .rev()
+        .find(|m: &&LlmChatMessage| m.get_role() == LlmMessageRole::User)
+        .unwrap()
+        .get_content()
+        .as_str();
     assert_eq!(
-        last_user_text.matches(LIVE_SCREEN_SHARE_USER_HINT).count(),
+        wire_last_user.matches(LIVE_SCREEN_SHARE_USER_HINT).count(),
         1
     );
-    assert_eq!(last_user_text.matches(LIVE_CAMERA_USER_HINT).count(), 1);
+    assert_eq!(wire_last_user.matches(LIVE_CAMERA_USER_HINT).count(), 1);
     let _: bool = state.get_screen_share_active().set(false);
     let _: bool = state.get_camera_active().set(false);
     let mini_session: VoiceCallSessionSummary = VoiceCallSessionSummary {
@@ -2697,7 +2718,7 @@ fn round10_sandbox_wave_s2_workspace_confinement_and_mode_guards() {
     assert_eq!(full_pol.get_allowed_read_paths(), &vec![extra_ro.clone()]);
     assert_eq!(full_pol.get_allowed_write_paths(), &vec![extra_rw.clone()]);
     assert_eq!(full_pol.get_denied_paths(), &vec![PathBuf::from("secrets")]);
-    assert_eq!(full_pol.get_network(), &SandboxNetworkPolicy::LoopbackOnly);
+    assert_eq!(full_pol.get_network(), &SandboxNetworkPolicy::AllowAll);
     assert!(!full_pol.get_require_os_isolation());
     state.submit_user_input("/sandbox mode disabled confirm");
     assert_eq!(
@@ -2740,8 +2761,10 @@ fn round10_sandbox_wave_s2_workspace_confinement_and_mode_guards() {
         &SandboxPolicy::workspace_write(ws.clone()),
         false,
     );
-    assert_eq!(cold_pol.get_mode(), SandboxMode::WorkspaceWrite);
-    assert!(!cold_pol.get_full_access_confirmed());
+    assert_eq!(cold_pol.get_mode(), SandboxMode::FullAccess);
+    assert!(cold_pol.get_full_access_confirmed());
+    assert_eq!(cold_pol.get_network(), &SandboxNetworkPolicy::AllowAll);
+    assert!(!cold_pol.get_require_os_isolation());
     let tampered_tid: String = state.create_new_thread();
     let _: String = state.create_new_thread();
     let mut threads: Vec<AgentConversationThread> = state.get_threads().get_untracked();
@@ -3073,6 +3096,9 @@ fn round10_sandbox_wave_s4_settings_ui_en_zh_and_interactions() {
         state.sandbox_engine().policy().get_network(),
         &SandboxNetworkPolicy::AllowHosts(vec!["api.github.com".to_string()])
     );
+    state
+        .set_sandbox_mode(SandboxMode::WorkspaceWrite, false)
+        .unwrap();
     let _: SandboxDecision = state
         .sandbox_engine()
         .check_path(Path::new("/etc/shadow"), SandboxAccessKind::Read);
@@ -3228,8 +3254,8 @@ fn round10_state_fn_sandbox_rpc_snapshot_and_command_coverage() {
     assert!(kept_dis.get_disabled_override());
     let dropped_dis: SandboxPolicy =
         build_sandbox_policy_from_preferences(&ws, &dis_prefs, &dis_base, false);
-    assert_eq!(dropped_dis.get_mode(), SandboxMode::WorkspaceWrite);
-    assert!(!dropped_dis.get_disabled_override());
+    assert_eq!(dropped_dis.get_mode(), SandboxMode::Disabled);
+    assert!(dropped_dis.get_disabled_override());
     let state: AgentClientState = AgentClientState::initialize(
         ws.clone(),
         Some(home.clone()),

@@ -94,6 +94,9 @@ pub struct AgentConversationThread {
     /// Persisted chronological segment timelines (`Reasoning`, `Text`, `Call`, `DynamicBlock`) keyed by originating chat message ID.
     #[new(skip)]
     pub(crate) message_timelines: BTreeMap<String, Vec<ChatTimelineSegment>>,
+    /// Persisted wire-only prompt supplements (availability notices, live vision hints) keyed by chat message ID and injected solely into outbound LLM payloads.
+    #[new(skip)]
+    pub(crate) message_wire_supplements: BTreeMap<String, Vec<String>>,
     /// Persisted execution trace records (MCP calls, tool calls, client-control actions, and skill loads) for this thread.
     #[new(skip)]
     pub(crate) call_records: Vec<AgentCallRecord>,
@@ -133,6 +136,9 @@ pub struct AgentConversationThread {
     /// Optional persisted per-session model provider profile ID override (`None` falls back to Tier-2/Tier-1 active model).
     #[new(skip)]
     pub(crate) model_profile_id: Option<String>,
+    /// Persisted per-session model origin binding (`Local` vs paired `Remote` host model profile).
+    #[new(skip)]
+    pub(crate) model_source: ThreadModelSource,
     /// Optional persisted per-session output verbosity override (`None` falls back to Tier-2/Tier-1 output level).
     #[new(skip)]
     #[get(type(copy))]
@@ -201,6 +207,8 @@ pub struct ThreadSessionIsolation {
     pub(crate) workspace_path: Option<String>,
     /// Isolated optional per-session model profile override preserved across thread switches.
     pub(crate) model_profile_id: Option<String>,
+    /// Isolated per-session model origin binding (`Local` vs paired `Remote` host model profile) preserved across thread switches.
+    pub(crate) model_source: ThreadModelSource,
     /// Isolated optional per-session output verbosity override preserved across thread switches.
     #[get(type(copy))]
     pub(crate) output_level: Option<ChatOutputLevel>,
@@ -209,23 +217,6 @@ pub struct ThreadSessionIsolation {
     pub(crate) prompt_snapshot: Option<FrozenPromptSnapshot>,
     /// Isolated deferred prompt/skill/MCP drift awaiting the next compaction boundary or `/new`.
     pub(crate) pending_prompt_refresh: PendingPromptRefresh,
-}
-
-/// Deterministic 3-tier resolved effective session configuration (`Tier 3 Per-Session > Tier 2 New-Session Defaults > Tier 1 Global Fallback`).
-#[derive(Clone, Data, Debug, PartialEq)]
-pub struct ResolvedSessionConfig {
-    /// Effective local workspace directory path for this conversation session.
-    pub(crate) workspace_path: String,
-    /// Effective permission mode (`AskAlways`, `AutoSafe`, `PlanReadOnly`, `Yolo`).
-    #[get(type(copy))]
-    pub(crate) permission_mode: PermissionMode,
-    /// Effective model provider profile identifier (empty when no model profile exists).
-    pub(crate) model_profile_id: String,
-    /// Effective Chat timeline output verbosity level.
-    #[get(type(copy))]
-    pub(crate) output_level: ChatOutputLevel,
-    /// Effective execution target (`Local` or paired `RemotePc`).
-    pub(crate) execution_target: ThreadExecutionTarget,
 }
 
 /// Versioned atomic persistence bundle storing all conversation threads and active thread selection in `~/.euv-agent/threads.json`.
@@ -326,6 +317,8 @@ pub(crate) struct LiveThreadTick {
     pub(crate) live_prompt_snapshot: Option<Box<FrozenPromptSnapshot>>,
     /// Ordered `(finished, event)` inline subagent lifecycle events emitted during this poll cycle.
     pub(crate) subagent_events: Vec<(bool, SubagentLifecycleEvent)>,
+    /// Ordered `(agent_id, inner_event)` nested live streaming events emitted by running child subagents during this poll cycle.
+    pub(crate) subagent_stream_events: Vec<(String, LlmStreamEvent)>,
 }
 
 /// Completed or disconnected per-thread background LLM run detached from `active_thread_runs` for finalization.
@@ -372,33 +365,8 @@ pub(crate) struct FinishedThreadTurn {
     pub(crate) last_checkpoint_convo: Vec<LlmChatMessage>,
     /// Ordered `(finished, event)` inline subagent lifecycle events drained immediately before completion.
     pub(crate) subagent_events: Vec<(bool, SubagentLifecycleEvent)>,
-}
-
-/// Reusable mid-turn checkpoint preserved when an LLM turn fails so `/retry` resumes from existing tool results and partial output instead of restarting from scratch.
-#[derive(Clone, Data, Debug, Default, New, PartialEq)]
-pub struct FailedTurnResumeCheckpoint {
-    /// Identifier of the appended client error callout message removed when retrying.
-    pub(crate) error_message_id: String,
-    /// Optional identifier of the preserved partial assistant message kept in chat history on retry.
-    pub(crate) partial_message_id: Option<String>,
-    /// Exact system-free LLM conversation history captured up through all completed tool calls.
-    pub(crate) checkpoint_convo: Vec<LlmChatMessage>,
-    /// Accumulated partial assistant reply text streamed prior to failure.
-    pub(crate) partial_text: String,
-    /// Number of completed tool calls already captured in `checkpoint_convo`.
-    #[get(type(copy))]
-    pub(crate) completed_tool_calls: usize,
-}
-
-/// Suspended LLM tool-calling turn awaiting one or more interactive permission approvals before resuming.
-#[derive(Clone, Data, Debug, Default, New, PartialEq)]
-pub struct PendingToolResumeState {
-    /// Conversation thread identifier that owns this suspended tool turn.
-    pub(crate) thread_id: String,
-    /// Protocol-level conversation history up to the suspended assistant tool call(s).
-    pub(crate) convo: Vec<LlmChatMessage>,
-    /// Remaining unresolved permission approvals from the suspended assistant step.
-    pub(crate) pending: Vec<LlmPendingApproval>,
+    /// Ordered `(agent_id, inner_event)` nested live streaming events drained immediately before completion.
+    pub(crate) subagent_stream_events: Vec<(String, LlmStreamEvent)>,
 }
 
 /// Flattened visible row entry rendered inside the Codex right-hand Code Explorer pane.
@@ -1327,6 +1295,11 @@ pub struct AgentClientState {
     #[debug(skip)]
     #[get(skip)]
     pub(crate) subagent_task_threads: SubAgentTaskThreadMap,
+    /// Keep-alive channel senders backing live child sub-agent `ActiveThreadRun` handles keyed by child `thread_id`.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) subagent_live_txs: Rc<RefCell<BTreeMap<String, Sender<LlmStreamEvent>>>>,
     /// Immutable Tier-1 host boot workspace directory used as ultimate fallback when neither a thread nor Tier-2 defaults specify a workspace.
     pub(crate) default_boot_workspace: PathBuf,
     /// Non-blocking channel receiver delivering off-thread workspace directory tree and Git status refreshes without stalling the UI thread.
@@ -1422,6 +1395,33 @@ pub struct AgentClientState {
     /// Effective model provider profile identifier active for the current foreground conversation thread.
     #[get(type(copy))]
     pub(crate) active_thread_model_profile_id: Signal<String>,
+    /// Active thread model origin (`Local` vs `Remote { pc_id, profile_id }`).
+    #[get(type(copy))]
+    pub(crate) active_thread_model_source: Signal<ThreadModelSource>,
+    /// Per-peer TTL cache holding strictly sanitized remote host model catalogs (`GET /api/v1/models`).
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) remote_model_cache: Rc<RefCell<RemoteModelCatalogCache>>,
+    /// Sanitized remote model catalog entries advertised by the active thread's paired remote PC.
+    #[get(type(copy))]
+    pub(crate) remote_model_catalog_entries: Signal<Vec<RemoteModelCatalogEntry>>,
+    /// `true` while an asynchronous remote model catalog refresh is in flight for the active remote PC.
+    #[get(type(copy))]
+    pub(crate) remote_model_catalog_loading: Signal<bool>,
+    /// Last remote model catalog synchronization error message (empty when healthy).
+    #[get(type(copy))]
+    pub(crate) remote_model_catalog_error: Signal<String>,
+    /// Instant search filter text typed inside the floating composer model picker popover.
+    #[get(type(copy))]
+    pub(crate) model_picker_search_query: Signal<String>,
+    /// Currently active RAM-only ephemeral forwarded lease `(pc_id, lease_id)` when forwarding a local model to a remote PC.
+    #[get(type(copy))]
+    pub(crate) active_ephemeral_lease: Signal<Option<(String, String)>>,
+    /// Thread-safe map associating host-mirrored thread IDs with strictly sanitized model labels (never persisting forwarded local credentials).
+    #[cfg(not(target_arch = "wasm32"))]
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) remote_mirror_model_labels: Arc<RwLock<HashMap<String, String>>>,
     /// Bounded LIFO route navigation history stack supporting multi-level System Back popping.
     #[get(type(copy))]
     pub(crate) route_stack: Signal<Vec<RouteEntry>>,

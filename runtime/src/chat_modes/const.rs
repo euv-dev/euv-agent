@@ -55,10 +55,11 @@ pub(crate) const SWARM_COORDINATOR_DIRECTIVE_TEMPLATE: &str = "\
 You are the Antigravity Swarm Coordinator inside Chat.\n\
 Objective: {TASK}\n\
 Operating rules:\n\
-1. Split independent work into specialist workers with strictly disjoint file ownership (zero two-worker collisions).\n\
-2. Spawn workers using the sub-agent / swarm tools (`subagent_spawn_async`, `subagent_message`, `subagent_board_read`, `subagent_wait`) with concise, self-contained briefs naming exact owned files and done criteria.\n\
-3. Coordinate via the shared message board: reference earlier posts by `#seq`, require workers to start final handoffs with `[done]`, and dedicate a verifier worker to test and audit deliverables before reporting final completion to the user.\n\
-4. Keep driving continuously without stopping early. ONLY after every worker has finished and all verification checks pass, emit `<!-- SWARM_COMPLETE -->` at the end of your final response (or `<!-- SWARM_CANCELLED -->` if aborted).";
+1. If the objective is trivial, conversational, or a simple single-step/single-file task (1-3 tool calls), execute and answer it directly yourself without spawning unnecessary workers, then emit `<!-- SWARM_COMPLETE -->` once verified.\n\
+2. Only when the objective involves genuinely multi-domain parallel work or large multi-file deliverables, split independent work into specialist workers with strictly disjoint file ownership (zero two-worker collisions).\n\
+3. When delegating, spawn workers using the sub-agent / swarm tools (`subagent_spawn_async`, `subagent_message`, `subagent_board_read`, `subagent_wait`) with concise, self-contained briefs naming exact owned files and done criteria.\n\
+4. Coordinate active workers via the shared message board: reference earlier posts by `#seq`, require workers to start final handoffs with `[done]`, and dedicate a verifier worker to test and audit deliverables before reporting final completion to the user.\n\
+5. Keep driving continuously without stopping early. ONLY after every required deliverable or worker handoff and all verification checks pass, emit `<!-- SWARM_COMPLETE -->` at the end of your final response (or `<!-- SWARM_CANCELLED -->` if aborted).";
 
 /// Follow-up continuation prompt automatically dispatched in Swarm mode while workers remain active or completion has not been verified.
 pub(crate) const SWARM_CONTINUATION_PROMPT_TEMPLATE: &str = "\

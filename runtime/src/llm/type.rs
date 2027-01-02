@@ -44,3 +44,10 @@ pub(crate) type ProviderDispatchControl<'a> = (
     Option<PromptEpochCacheKeyMeta>,
     Option<&'a str>,
 );
+
+/// Mutable parent event and plugin tool callback pair forwarded into nested sub-agent turns.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) type SubAgentCallbackPair<'a> = (
+    &'a mut dyn FnMut(LlmStreamEvent),
+    &'a mut dyn FnMut(&PluginToolCallRequest) -> Option<PluginToolCallResult>,
+);

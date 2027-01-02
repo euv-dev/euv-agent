@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "suite": "cli_e2e",
+  "description": "Compiled euv-agent-cli library tests and real multi-process CLI binary E2E verification.",
+  "lanes": [
+    {
+      "id": "cli-lib-tests",
+      "kind": "cargo_lib_test",
+      "package": "euv-agent-cli",
+      "filters": ["tests::"],
+      "phase": "parallel",
+      "modes": ["quick", "gate", "ci", "full"],
+      "timeout_sec": 240,
+      "min_tests": 1,
+      "requires_guest_wasm": false
+    },
+    {
+      "id": "cli-binary-e2e",
+      "kind": "python_script",
+      "script": "scripts/test/cli_e2e.py",
+      "args": [],
+      "phase": "parallel",
+      "modes": ["quick", "gate", "ci", "full"],
+      "timeout_sec": 240,
+      "min_tests": 6,
+      "requires_guest_wasm": false,
+      "requires_cli_bin": true
+    }
+  ]
+}

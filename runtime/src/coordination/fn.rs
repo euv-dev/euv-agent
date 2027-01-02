@@ -275,8 +275,6 @@ pub(crate) fn classify_tool_domain(tool_name: &str, plugin_tools: &[PluginToolSp
             | TOOL_TRANSCRIPT_SEARCH
             | TOOL_TRANSCRIPT_READ
             | HARNESS_TOOL_TODO_WRITE
-            | HARNESS_TOOL_SPAWN_SUBAGENT
-            | HARNESS_TOOL_FORK_SUBAGENT
             | HARNESS_TOOL_SUBAGENT_REPORT
             | TOOL_LOAD_SKILL
             | TOOL_RENDER_EUV_UI
@@ -326,7 +324,12 @@ pub(crate) fn classify_tool_domain(tool_name: &str, plugin_tools: &[PluginToolSp
     if tool_name.starts_with(PREFIX_A2A) {
         return ToolDomain::A2a;
     }
-    if tool_name.starts_with(PREFIX_SUBAGENT) || tool_name.starts_with(PREFIX_SWARM) {
+    if matches!(
+        tool_name,
+        HARNESS_TOOL_SPAWN_SUBAGENT | HARNESS_TOOL_FORK_SUBAGENT
+    ) || tool_name.starts_with(PREFIX_SUBAGENT)
+        || tool_name.starts_with(PREFIX_SWARM)
+    {
         return ToolDomain::SubAgent;
     }
     if ClientControlAction::is_client_control_tool(tool_name) {
@@ -610,6 +613,17 @@ pub(crate) fn filter_tools_for_turn_at_depth(
     for schema in all_tools.iter() {
         let name: &str = schema_tool_name(schema);
         if name.is_empty() {
+            continue;
+        }
+        if name == HARNESS_TOOL_SUBAGENT_REPORT && depth == 0 {
+            continue;
+        }
+        if depth >= MAX_DELEGATION_DEPTH
+            && matches!(
+                name,
+                HARNESS_TOOL_SPAWN_SUBAGENT | HARNESS_TOOL_FORK_SUBAGENT
+            )
+        {
             continue;
         }
         let domain: ToolDomain = classify_tool_domain(name, plugin_tools);
@@ -1159,6 +1173,17 @@ pub(crate) fn execute_tool_search_tool(
         if name.is_empty() {
             continue;
         }
+        if name == HARNESS_TOOL_SUBAGENT_REPORT && depth == 0 {
+            continue;
+        }
+        if depth >= MAX_DELEGATION_DEPTH
+            && matches!(
+                name,
+                HARNESS_TOOL_SPAWN_SUBAGENT | HARNESS_TOOL_FORK_SUBAGENT
+            )
+        {
+            continue;
+        }
         let domain: ToolDomain = classify_tool_domain(name, plugin_tools);
         if !is_domain_authorized_for_role_at_depth(role, domain, depth) {
             continue;
@@ -1523,6 +1548,19 @@ pub(crate) fn prepare_mcp_invoke_call(
             MSG_TOOL_NOT_FOUND,
         ));
     };
+    if (raw_name == HARNESS_TOOL_SUBAGENT_REPORT && depth == 0)
+        || (depth >= MAX_DELEGATION_DEPTH
+            && matches!(
+                raw_name,
+                HARNESS_TOOL_SPAWN_SUBAGENT | HARNESS_TOOL_FORK_SUBAGENT
+            ))
+    {
+        return Err(format_tool_invoke_error(
+            TOOL_ERR_UNAUTHORIZED,
+            raw_name,
+            MSG_TOOL_UNAUTHORIZED,
+        ));
+    }
     let domain: ToolDomain = classify_tool_domain(raw_name, plugin_tools);
     if !is_domain_authorized_for_role_at_depth(role, domain, depth) {
         return Err(format_tool_invoke_error(
@@ -2130,7 +2168,7 @@ pub(crate) fn preflight_validate_tool_call(
     result
 }
 
-/// Constructs a scoped [`WorkContract`] for a sub-agent pulling only relevant constraints and verified facts instead of raw parent chat history.
+/// Constructs a scoped [`WorkContract`] for a sub-agent pulling only relevant constraints and verified facts instead of raw parent chat history, defaulting to [`PermissionMode::AutoSafe`] when writable.
 ///
 /// # Arguments
 ///
@@ -2153,11 +2191,47 @@ pub(crate) fn build_subagent_work_contract(
     objective: &str,
     owned_paths: Vec<String>,
 ) -> WorkContract {
+    build_subagent_work_contract_with_permission(
+        profile,
+        charter,
+        blackboard,
+        task_id,
+        objective,
+        owned_paths,
+        PermissionMode::AutoSafe,
+    )
+}
+
+/// Constructs a scoped [`WorkContract`] for a sub-agent while preserving the inherited parent [`PermissionMode`] (including [`PermissionMode::Yolo`]) unless the profile enforces read-only execution.
+///
+/// # Arguments
+///
+/// - `&SubAgentProfile` - Sub-agent profile supplying roster name, role, read-only policy, and step limit.
+/// - `&TaskCharter` - Parent thread mission charter supplying hard constraints.
+/// - `&CoordinationBlackboard` - Shared blackboard supplying relevant verified workspace facts.
+/// - `&str` - Assigned task identifier.
+/// - `&str` - Concise single-purpose assignment objective.
+/// - `Vec<String>` - Explicit workspace paths owned by this sub-agent.
+/// - `PermissionMode` - Inherited parent permission posture preserved when writable.
+///
+/// # Returns
+///
+/// - `WorkContract` - Compact structured work order preserving effective permission mode and scoped context.
+#[must_use]
+pub(crate) fn build_subagent_work_contract_with_permission(
+    profile: &SubAgentProfile,
+    charter: &TaskCharter,
+    blackboard: &CoordinationBlackboard,
+    task_id: &str,
+    objective: &str,
+    owned_paths: Vec<String>,
+    parent_mode: PermissionMode,
+) -> WorkContract {
     let clean: SubAgentProfile = profile.sanitized();
     let mode: PermissionMode = if clean.get_read_only() {
         PermissionMode::PlanReadOnly
     } else {
-        PermissionMode::AutoSafe
+        parent_mode
     };
     let role: AgentCoordinationRole =
         AgentCoordinationRole::from_role_and_permission(clean.get_role(), mode);
@@ -2191,7 +2265,8 @@ pub(crate) fn build_subagent_work_contract(
         .set_relevant_facts(facts)
         .set_max_tool_rounds(max_rounds)
         .set_token_budget(DEFAULT_WORK_CONTRACT_TOKEN_BUDGET)
-        .set_charter_context(charter.render_worker_summary(DEFAULT_WORKER_CHARTER_MAX_TOKENS));
+        .set_charter_context(charter.render_worker_summary(DEFAULT_WORKER_CHARTER_MAX_TOKENS))
+        .set_permission_mode(Some(mode));
     contract
 }
 

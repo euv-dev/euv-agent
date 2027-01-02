@@ -9,22 +9,29 @@ mod declarative_components;
 mod distributed_notify_hotupdate;
 mod dynamic_ui_render;
 mod e2e_workflows;
+mod ephemeral_remote_ui_privacy;
+mod fullscreen_e2e;
 mod guest_hot_swap;
+mod guest_wasm_smoke;
 mod history_multiselect;
 mod i18n;
 mod live_sync_qr_isolation;
 mod media_paste_drop;
+mod model_picker_remote_local;
 mod overlay_layering;
 mod palette_nl;
 mod perf;
 mod plugins_e2e;
 mod privacy_export;
 mod round8_features;
+mod session_cli_parity;
 mod state_v070;
 mod storage_persistence;
+mod subagent_and_ui_redesign;
 mod theme_parity;
 mod tool_approval;
 mod ui_anomaly;
+mod updater_rollback_recovery;
 mod ux_duo_voice_call;
 mod ux_mobile_polish;
 mod ux_parity;
@@ -62,6 +69,7 @@ use std::{
 };
 
 use {
+    euv_agent_session::{AgentSessionController, SessionBootOptions},
     euv_automation::{
         AutomationError, UiAnomalyAuditConfig, UiAnomalyAuditor, UiAnomalyFinding, UiAnomalyReport,
         UiAnomalySeverity, UiAutomator, UiSelector, UiTestReport, UiTestScript, UiTestStep,

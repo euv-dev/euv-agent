@@ -1549,17 +1549,21 @@ pub(crate) fn execute_git_diff_with_sandbox(
     let validated_rel: Option<String> =
         match rel_path.map(str::trim).filter(|s: &&str| !s.is_empty()) {
             Some(raw) => {
-                let resolved: PathBuf = resolve_workspace_path(workspace_root, raw)?;
-                let decision: SandboxDecision =
-                    sandbox.check_path(&resolved, SandboxAccessKind::Read);
-                if !decision.is_allowed() {
-                    return Err(format!(
-                        "sandbox denied ({}): {}",
-                        decision.get_rule(),
-                        decision.get_reason()
-                    ));
-                }
-                Some(raw.trim_start_matches("./").to_string())
+                let resolved: PathBuf = resolve_sandboxed_path(
+                    sandbox,
+                    workspace_root,
+                    raw,
+                    SandboxAccessKind::Read,
+                    false,
+                )?;
+                let canon_ws: PathBuf = canonicalize_with_leaf(workspace_root, Path::new(""))
+                    .unwrap_or_else(|_: String| workspace_root.to_path_buf());
+                let rel_arg: String = resolved
+                    .strip_prefix(&canon_ws)
+                    .ok()
+                    .map(|p: &Path| p.to_string_lossy().replace('\\', "/"))
+                    .unwrap_or_else(|| raw.trim_start_matches("./").to_string());
+                Some(rel_arg)
             }
             None => None,
         };
@@ -1714,6 +1718,7 @@ pub(crate) fn execute_git_log_with_sandbox(
 /// # Returns
 ///
 /// - `Result<PathBuf, String>` - Safe resolved path inside `workspace_root`.
+#[cfg(test)]
 fn resolve_strict_mutable_workspace_file(
     workspace_root: &Path,
     rel_path: &str,
@@ -1754,32 +1759,97 @@ fn resolve_strict_mutable_workspace_file(
     Ok(resolved)
 }
 
-/// Safely deletes a regular file strictly inside `workspace_root` after validating write permission with `sandbox`.
+/// Resolves and validates a mutable file or directory path for omni tools against `sandbox`, rejecting NUL bytes, workspace root itself, filesystem root, and `.git` (unless unrestricted/bypassed).
 ///
 /// # Arguments
 ///
 /// - `&SandboxEngine` - Enforcing sandbox engine.
 /// - `&Path` - Active workspace root directory.
-/// - `&str` - Workspace-relative file path to delete.
+/// - `&str` - Relative or absolute path string.
+/// - `SandboxAccessKind` - Requested access mode (`Read` or `Write`).
+/// - `bool` - When `true`, performs one-shot approved bypass.
 ///
 /// # Returns
 ///
-/// - `Result<String, String>` - Normalized deleted relative path on success or error diagnostic.
+/// - `Result<PathBuf, String>` - Validated canonical path or structured sandbox/forbidden error.
+fn resolve_mutable_omni_path(
+    sandbox: &SandboxEngine,
+    workspace_root: &Path,
+    raw_path: &str,
+    access: SandboxAccessKind,
+    bypass_sandbox: bool,
+) -> Result<PathBuf, String> {
+    if raw_path.contains('\0') {
+        return Err(ERR_OMNI_FORBIDDEN_PATH.to_string());
+    }
+    let trimmed: &str = raw_path.trim().trim_start_matches("./");
+    if trimmed.is_empty() || trimmed == "." {
+        return Err(ERR_OMNI_FORBIDDEN_PATH.to_string());
+    }
+    let unrestricted: bool = bypass_sandbox || sandbox.policy().is_unrestricted();
+    if !unrestricted {
+        for comp in Path::new(trimmed).components() {
+            if let Component::Normal(seg) = comp
+                && seg
+                    .to_str()
+                    .is_some_and(|name: &str| name.eq_ignore_ascii_case(GIT_META_DIR_NAME))
+            {
+                return Err(ERR_OMNI_FORBIDDEN_PATH.to_string());
+            }
+        }
+    }
+    let canon_root: PathBuf = canonicalize_with_leaf(workspace_root, Path::new(""))
+        .map_err(|_: String| ERR_OMNI_FORBIDDEN_PATH.to_string())?;
+    let resolved: PathBuf =
+        resolve_sandboxed_path(sandbox, &canon_root, trimmed, access, bypass_sandbox)?;
+    if paths_equal_normalized(&resolved, &canon_root) || resolved.parent().is_none() {
+        return Err(ERR_OMNI_FORBIDDEN_PATH.to_string());
+    }
+    if !unrestricted {
+        for comp in resolved.components() {
+            if let Component::Normal(seg) = comp
+                && seg
+                    .to_str()
+                    .is_some_and(|name: &str| name.eq_ignore_ascii_case(GIT_META_DIR_NAME))
+            {
+                return Err(ERR_OMNI_FORBIDDEN_PATH.to_string());
+            }
+        }
+    }
+    Ok(resolved)
+}
+
+/// Safely deletes a regular file after validating write permission with `sandbox`.
+///
+/// # Arguments
+///
+/// - `&SandboxEngine` - Enforcing sandbox engine.
+/// - `&Path` - Active workspace root directory.
+/// - `&str` - Target file path to delete.
+///
+/// # Returns
+///
+/// - `Result<String, String>` - Normalized deleted path on success or error diagnostic.
 pub(crate) fn execute_delete_file_with_sandbox(
     sandbox: &SandboxEngine,
     workspace_root: &Path,
     rel_path: &str,
 ) -> Result<String, String> {
-    let target: PathBuf = resolve_strict_mutable_workspace_file(workspace_root, rel_path)?;
-    let decision: SandboxDecision = sandbox.check_path(&target, SandboxAccessKind::Write);
-    if !decision.is_allowed() {
-        return Err(format!(
-            "sandbox denied ({}): {}",
-            decision.get_rule(),
-            decision.get_reason()
-        ));
+    let target: PathBuf = resolve_mutable_omni_path(
+        sandbox,
+        workspace_root,
+        rel_path,
+        SandboxAccessKind::Write,
+        false,
+    )?;
+    let meta: Metadata = fs::symlink_metadata(&target)
+        .map_err(|err: io::Error| format!("cannot inspect `{rel_path}`: {err}"))?;
+    if meta.is_dir() {
+        return Err(ERR_OMNI_DELETE_NOT_FILE.to_string());
     }
-    execute_delete_file(workspace_root, rel_path)
+    fs::remove_file(&target)
+        .map_err(|err: io::Error| format!("delete `{rel_path}` failed: {err}"))?;
+    Ok(rel_path.trim().trim_start_matches("./").to_string())
 }
 
 /// Safely deletes a regular file strictly inside `workspace_root`, rejecting `..` traversal, outside paths, `.git`, and directories.
@@ -1792,6 +1862,7 @@ pub(crate) fn execute_delete_file_with_sandbox(
 /// # Returns
 ///
 /// - `Result<String, String>` - Normalized deleted relative path on success or error diagnostic.
+#[cfg(test)]
 pub(crate) fn execute_delete_file(workspace_root: &Path, rel_path: &str) -> Result<String, String> {
     let target: PathBuf = resolve_strict_mutable_workspace_file(workspace_root, rel_path)?;
     let meta: Metadata = fs::symlink_metadata(&target)
@@ -1804,43 +1875,52 @@ pub(crate) fn execute_delete_file(workspace_root: &Path, rel_path: &str) -> Resu
     Ok(rel_path.trim().trim_start_matches("./").to_string())
 }
 
-/// Safely moves or renames a file strictly inside `workspace_root` after validating write permission with `sandbox`.
+/// Safely moves or renames a file after validating write permission with `sandbox`.
 ///
 /// # Arguments
 ///
 /// - `&SandboxEngine` - Enforcing sandbox engine.
 /// - `&Path` - Active workspace root directory.
-/// - `&str` - Workspace-relative source path.
-/// - `&str` - Workspace-relative destination path.
+/// - `&str` - Source path.
+/// - `&str` - Destination path.
 ///
 /// # Returns
 ///
-/// - `Result<String, String>` - Normalized destination relative path on success or error diagnostic.
+/// - `Result<String, String>` - Normalized destination path on success or error diagnostic.
 pub(crate) fn execute_move_file_with_sandbox(
     sandbox: &SandboxEngine,
     workspace_root: &Path,
     from_rel: &str,
     to_rel: &str,
 ) -> Result<String, String> {
-    let src: PathBuf = resolve_strict_mutable_workspace_file(workspace_root, from_rel)?;
-    let dst: PathBuf = resolve_strict_mutable_workspace_file(workspace_root, to_rel)?;
-    let src_dec: SandboxDecision = sandbox.check_path(&src, SandboxAccessKind::Write);
-    if !src_dec.is_allowed() {
-        return Err(format!(
-            "sandbox denied ({}): {}",
-            src_dec.get_rule(),
-            src_dec.get_reason()
-        ));
+    let src: PathBuf = resolve_mutable_omni_path(
+        sandbox,
+        workspace_root,
+        from_rel,
+        SandboxAccessKind::Write,
+        false,
+    )?;
+    let dst: PathBuf = resolve_mutable_omni_path(
+        sandbox,
+        workspace_root,
+        to_rel,
+        SandboxAccessKind::Write,
+        false,
+    )?;
+    reject_hardlink_on_write(&src)?;
+    reject_hardlink_on_write(&dst)?;
+    if !src.exists() {
+        return Err(ERR_OMNI_MOVE_SOURCE_MISSING.to_string());
     }
-    let dst_dec: SandboxDecision = sandbox.check_path(&dst, SandboxAccessKind::Write);
-    if !dst_dec.is_allowed() {
-        return Err(format!(
-            "sandbox denied ({}): {}",
-            dst_dec.get_rule(),
-            dst_dec.get_reason()
-        ));
+    if let Some(parent) = dst.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)
+            .map_err(|err: io::Error| format!("create destination parent failed: {err}"))?;
     }
-    execute_move_file(workspace_root, from_rel, to_rel)
+    fs::rename(&src, &dst)
+        .map_err(|err: io::Error| format!("move `{from_rel}` -> `{to_rel}` failed: {err}"))?;
+    Ok(to_rel.trim().trim_start_matches("./").to_string())
 }
 
 /// Safely moves or renames a file strictly inside `workspace_root`, rejecting `..` traversal, outside paths, and `.git`.
@@ -1854,6 +1934,7 @@ pub(crate) fn execute_move_file_with_sandbox(
 /// # Returns
 ///
 /// - `Result<String, String>` - Normalized destination relative path on success or error diagnostic.
+#[cfg(test)]
 pub(crate) fn execute_move_file(
     workspace_root: &Path,
     from_rel: &str,
@@ -2074,26 +2155,46 @@ pub(crate) fn inspect_image_bytes(
     Ok(result)
 }
 
-/// Inspects an image file strictly inside `workspace_root`, parsing real `PNG`/`JPEG`/`GIF`/`WebP` headers and optionally encoding a bounded base64 data URI.
+/// Inspects an already-validated canonical image file path and returns structured header metadata.
 ///
 /// # Arguments
 ///
-/// - `&Path` - Active workspace root directory.
-/// - `&str` - Workspace-relative image path.
-/// - `bool` - When `true`, attaches a bounded base64 data URI for multimodal vision.
+/// - `&Path` - Canonicalized image file path authorized by sandbox or approval.
+/// - `&str` - Display path label recorded on the result.
+/// - `bool` - When `true`, embeds a bounded base64 data URI.
 ///
 /// # Returns
 ///
 /// - `Result<ImageInspectionResult, String>` - Structured image inspection metadata or error.
+fn execute_inspect_image_resolved(
+    resolved: &Path,
+    display_path: &str,
+    include_base64: bool,
+) -> Result<ImageInspectionResult, String> {
+    let bytes: Vec<u8> = fs::read(resolved)
+        .map_err(|err: io::Error| format!("read image `{display_path}` failed: {err}"))?;
+    inspect_image_bytes(display_path.trim(), &bytes, include_base64)
+}
+
+/// Inspects a workspace image file, returning dimensions, format, and optional base64 payload.
+///
+/// # Arguments
+///
+/// - `&Path` - Workspace root directory.
+/// - `&str` - Workspace-relative or in-workspace image file path.
+/// - `bool` - Whether to include a base64-encoded payload.
+///
+/// # Returns
+///
+/// - `Result<ImageInspectionResult, String>` - Structured image inspection metadata or error.
+#[cfg(test)]
 pub(crate) fn execute_inspect_image(
     workspace_root: &Path,
     rel_path: &str,
     include_base64: bool,
 ) -> Result<ImageInspectionResult, String> {
     let resolved: PathBuf = resolve_workspace_path(workspace_root, rel_path)?;
-    let bytes: Vec<u8> = fs::read(&resolved)
-        .map_err(|err: io::Error| format!("read image `{rel_path}` failed: {err}"))?;
-    inspect_image_bytes(rel_path.trim(), &bytes, include_base64)
+    execute_inspect_image_resolved(&resolved, rel_path, include_base64)
 }
 
 /// Reads UTF-8 text from the host operating system clipboard (`pbpaste` on macOS, `wl-paste`/`xclip` on Linux, PowerShell on Windows).
@@ -3402,15 +3503,13 @@ pub(crate) fn execute_multi_edit_file_with_sandbox(
     if edits.is_empty() {
         return Err(ERR_MULTI_EDIT_EMPTY.to_string());
     }
-    let resolved: PathBuf = resolve_strict_mutable_workspace_file(workspace_root, rel_path)?;
-    let dec: SandboxDecision = sandbox.check_path(&resolved, SandboxAccessKind::Write);
-    if !dec.is_allowed() {
-        return Err(format!(
-            "sandbox denied ({}): {}",
-            dec.get_rule(),
-            dec.get_reason()
-        ));
-    }
+    let resolved: PathBuf = resolve_mutable_omni_path(
+        sandbox,
+        workspace_root,
+        rel_path,
+        SandboxAccessKind::Write,
+        false,
+    )?;
     reject_hardlink_on_write(&resolved)?;
     let meta: Metadata =
         fs::metadata(&resolved).map_err(|_: io::Error| ERR_MULTI_EDIT_MISSING_FILE.to_string())?;
@@ -3460,7 +3559,7 @@ pub(crate) fn execute_multi_edit_file_with_sandbox(
     }
     let clean_rel: &str = rel_path.trim().trim_start_matches("./");
     let (bytes_written, _): (usize, FileDiffPayload) =
-        write_workspace_file_atomic(workspace_root, clean_rel, &working)?;
+        write_resolved_file_atomic(&resolved, clean_rel, &working)?;
     Ok(omni_json_obj(vec![
         (OMNI_KEY_OK, Value::Bool(true)),
         (OMNI_KEY_PATH, Value::String(clean_rel.to_string())),
@@ -3756,7 +3855,7 @@ pub(crate) fn execute_apply_patch_with_sandbox(
     if ops.is_empty() {
         return Err(ERR_PATCH_NO_OPS.to_string());
     }
-    let mut staged_writes: Vec<(String, String, bool)> = Vec::new();
+    let mut staged_writes: Vec<(String, PathBuf, String, bool)> = Vec::new();
     let mut staged_deletes: Vec<(String, PathBuf)> = Vec::new();
     for op in ops.into_iter() {
         let PatchFileOp {
@@ -3793,22 +3892,20 @@ pub(crate) fn execute_apply_patch_with_sandbox(
         } else {
             trimmed_rel.trim_start_matches("./").to_string()
         };
-        let resolved: PathBuf = resolve_strict_mutable_workspace_file(workspace_root, &clean_rel)?;
-        let dec: SandboxDecision = sandbox.check_path(&resolved, SandboxAccessKind::Write);
-        if !dec.is_allowed() {
-            return Err(format!(
-                "sandbox denied ({}): {}",
-                dec.get_rule(),
-                dec.get_reason()
-            ));
-        }
+        let resolved: PathBuf = resolve_mutable_omni_path(
+            sandbox,
+            workspace_root,
+            &clean_rel,
+            SandboxAccessKind::Write,
+            false,
+        )?;
         reject_hardlink_on_write(&resolved)?;
         if op_kind == PATCH_OP_ADD {
             let mut content: String = added_lines.join("\n");
             if !content.is_empty() {
                 content.push('\n');
             }
-            staged_writes.push((clean_rel, content, true));
+            staged_writes.push((clean_rel, resolved, content, true));
         } else if op_kind == PATCH_OP_DELETE {
             let meta: Metadata = fs::symlink_metadata(&resolved)
                 .map_err(|_: io::Error| format!("{ERR_PATCH_TARGET_MISSING}: `{clean_rel}`"))?;
@@ -3829,15 +3926,14 @@ pub(crate) fn execute_apply_patch_with_sandbox(
                 .map_err(|err: io::Error| format!("read `{clean_rel}` failed: {err}"))?;
             let updated: String = apply_hunks_to_lines(&existing, &hunks)
                 .map_err(|err: String| format!("`{clean_rel}`: {err}"))?;
-            staged_writes.push((clean_rel, updated, false));
+            staged_writes.push((clean_rel, resolved, updated, false));
         }
     }
     let mut files_added: Vec<Value> = Vec::new();
     let mut files_updated: Vec<Value> = Vec::new();
     let mut files_deleted: Vec<Value> = Vec::new();
-    for (rel, content, is_add) in staged_writes.into_iter() {
-        let _: (usize, FileDiffPayload) =
-            write_workspace_file_atomic(workspace_root, &rel, &content)?;
+    for (rel, resolved, content, is_add) in staged_writes.into_iter() {
+        let _: (usize, FileDiffPayload) = write_resolved_file_atomic(&resolved, &rel, &content)?;
         if is_add {
             files_added.push(Value::String(rel));
         } else {
@@ -3894,7 +3990,13 @@ pub(crate) fn execute_batch_read_files_with_sandbox(
             .get(OMNI_KEY_END_LINE)
             .and_then(|v: &Value| v.as_u64())
             .map(|n: u64| n as usize);
-        let resolved: PathBuf = match resolve_workspace_path(workspace_root, rel_path) {
+        let resolved: PathBuf = match resolve_sandboxed_path(
+            sandbox,
+            workspace_root,
+            rel_path,
+            SandboxAccessKind::Read,
+            false,
+        ) {
             Ok(p) => p,
             Err(err) => {
                 results.push(omni_json_obj(vec![
@@ -3905,28 +4007,12 @@ pub(crate) fn execute_batch_read_files_with_sandbox(
                 continue;
             }
         };
-        let dec: SandboxDecision = sandbox.check_path(&resolved, SandboxAccessKind::Read);
-        if !dec.is_allowed() {
-            results.push(omni_json_obj(vec![
-                (OMNI_KEY_PATH, Value::String(rel_path.to_string())),
-                (OMNI_KEY_OK, Value::Bool(false)),
-                (
-                    OMNI_KEY_ERROR,
-                    Value::String(format!(
-                        "sandbox denied ({}): {}",
-                        dec.get_rule(),
-                        dec.get_reason()
-                    )),
-                ),
-            ]));
-            continue;
-        }
         let max_bytes: usize = if start_opt.is_some() || end_opt.is_some() {
             MAX_EDIT_FILE_BYTES
         } else {
             DEFAULT_MAX_PREVIEW_BYTES
         };
-        match read_workspace_file(workspace_root, rel_path, max_bytes) {
+        match read_resolved_file(&resolved, rel_path, max_bytes) {
             Ok(preview) => {
                 let all_lines: Vec<&str> = preview.get_content().lines().collect();
                 let total_lines: usize = all_lines.len();
@@ -3992,17 +4078,15 @@ pub(crate) fn execute_file_outline_with_sandbox(
     rel_path: &str,
     max_items: usize,
 ) -> Result<Value, String> {
-    let resolved: PathBuf = resolve_workspace_path(workspace_root, rel_path)?;
-    let dec: SandboxDecision = sandbox.check_path(&resolved, SandboxAccessKind::Read);
-    if !dec.is_allowed() {
-        return Err(format!(
-            "sandbox denied ({}): {}",
-            dec.get_rule(),
-            dec.get_reason()
-        ));
-    }
+    let resolved: PathBuf = resolve_sandboxed_path(
+        sandbox,
+        workspace_root,
+        rel_path,
+        SandboxAccessKind::Read,
+        false,
+    )?;
     let entries: Vec<WorkspaceOutlineEntry> =
-        outline_workspace_file(workspace_root, rel_path, max_items)?;
+        outline_resolved_file(&resolved, rel_path, max_items)?;
     let count: usize = entries.len();
     Ok(omni_json_obj(vec![
         (OMNI_KEY_OK, Value::Bool(true)),
@@ -4018,13 +4102,13 @@ pub(crate) fn execute_file_outline_with_sandbox(
     ]))
 }
 
-/// Inspects structured metadata for a workspace path under sandbox read validation.
+/// Inspects structured metadata for a workspace or sandbox-authorized path under sandbox read validation.
 ///
 /// # Arguments
 ///
 /// - `&SandboxEngine` - Active sandbox engine validating read access.
 /// - `&Path` - Workspace root directory.
-/// - `&str` - Workspace-relative path to inspect.
+/// - `&str` - Path to inspect.
 ///
 /// # Returns
 ///
@@ -4034,16 +4118,14 @@ pub(crate) fn execute_file_stat_with_sandbox(
     workspace_root: &Path,
     rel_path: &str,
 ) -> Result<Value, String> {
-    let resolved: PathBuf = resolve_workspace_path(workspace_root, rel_path)?;
-    let dec: SandboxDecision = sandbox.check_path(&resolved, SandboxAccessKind::Read);
-    if !dec.is_allowed() {
-        return Err(format!(
-            "sandbox denied ({}): {}",
-            dec.get_rule(),
-            dec.get_reason()
-        ));
-    }
-    let stat: WorkspaceFileStat = stat_workspace_path(workspace_root, rel_path)?;
+    let resolved: PathBuf = resolve_sandboxed_path(
+        sandbox,
+        workspace_root,
+        rel_path,
+        SandboxAccessKind::Read,
+        false,
+    )?;
+    let stat: WorkspaceFileStat = stat_resolved_path(&resolved, rel_path)?;
     Ok(omni_json_obj(vec![
         (OMNI_KEY_OK, Value::Bool(true)),
         (OMNI_KEY_PATH, Value::String(stat.get_path().clone())),
@@ -4068,44 +4150,42 @@ pub(crate) fn execute_file_stat_with_sandbox(
     ]))
 }
 
-/// Safely creates a directory (and any missing parents) strictly inside `workspace_root` after validating write access.
+/// Safely creates a directory (and any missing parents) after validating write access.
 ///
 /// # Arguments
 ///
 /// - `&SandboxEngine` - Active sandbox engine validating write access.
 /// - `&Path` - Workspace root directory.
-/// - `&str` - Workspace-relative directory path to create.
+/// - `&str` - Directory path to create.
 ///
 /// # Returns
 ///
-/// - `Result<String, String>` - Normalized created relative path or error diagnostic.
+/// - `Result<String, String>` - Normalized created path or error diagnostic.
 pub(crate) fn execute_create_directory_with_sandbox(
     sandbox: &SandboxEngine,
     workspace_root: &Path,
     rel_path: &str,
 ) -> Result<String, String> {
-    let target: PathBuf = resolve_strict_mutable_workspace_file(workspace_root, rel_path)?;
-    let dec: SandboxDecision = sandbox.check_path(&target, SandboxAccessKind::Write);
-    if !dec.is_allowed() {
-        return Err(format!(
-            "sandbox denied ({}): {}",
-            dec.get_rule(),
-            dec.get_reason()
-        ));
-    }
+    let target: PathBuf = resolve_mutable_omni_path(
+        sandbox,
+        workspace_root,
+        rel_path,
+        SandboxAccessKind::Write,
+        false,
+    )?;
     fs::create_dir_all(&target)
         .map_err(|err: io::Error| format!("create_directory `{rel_path}` failed: {err}"))?;
     Ok(rel_path.trim().trim_start_matches("./").to_string())
 }
 
-/// Safely copies a regular file strictly inside `workspace_root` after validating sandbox read/write access and hardlink safety.
+/// Safely copies a regular file after validating sandbox read/write access and hardlink safety.
 ///
 /// # Arguments
 ///
 /// - `&SandboxEngine` - Active sandbox engine validating read and write access.
 /// - `&Path` - Workspace root directory.
-/// - `&str` - Workspace-relative source file path.
-/// - `&str` - Workspace-relative destination file path.
+/// - `&str` - Source file path.
+/// - `&str` - Destination file path.
 /// - `bool` - Whether overwriting an existing destination file is permitted.
 ///
 /// # Returns
@@ -4118,24 +4198,20 @@ pub(crate) fn execute_copy_file_with_sandbox(
     to_rel: &str,
     overwrite: bool,
 ) -> Result<u64, String> {
-    let src: PathBuf = resolve_strict_mutable_workspace_file(workspace_root, from_rel)?;
-    let dst: PathBuf = resolve_strict_mutable_workspace_file(workspace_root, to_rel)?;
-    let src_dec: SandboxDecision = sandbox.check_path(&src, SandboxAccessKind::Read);
-    if !src_dec.is_allowed() {
-        return Err(format!(
-            "sandbox denied ({}): {}",
-            src_dec.get_rule(),
-            src_dec.get_reason()
-        ));
-    }
-    let dst_dec: SandboxDecision = sandbox.check_path(&dst, SandboxAccessKind::Write);
-    if !dst_dec.is_allowed() {
-        return Err(format!(
-            "sandbox denied ({}): {}",
-            dst_dec.get_rule(),
-            dst_dec.get_reason()
-        ));
-    }
+    let src: PathBuf = resolve_mutable_omni_path(
+        sandbox,
+        workspace_root,
+        from_rel,
+        SandboxAccessKind::Read,
+        false,
+    )?;
+    let dst: PathBuf = resolve_mutable_omni_path(
+        sandbox,
+        workspace_root,
+        to_rel,
+        SandboxAccessKind::Write,
+        false,
+    )?;
     reject_hardlink_on_write(&dst)?;
     let src_meta: Metadata =
         fs::symlink_metadata(&src).map_err(|_: io::Error| ERR_COPY_SOURCE_MISSING.to_string())?;
@@ -4673,6 +4749,7 @@ fn omni_error_json(message: &str) -> String {
 /// # Returns
 ///
 /// - `Result<(), String>` - `Ok(())` when egress is permitted, or an actionable denial diagnostic.
+#[cfg(test)]
 pub(crate) fn check_omni_network_egress(
     sandbox: &SandboxEngine,
     tool_name: &str,
@@ -4703,33 +4780,243 @@ pub(crate) fn check_omni_network_egress(
     }
 }
 
-/// Dispatches any of the 14 built-in omni-agent tools against `engine` and `memory_store`, returning `None` for non-omni tools so callers can integrate in a single hook.
+/// Formats a pending approval JSON payload and constructs the matching [`LlmPendingApproval`] descriptor for an omni tool.
 ///
 /// # Arguments
 ///
-/// - `&AgentRuntimeEngine` - Active runtime engine supplying workspace root and permission posture.
-/// - `&OmniMemoryStore` - Persistent cross-session memory store.
-/// - `&str` - Invoked LLM tool name.
-/// - `&Value` - Parsed JSON arguments object.
+/// - `&str` - Canonical omni tool name.
+/// - `String` - Engine-issued pending approval identifier (`apr-...`).
+/// - `String` - Target path, URL, or operation summary.
+/// - `String` - Human-readable rationale describing the policy or sandbox boundary.
 ///
 /// # Returns
 ///
-/// - `Option<(String, bool)>` - `Some((serialized_json_output, workspace_mutated))` when `tool_name` is an omni tool, or `None`.
+/// - `(String, bool, Option<LlmPendingApproval>)` - Serialized JSON response, `false` mutation flag, and populated pending approval.
 #[must_use]
-pub(crate) fn try_execute_omni_tool(
+fn build_omni_approval_outcome(
+    tool_name: &str,
+    approval_id: String,
+    target: String,
+    reason: String,
+) -> (String, bool, Option<LlmPendingApproval>) {
+    let payload: Value = omni_json_obj(vec![
+        (OMNI_KEY_OK, Value::Bool(false)),
+        (
+            OMNI_KEY_STATUS,
+            Value::String(JVAL_REQUIRE_APPROVAL.to_string()),
+        ),
+        (JKEY_APPROVAL_ID, Value::String(approval_id.clone())),
+        (OMNI_KEY_ERROR, Value::String(reason.clone())),
+    ]);
+    let json_text: String = to_string(&payload).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string());
+    let mut pending: LlmPendingApproval = LlmPendingApproval::new(approval_id, target, reason);
+    pending.set_tool_name(tool_name.to_string());
+    (json_text, false, Some(pending))
+}
+
+/// Evaluates whether an omni tool error represents an escalatable sandbox boundary denial and queues a deferred approval when not in `PlanReadOnly`.
+///
+/// # Arguments
+///
+/// - `&AgentRuntimeEngine` - Active runtime engine.
+/// - `(&str, &str, &str)` - Tuple `(tool_name, target, origin_device)`.
+/// - `&Value` - Original JSON arguments object.
+/// - `OperationCategory` - Functional operation category.
+/// - `(bool, bool)` - Flags `(is_read_only, bypass_sandbox)`.
+/// - `&str` - Diagnostic error returned by the sandboxed omni helper.
+///
+/// # Returns
+///
+/// - `(String, bool, Option<LlmPendingApproval>)` - Escalated approval outcome or plain error JSON.
+#[must_use]
+fn maybe_escalate_omni_sandbox_error(
+    engine: &AgentRuntimeEngine,
+    meta: (&str, &str, &str),
+    args: &Value,
+    category: OperationCategory,
+    flags: (bool, bool),
+    err: &str,
+) -> (String, bool, Option<LlmPendingApproval>) {
+    let (tool_name, target, origin_device): (&str, &str, &str) = meta;
+    let (is_read_only, bypass_sandbox): (bool, bool) = flags;
+    if !is_read_only
+        && !bypass_sandbox
+        && let Some(rule) = extract_sandbox_denied_rule(err)
+        && is_escalatable_sandbox_rule(rule)
+    {
+        let args_json: String = to_string(args).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string());
+        let reason: String =
+            format!("Sandbox boundary ({rule}): {tool_name} on `{target}` ({err})");
+        let apr_id: String = engine.queue_deferred_approval(
+            category,
+            target,
+            reason.clone(),
+            origin_device,
+            DeferredOperation::OmniTool {
+                tool_name: tool_name.to_string(),
+                args_json,
+                bypass_sandbox: true,
+            },
+        );
+        return build_omni_approval_outcome(tool_name, apr_id, target.to_string(), reason);
+    }
+    (omni_error_json(err), false, None)
+}
+
+/// Evaluates outbound HTTP omni tool network egress and returns `(sandbox_rule, error_message)` when blocked.
+///
+/// # Arguments
+///
+/// - `&SandboxEngine` - Active sandbox engine providing the effective network policy.
+/// - `&str` - Invoked outbound HTTP omni tool name.
+/// - `&str` - Target HTTP or HTTPS URL.
+///
+/// # Returns
+///
+/// - `Result<(), (&'static str, String)>` - `Ok(())` when allowed or `(rule_code, message)` when blocked.
+fn check_omni_network_egress_with_rule(
+    sandbox: &SandboxEngine,
+    tool_name: &str,
+    target_url: &str,
+) -> Result<(), (&'static str, String)> {
+    let network: SandboxNetworkPolicy = sandbox.policy().effective_network();
+    match &network {
+        SandboxNetworkPolicy::AllowAll => Ok(()),
+        SandboxNetworkPolicy::DenyAll => Err((
+            SB_RULE_NETWORK_DENIED,
+            format!("{tool_name} blocked: {ERR_OMNI_NETWORK_DENIED}"),
+        )),
+        SandboxNetworkPolicy::LoopbackOnly | SandboxNetworkPolicy::AllowHosts(_) => {
+            let trimmed: &str = target_url.trim();
+            let Some(host) = extract_url_host(trimmed) else {
+                return Err((
+                    SB_RULE_INVALID_PATH,
+                    format!("{tool_name} blocked: {ERR_OMNI_NETWORK_HOST_MISSING}"),
+                ));
+            };
+            if network.allows_host(&host) {
+                Ok(())
+            } else {
+                Err((
+                    SB_RULE_HOST_NOT_ALLOWED,
+                    format!(
+                        "{tool_name} blocked: egress host `{host}` is denied by sandbox network policy ({})",
+                        network.as_label()
+                    ),
+                ))
+            }
+        }
+    }
+}
+
+/// Evaluates `PermissionPolicy` for a mutating omni file tool (`delete_file`, `move_file`, `copy_file`, `create_directory`, `multi_edit_file`, `apply_patch`), queueing a deferred approval in `AskAlways` and detecting whether approved execution needs one-shot sandbox bypass.
+///
+/// # Arguments
+///
+/// - `&AgentRuntimeEngine` - Active runtime engine.
+/// - `&SandboxEngine` - Active sandbox engine.
+/// - `&Path` - Active workspace root.
+/// - `(&str, &str, &str)` - Tuple `(tool_name, target, origin_device)`.
+/// - `&Value` - Parsed JSON arguments object.
+/// - `&[(&str, SandboxAccessKind)]` - Candidate target paths to pre-check for sandbox boundary crossings.
+/// - `bool` - When `true`, skips permission evaluation because the user already approved execution.
+///
+/// # Returns
+///
+/// - `Option<(String, bool, Option<LlmPendingApproval>)>` - `Some(...)` when blocked or paused for approval, or `None` to proceed with execution.
+#[must_use]
+fn gate_mutating_omni_tool(
+    engine: &AgentRuntimeEngine,
+    sandbox: &SandboxEngine,
+    ws_root: &Path,
+    meta: (&str, &str, &str),
+    args: &Value,
+    probe_paths: &[(&str, SandboxAccessKind)],
+    skip_permission_prompt: bool,
+) -> Option<(String, bool, Option<LlmPendingApproval>)> {
+    if skip_permission_prompt {
+        return None;
+    }
+    let (tool_name, target, origin_device): (&str, &str, &str) = meta;
+    let (verdict, approval_id): (PermissionVerdict, Option<String>) =
+        engine.evaluate_permission_for_tool(OperationCategory::EditFile, target, origin_device);
+    match verdict {
+        PermissionVerdict::Allow => None,
+        PermissionVerdict::Deny => Some((omni_read_only_denied_json(), false, None)),
+        PermissionVerdict::RequireApproval => {
+            let apr_id: String = approval_id?;
+            let mut crosses_sandbox: bool = false;
+            let mut reason: String =
+                format!("Tool `{tool_name}` on `{target}` requires permission approval.");
+            for (raw_p, access) in probe_paths {
+                if let Err(err) = resolve_mutable_omni_path(sandbox, ws_root, raw_p, *access, false)
+                    && let Some(rule) = extract_sandbox_denied_rule(&err)
+                    && is_escalatable_sandbox_rule(rule)
+                {
+                    crosses_sandbox = true;
+                    reason =
+                        format!("Sandbox boundary ({rule}): {tool_name} on `{target}` ({err})");
+                    break;
+                }
+            }
+            let args_json: String =
+                to_string(args).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string());
+            engine.attach_deferred_operation(
+                &apr_id,
+                Some(reason.clone()),
+                DeferredOperation::OmniTool {
+                    tool_name: tool_name.to_string(),
+                    args_json,
+                    bypass_sandbox: crosses_sandbox,
+                },
+            );
+            Some(build_omni_approval_outcome(
+                tool_name,
+                apr_id,
+                target.to_string(),
+                reason,
+            ))
+        }
+    }
+}
+
+/// Executes an omni tool with explicit permission-prompt and one-shot sandbox-bypass controls.
+///
+/// # Arguments
+///
+/// - `&AgentRuntimeEngine` - Active runtime engine supplying workspace root, sandbox, and permission posture.
+/// - `&OmniMemoryStore` - Persistent cross-session memory store.
+/// - `&str` - Invoked LLM tool name.
+/// - `&Value` - Parsed JSON arguments object.
+/// - `bool` - When `true`, skips `PermissionPolicy` prompting (already approved by the user).
+/// - `bool` - When `true`, executes with one-shot `SandboxPolicy::disabled_with_override`.
+///
+/// # Returns
+///
+/// - `Option<(String, bool, Option<LlmPendingApproval>)>` - `Some((json_output, workspace_mutated, pending_approval))` when handled, or `None`.
+#[must_use]
+pub(crate) fn execute_omni_tool_internal(
     engine: &AgentRuntimeEngine,
     memory_store: &OmniMemoryStore,
     tool_name: &str,
     args: &Value,
-) -> Option<(String, bool)> {
+    skip_permission_prompt: bool,
+    bypass_sandbox: bool,
+) -> Option<(String, bool, Option<LlmPendingApproval>)> {
     if !is_omni_tool_name(tool_name) {
         return None;
     }
     let ws_root: PathBuf = engine.workspace_root();
-    let sandbox: SandboxEngine = engine.sandbox_engine();
-    let is_read_only: bool =
-        engine.device_info().get_permission_mode() == PermissionMode::PlanReadOnly;
-    let outcome: (String, bool) = match tool_name {
+    let sandbox: SandboxEngine = if bypass_sandbox {
+        SandboxEngine::new(SandboxPolicy::disabled_with_override(ws_root.clone()))
+    } else {
+        engine.sandbox_engine()
+    };
+    let dev_info: PeerDeviceInfo = engine.device_info();
+    let perm_mode: PermissionMode = dev_info.get_permission_mode();
+    let origin_device: String = dev_info.get_device_id().clone();
+    let is_read_only: bool = perm_mode == PermissionMode::PlanReadOnly;
+    let outcome: (String, bool, Option<LlmPendingApproval>) = match tool_name {
         TOOL_WEB_SEARCH => {
             let query: &str = args
                 .get(OMNI_KEY_QUERY)
@@ -4746,10 +5033,34 @@ pub(crate) fn try_execute_omni_tool(
                 .map(str::trim)
                 .filter(|s: &&str| !s.is_empty())
                 .unwrap_or(DEFAULT_WEB_SEARCH_ENDPOINT);
-            if let Err(err) = check_omni_network_egress(&sandbox, TOOL_WEB_SEARCH, target_url) {
-                (omni_error_json(&err), false)
-            } else {
-                match execute_web_search(query, max_results, endpoint) {
+            match check_omni_network_egress_with_rule(&sandbox, TOOL_WEB_SEARCH, target_url) {
+                Err((rule, err)) => {
+                    if !is_read_only && !bypass_sandbox && is_escalatable_sandbox_rule(rule) {
+                        let args_json: String =
+                            to_string(args).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string());
+                        let reason: String = format!("Sandbox boundary ({rule}): {err}");
+                        let apr_id: String = engine.queue_deferred_approval(
+                            OperationCategory::NetworkPeer,
+                            target_url,
+                            reason.clone(),
+                            &origin_device,
+                            DeferredOperation::OmniTool {
+                                tool_name: tool_name.to_string(),
+                                args_json,
+                                bypass_sandbox: true,
+                            },
+                        );
+                        build_omni_approval_outcome(
+                            tool_name,
+                            apr_id,
+                            target_url.to_string(),
+                            reason,
+                        )
+                    } else {
+                        (omni_error_json(&err), false, None)
+                    }
+                }
+                Ok(()) => match execute_web_search(query, max_results, endpoint) {
                     Ok(hits) => {
                         let payload: Value = omni_json_obj(vec![
                             (OMNI_KEY_OK, Value::Bool(true)),
@@ -4761,10 +5072,11 @@ pub(crate) fn try_execute_omni_tool(
                         (
                             to_string(&payload).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
                             false,
+                            None,
                         )
                     }
-                    Err(err) => (omni_error_json(&err), false),
-                }
+                    Err(err) => (omni_error_json(&err), false, None),
+                },
             }
         }
         TOOL_WEB_FETCH => {
@@ -4777,24 +5089,52 @@ pub(crate) fn try_execute_omni_tool(
                 .and_then(|v: &Value| v.as_u64())
                 .map(|n: u64| n as usize)
                 .unwrap_or(DEFAULT_WEB_FETCH_MAX_CHARS);
-            if let Err(err) = check_omni_network_egress(&sandbox, TOOL_WEB_FETCH, url) {
-                (omni_error_json(&err), false)
-            } else {
-                match execute_web_fetch(url, max_chars) {
+            match check_omni_network_egress_with_rule(&sandbox, TOOL_WEB_FETCH, url) {
+                Err((rule, err)) => {
+                    if !is_read_only && !bypass_sandbox && is_escalatable_sandbox_rule(rule) {
+                        let args_json: String =
+                            to_string(args).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string());
+                        let reason: String = format!("Sandbox boundary ({rule}): {err}");
+                        let apr_id: String = engine.queue_deferred_approval(
+                            OperationCategory::NetworkPeer,
+                            url,
+                            reason.clone(),
+                            &origin_device,
+                            DeferredOperation::OmniTool {
+                                tool_name: tool_name.to_string(),
+                                args_json,
+                                bypass_sandbox: true,
+                            },
+                        );
+                        build_omni_approval_outcome(tool_name, apr_id, url.to_string(), reason)
+                    } else {
+                        (omni_error_json(&err), false, None)
+                    }
+                }
+                Ok(()) => match execute_web_fetch(url, max_chars) {
                     Ok(res) => (
                         to_string(&res).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
                         false,
+                        None,
                     ),
-                    Err(err) => (omni_error_json(&err), false),
-                }
+                    Err(err) => (omni_error_json(&err), false, None),
+                },
             }
         }
         TOOL_GIT_STATUS => match execute_git_status_with_sandbox(&sandbox, &ws_root) {
             Ok(snap) => (
                 to_string(&snap).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
                 false,
+                None,
             ),
-            Err(err) => (omni_error_json(&err), false),
+            Err(err) => maybe_escalate_omni_sandbox_error(
+                engine,
+                (tool_name, TOOL_GIT_STATUS, &origin_device),
+                args,
+                OperationCategory::GitRead,
+                (is_read_only, bypass_sandbox),
+                &err,
+            ),
         },
         TOOL_GIT_DIFF => {
             let path: Option<&str> = args.get(OMNI_KEY_PATH).and_then(|v: &Value| v.as_str());
@@ -4811,9 +5151,17 @@ pub(crate) fn try_execute_omni_tool(
                     (
                         to_string(&payload).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
                         false,
+                        None,
                     )
                 }
-                Err(err) => (omni_error_json(&err), false),
+                Err(err) => maybe_escalate_omni_sandbox_error(
+                    engine,
+                    (tool_name, path.unwrap_or(TOOL_GIT_DIFF), &origin_device),
+                    args,
+                    OperationCategory::GitRead,
+                    (is_read_only, bypass_sandbox),
+                    &err,
+                ),
             }
         }
         TOOL_GIT_LOG => {
@@ -4834,9 +5182,17 @@ pub(crate) fn try_execute_omni_tool(
                     (
                         to_string(&payload).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
                         false,
+                        None,
                     )
                 }
-                Err(err) => (omni_error_json(&err), false),
+                Err(err) => maybe_escalate_omni_sandbox_error(
+                    engine,
+                    (tool_name, TOOL_GIT_LOG, &origin_device),
+                    args,
+                    OperationCategory::GitRead,
+                    (is_read_only, bypass_sandbox),
+                    &err,
+                ),
             }
         }
         TOOL_DELETE_FILE => {
@@ -4855,24 +5211,46 @@ pub(crate) fn try_execute_omni_tool(
                 (
                     to_string(&payload).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
                     false,
+                    None,
                 )
             } else {
                 let path: &str = args
                     .get(OMNI_KEY_PATH)
                     .and_then(|v: &Value| v.as_str())
                     .unwrap_or("");
-                match execute_delete_file_with_sandbox(&sandbox, &ws_root, path) {
-                    Ok(deleted) => {
-                        let payload: Value = omni_json_obj(vec![
-                            (OMNI_KEY_OK, Value::Bool(true)),
-                            (OMNI_KEY_DELETED, Value::String(deleted)),
-                        ]);
-                        (
-                            to_string(&payload).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
-                            true,
-                        )
+                if let Some(gated) = gate_mutating_omni_tool(
+                    engine,
+                    &sandbox,
+                    &ws_root,
+                    (tool_name, path, &origin_device),
+                    args,
+                    &[(path, SandboxAccessKind::Write)],
+                    skip_permission_prompt,
+                ) {
+                    gated
+                } else {
+                    match execute_delete_file_with_sandbox(&sandbox, &ws_root, path) {
+                        Ok(deleted) => {
+                            let payload: Value = omni_json_obj(vec![
+                                (OMNI_KEY_OK, Value::Bool(true)),
+                                (OMNI_KEY_DELETED, Value::String(deleted)),
+                            ]);
+                            (
+                                to_string(&payload)
+                                    .unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
+                                true,
+                                None,
+                            )
+                        }
+                        Err(err) => maybe_escalate_omni_sandbox_error(
+                            engine,
+                            (tool_name, path, &origin_device),
+                            args,
+                            OperationCategory::EditFile,
+                            (is_read_only, bypass_sandbox),
+                            &err,
+                        ),
                     }
-                    Err(err) => (omni_error_json(&err), false),
                 }
             }
         }
@@ -4892,6 +5270,7 @@ pub(crate) fn try_execute_omni_tool(
                 (
                     to_string(&payload).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
                     false,
+                    None,
                 )
             } else {
                 let from: &str = args
@@ -4902,18 +5281,43 @@ pub(crate) fn try_execute_omni_tool(
                     .get(OMNI_KEY_TO)
                     .and_then(|v: &Value| v.as_str())
                     .unwrap_or("");
-                match execute_move_file_with_sandbox(&sandbox, &ws_root, from, to) {
-                    Ok(moved) => {
-                        let payload: Value = omni_json_obj(vec![
-                            (OMNI_KEY_OK, Value::Bool(true)),
-                            (OMNI_KEY_MOVED, Value::String(moved)),
-                        ]);
-                        (
-                            to_string(&payload).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
-                            true,
-                        )
+                let target_desc: String = format!("{from} -> {to}");
+                if let Some(gated) = gate_mutating_omni_tool(
+                    engine,
+                    &sandbox,
+                    &ws_root,
+                    (tool_name, &target_desc, &origin_device),
+                    args,
+                    &[
+                        (from, SandboxAccessKind::Write),
+                        (to, SandboxAccessKind::Write),
+                    ],
+                    skip_permission_prompt,
+                ) {
+                    gated
+                } else {
+                    match execute_move_file_with_sandbox(&sandbox, &ws_root, from, to) {
+                        Ok(moved) => {
+                            let payload: Value = omni_json_obj(vec![
+                                (OMNI_KEY_OK, Value::Bool(true)),
+                                (OMNI_KEY_MOVED, Value::String(moved)),
+                            ]);
+                            (
+                                to_string(&payload)
+                                    .unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
+                                true,
+                                None,
+                            )
+                        }
+                        Err(err) => maybe_escalate_omni_sandbox_error(
+                            engine,
+                            (tool_name, &target_desc, &origin_device),
+                            args,
+                            OperationCategory::EditFile,
+                            (is_read_only, bypass_sandbox),
+                            &err,
+                        ),
                     }
-                    Err(err) => (omni_error_json(&err), false),
                 }
             }
         }
@@ -4926,32 +5330,25 @@ pub(crate) fn try_execute_omni_tool(
                 .get(OMNI_KEY_INCLUDE_BASE64)
                 .and_then(|v: &Value| v.as_bool())
                 .unwrap_or(false);
-            let resolved_img: Result<PathBuf, String> = resolve_workspace_path(&ws_root, path);
-            match resolved_img {
+            match resolve_sandboxed_path(&sandbox, &ws_root, path, SandboxAccessKind::Read, false) {
                 Ok(img_path) => {
-                    let dec: SandboxDecision =
-                        sandbox.check_path(&img_path, SandboxAccessKind::Read);
-                    if !dec.is_allowed() {
-                        (
-                            omni_error_json(&format!(
-                                "sandbox denied ({}): {}",
-                                dec.get_rule(),
-                                dec.get_reason()
-                            )),
+                    match execute_inspect_image_resolved(&img_path, path, include_base64) {
+                        Ok(info) => (
+                            to_string(&info).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
                             false,
-                        )
-                    } else {
-                        match execute_inspect_image(&ws_root, path, include_base64) {
-                            Ok(info) => (
-                                to_string(&info)
-                                    .unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
-                                false,
-                            ),
-                            Err(err) => (omni_error_json(&err), false),
-                        }
+                            None,
+                        ),
+                        Err(err) => (omni_error_json(&err), false, None),
                     }
                 }
-                Err(err) => (omni_error_json(&err), false),
+                Err(err) => maybe_escalate_omni_sandbox_error(
+                    engine,
+                    (tool_name, path, &origin_device),
+                    args,
+                    OperationCategory::ReadWorkspace,
+                    (is_read_only, bypass_sandbox),
+                    &err,
+                ),
             }
         }
         TOOL_MEMORY_SAVE => {
@@ -4981,9 +5378,10 @@ pub(crate) fn try_execute_omni_tool(
                     (
                         to_string(&payload).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
                         false,
+                        None,
                     )
                 }
-                Err(err) => (omni_error_json(&err), false),
+                Err(err) => (omni_error_json(&err), false, None),
             }
         }
         TOOL_MEMORY_SEARCH => {
@@ -5007,6 +5405,7 @@ pub(crate) fn try_execute_omni_tool(
             (
                 to_string(&payload).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
                 false,
+                None,
             )
         }
         TOOL_MEMORY_DELETE => {
@@ -5023,9 +5422,10 @@ pub(crate) fn try_execute_omni_tool(
                     (
                         to_string(&payload).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
                         false,
+                        None,
                     )
                 }
-                Err(err) => (omni_error_json(&err), false),
+                Err(err) => (omni_error_json(&err), false, None),
             }
         }
         TOOL_CLIPBOARD_READ => match clipboard_read() {
@@ -5037,9 +5437,10 @@ pub(crate) fn try_execute_omni_tool(
                 (
                     to_string(&payload).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
                     false,
+                    None,
                 )
             }
-            Err(err) => (omni_error_json(&err), false),
+            Err(err) => (omni_error_json(&err), false, None),
         },
         TOOL_CLIPBOARD_WRITE => {
             let text: &str = args
@@ -5052,9 +5453,10 @@ pub(crate) fn try_execute_omni_tool(
                     (
                         to_string(&payload).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
                         false,
+                        None,
                     )
                 }
-                Err(err) => (omni_error_json(&err), false),
+                Err(err) => (omni_error_json(&err), false, None),
             }
         }
         TOOL_SEND_NOTIFICATION => {
@@ -5089,9 +5491,10 @@ pub(crate) fn try_execute_omni_tool(
                     (
                         to_string(&payload).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
                         false,
+                        None,
                     )
                 }
-                Err(err) => (omni_error_json(&err), false),
+                Err(err) => (omni_error_json(&err), false, None),
             }
         }
         TOOL_GLOB_FILES => {
@@ -5105,28 +5508,58 @@ pub(crate) fn try_execute_omni_tool(
                 .and_then(|v: &Value| v.as_u64())
                 .map(|n: u64| n as usize)
                 .unwrap_or(DEFAULT_GLOB_MAX_RESULTS);
-            match execute_glob_files_detailed(&ws_root, pattern, subdir, max_results) {
-                Ok((files, scan_truncated, scope_warning)) => {
-                    let count: usize = files.len();
-                    let truncated: bool =
-                        scan_truncated || count >= max_results.clamp(1, MAX_GLOB_RESULTS);
-                    let arr: Vec<Value> = files.into_iter().map(Value::String).collect();
-                    let mut fields: Vec<(&str, Value)> = vec![
-                        (OMNI_KEY_OK, Value::Bool(true)),
-                        (OMNI_KEY_COUNT, Value::from(count as u64)),
-                        (OMNI_KEY_TRUNCATED, Value::Bool(truncated)),
-                        (OMNI_KEY_FILES, Value::Array(arr)),
-                    ];
-                    if let Some(warning) = scope_warning {
-                        fields.push((OMNI_KEY_SCOPE_WARNING, Value::String(warning)));
+            let effective_glob_root: Result<(PathBuf, Option<&str>), String> =
+                match subdir.map(str::trim).filter(|s: &&str| !s.is_empty()) {
+                    Some(sub) => {
+                        match resolve_sandboxed_path(
+                            &sandbox,
+                            &ws_root,
+                            sub,
+                            SandboxAccessKind::Read,
+                            false,
+                        ) {
+                            Ok(resolved_sub) => Ok((resolved_sub, None)),
+                            Err(err) => Err(err),
+                        }
                     }
-                    let payload: Value = omni_json_obj(fields);
-                    (
-                        to_string(&payload).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
-                        false,
-                    )
+                    None => Ok((ws_root.clone(), None)),
+                };
+            match effective_glob_root {
+                Err(err) => maybe_escalate_omni_sandbox_error(
+                    engine,
+                    (tool_name, subdir.unwrap_or(pattern), &origin_device),
+                    args,
+                    OperationCategory::ListDirectory,
+                    (is_read_only, bypass_sandbox),
+                    &err,
+                ),
+                Ok((scan_base, opt_sub)) => {
+                    match execute_glob_files_detailed(&scan_base, pattern, opt_sub, max_results) {
+                        Ok((files, scan_truncated, scope_warning)) => {
+                            let count: usize = files.len();
+                            let truncated: bool =
+                                scan_truncated || count >= max_results.clamp(1, MAX_GLOB_RESULTS);
+                            let arr: Vec<Value> = files.into_iter().map(Value::String).collect();
+                            let mut fields: Vec<(&str, Value)> = vec![
+                                (OMNI_KEY_OK, Value::Bool(true)),
+                                (OMNI_KEY_COUNT, Value::from(count as u64)),
+                                (OMNI_KEY_TRUNCATED, Value::Bool(truncated)),
+                                (OMNI_KEY_FILES, Value::Array(arr)),
+                            ];
+                            if let Some(warning) = scope_warning {
+                                fields.push((OMNI_KEY_SCOPE_WARNING, Value::String(warning)));
+                            }
+                            let payload: Value = omni_json_obj(fields);
+                            (
+                                to_string(&payload)
+                                    .unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
+                                false,
+                                None,
+                            )
+                        }
+                        Err(err) => (omni_error_json(&err), false, None),
+                    }
                 }
-                Err(err) => (omni_error_json(&err), false),
             }
         }
         TOOL_HTTP_REQUEST_CALL => {
@@ -5150,17 +5583,36 @@ pub(crate) fn try_execute_omni_tool(
                 }
             }
             let body: Option<&Value> = args.get(OMNI_KEY_BODY);
-            let perm_mode: PermissionMode = engine.device_info().get_permission_mode();
-            if let Err(err) = check_omni_network_egress(&sandbox, TOOL_HTTP_REQUEST_CALL, url) {
-                (omni_error_json(&err), false)
-            } else {
-                match execute_http_request_call(method, url, &hdrs, body, perm_mode) {
+            match check_omni_network_egress_with_rule(&sandbox, TOOL_HTTP_REQUEST_CALL, url) {
+                Err((rule, err)) => {
+                    if !is_read_only && !bypass_sandbox && is_escalatable_sandbox_rule(rule) {
+                        let args_json: String =
+                            to_string(args).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string());
+                        let reason: String = format!("Sandbox boundary ({rule}): {err}");
+                        let apr_id: String = engine.queue_deferred_approval(
+                            OperationCategory::NetworkPeer,
+                            url,
+                            reason.clone(),
+                            &origin_device,
+                            DeferredOperation::OmniTool {
+                                tool_name: tool_name.to_string(),
+                                args_json,
+                                bypass_sandbox: true,
+                            },
+                        );
+                        build_omni_approval_outcome(tool_name, apr_id, url.to_string(), reason)
+                    } else {
+                        (omni_error_json(&err), false, None)
+                    }
+                }
+                Ok(()) => match execute_http_request_call(method, url, &hdrs, body, perm_mode) {
                     Ok(payload) => (
                         to_string(&payload).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
                         false,
+                        None,
                     ),
-                    Err(err) => (omni_error_json(&err), false),
-                }
+                    Err(err) => (omni_error_json(&err), false, None),
+                },
             }
         }
         TOOL_SPEAK_TEXT => {
@@ -5176,13 +5628,14 @@ pub(crate) fn try_execute_omni_tool(
                 Ok(payload) => (
                     to_string(&payload).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
                     false,
+                    None,
                 ),
-                Err(err) => (omni_error_json(&err), false),
+                Err(err) => (omni_error_json(&err), false, None),
             }
         }
         TOOL_MULTI_EDIT_FILE => {
             if is_read_only {
-                (omni_read_only_denied_json(), false)
+                (omni_read_only_denied_json(), false, None)
             } else {
                 let path: &str = args
                     .get(OMNI_KEY_PATH)
@@ -5193,29 +5646,78 @@ pub(crate) fn try_execute_omni_tool(
                     .and_then(|v: &Value| v.as_array())
                     .map(Vec::as_slice)
                     .unwrap_or(&[]);
-                match execute_multi_edit_file_with_sandbox(&sandbox, &ws_root, path, edits) {
-                    Ok(payload) => (
-                        to_string(&payload).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
-                        true,
-                    ),
-                    Err(err) => (omni_error_json(&err), false),
+                if let Some(gated) = gate_mutating_omni_tool(
+                    engine,
+                    &sandbox,
+                    &ws_root,
+                    (tool_name, path, &origin_device),
+                    args,
+                    &[(path, SandboxAccessKind::Write)],
+                    skip_permission_prompt,
+                ) {
+                    gated
+                } else {
+                    match execute_multi_edit_file_with_sandbox(&sandbox, &ws_root, path, edits) {
+                        Ok(payload) => (
+                            to_string(&payload).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
+                            true,
+                            None,
+                        ),
+                        Err(err) => maybe_escalate_omni_sandbox_error(
+                            engine,
+                            (tool_name, path, &origin_device),
+                            args,
+                            OperationCategory::EditFile,
+                            (is_read_only, bypass_sandbox),
+                            &err,
+                        ),
+                    }
                 }
             }
         }
         TOOL_APPLY_PATCH => {
             if is_read_only {
-                (omni_read_only_denied_json(), false)
+                (omni_read_only_denied_json(), false, None)
             } else {
                 let patch: &str = args
                     .get(OMNI_KEY_PATCH)
                     .and_then(|v: &Value| v.as_str())
                     .unwrap_or("");
-                match execute_apply_patch_with_sandbox(&sandbox, &ws_root, patch) {
-                    Ok(payload) => (
-                        to_string(&payload).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
-                        true,
-                    ),
-                    Err(err) => (omni_error_json(&err), false),
+                let parsed_ops: Vec<PatchFileOp> = parse_patch_operations(patch);
+                let target_summary: String = parsed_ops
+                    .first()
+                    .map(|op: &PatchFileOp| op.rel_path.clone())
+                    .unwrap_or_else(|| TOOL_APPLY_PATCH.to_string());
+                let probe_refs: Vec<(&str, SandboxAccessKind)> = parsed_ops
+                    .iter()
+                    .map(|op: &PatchFileOp| (op.rel_path.as_str(), SandboxAccessKind::Write))
+                    .collect();
+                if let Some(gated) = gate_mutating_omni_tool(
+                    engine,
+                    &sandbox,
+                    &ws_root,
+                    (tool_name, &target_summary, &origin_device),
+                    args,
+                    &probe_refs,
+                    skip_permission_prompt,
+                ) {
+                    gated
+                } else {
+                    match execute_apply_patch_with_sandbox(&sandbox, &ws_root, patch) {
+                        Ok(payload) => (
+                            to_string(&payload).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
+                            true,
+                            None,
+                        ),
+                        Err(err) => maybe_escalate_omni_sandbox_error(
+                            engine,
+                            (tool_name, &target_summary, &origin_device),
+                            args,
+                            OperationCategory::EditFile,
+                            (is_read_only, bypass_sandbox),
+                            &err,
+                        ),
+                    }
                 }
             }
         }
@@ -5226,11 +5728,51 @@ pub(crate) fn try_execute_omni_tool(
                 .map(Vec::as_slice)
                 .unwrap_or(&[]);
             match execute_batch_read_files_with_sandbox(&sandbox, &ws_root, files) {
-                Ok(payload) => (
-                    to_string(&payload).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
-                    false,
-                ),
-                Err(err) => (omni_error_json(&err), false),
+                Ok(payload) => {
+                    let escalated_entry: Option<(String, String)> =
+                        if !is_read_only && !bypass_sandbox {
+                            payload
+                                .get(OMNI_KEY_FILES)
+                                .and_then(|v: &Value| v.as_array())
+                                .and_then(|arr: &Vec<Value>| {
+                                    arr.iter().find_map(|item: &Value| {
+                                        let err_str: &str = item
+                                            .get(OMNI_KEY_ERROR)
+                                            .and_then(|e: &Value| e.as_str())?;
+                                        let rule: &str = extract_sandbox_denied_rule(err_str)?;
+                                        if is_escalatable_sandbox_rule(rule) {
+                                            let p: String = item
+                                                .get(OMNI_KEY_PATH)
+                                                .and_then(|pv: &Value| pv.as_str())
+                                                .unwrap_or(TOOL_BATCH_READ_FILES)
+                                                .to_string();
+                                            Some((p, err_str.to_string()))
+                                        } else {
+                                            None
+                                        }
+                                    })
+                                })
+                        } else {
+                            None
+                        };
+                    if let Some((path_str, err_str)) = escalated_entry {
+                        maybe_escalate_omni_sandbox_error(
+                            engine,
+                            (tool_name, &path_str, &origin_device),
+                            args,
+                            OperationCategory::ReadWorkspace,
+                            (is_read_only, bypass_sandbox),
+                            &err_str,
+                        )
+                    } else {
+                        (
+                            to_string(&payload).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
+                            false,
+                            None,
+                        )
+                    }
+                }
+                Err(err) => (omni_error_json(&err), false, None),
             }
         }
         TOOL_FILE_OUTLINE => {
@@ -5247,8 +5789,16 @@ pub(crate) fn try_execute_omni_tool(
                 Ok(payload) => (
                     to_string(&payload).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
                     false,
+                    None,
                 ),
-                Err(err) => (omni_error_json(&err), false),
+                Err(err) => maybe_escalate_omni_sandbox_error(
+                    engine,
+                    (tool_name, path, &origin_device),
+                    args,
+                    OperationCategory::ReadWorkspace,
+                    (is_read_only, bypass_sandbox),
+                    &err,
+                ),
             }
         }
         TOOL_FILE_STAT => {
@@ -5260,36 +5810,65 @@ pub(crate) fn try_execute_omni_tool(
                 Ok(payload) => (
                     to_string(&payload).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
                     false,
+                    None,
                 ),
-                Err(err) => (omni_error_json(&err), false),
+                Err(err) => maybe_escalate_omni_sandbox_error(
+                    engine,
+                    (tool_name, path, &origin_device),
+                    args,
+                    OperationCategory::ReadWorkspace,
+                    (is_read_only, bypass_sandbox),
+                    &err,
+                ),
             }
         }
         TOOL_CREATE_DIRECTORY => {
             if is_read_only {
-                (omni_read_only_denied_json(), false)
+                (omni_read_only_denied_json(), false, None)
             } else {
                 let path: &str = args
                     .get(OMNI_KEY_PATH)
                     .and_then(|v: &Value| v.as_str())
                     .unwrap_or("");
-                match execute_create_directory_with_sandbox(&sandbox, &ws_root, path) {
-                    Ok(created) => {
-                        let payload: Value = omni_json_obj(vec![
-                            (OMNI_KEY_OK, Value::Bool(true)),
-                            (OMNI_KEY_CREATED, Value::String(created)),
-                        ]);
-                        (
-                            to_string(&payload).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
-                            true,
-                        )
+                if let Some(gated) = gate_mutating_omni_tool(
+                    engine,
+                    &sandbox,
+                    &ws_root,
+                    (tool_name, path, &origin_device),
+                    args,
+                    &[(path, SandboxAccessKind::Write)],
+                    skip_permission_prompt,
+                ) {
+                    gated
+                } else {
+                    match execute_create_directory_with_sandbox(&sandbox, &ws_root, path) {
+                        Ok(created) => {
+                            let payload: Value = omni_json_obj(vec![
+                                (OMNI_KEY_OK, Value::Bool(true)),
+                                (OMNI_KEY_CREATED, Value::String(created)),
+                            ]);
+                            (
+                                to_string(&payload)
+                                    .unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
+                                true,
+                                None,
+                            )
+                        }
+                        Err(err) => maybe_escalate_omni_sandbox_error(
+                            engine,
+                            (tool_name, path, &origin_device),
+                            args,
+                            OperationCategory::EditFile,
+                            (is_read_only, bypass_sandbox),
+                            &err,
+                        ),
                     }
-                    Err(err) => (omni_error_json(&err), false),
                 }
             }
         }
         TOOL_COPY_FILE => {
             if is_read_only {
-                (omni_read_only_denied_json(), false)
+                (omni_read_only_denied_json(), false, None)
             } else {
                 let from: &str = args
                     .get(OMNI_KEY_FROM)
@@ -5303,26 +5882,51 @@ pub(crate) fn try_execute_omni_tool(
                     .get(OMNI_KEY_OVERWRITE)
                     .and_then(|v: &Value| v.as_bool())
                     .unwrap_or(false);
-                match execute_copy_file_with_sandbox(&sandbox, &ws_root, from, to, overwrite) {
-                    Ok(copied) => {
-                        let payload: Value = omni_json_obj(vec![
-                            (OMNI_KEY_OK, Value::Bool(true)),
+                let target_desc: String = format!("{from} -> {to}");
+                if let Some(gated) = gate_mutating_omni_tool(
+                    engine,
+                    &sandbox,
+                    &ws_root,
+                    (tool_name, &target_desc, &origin_device),
+                    args,
+                    &[
+                        (from, SandboxAccessKind::Read),
+                        (to, SandboxAccessKind::Write),
+                    ],
+                    skip_permission_prompt,
+                ) {
+                    gated
+                } else {
+                    match execute_copy_file_with_sandbox(&sandbox, &ws_root, from, to, overwrite) {
+                        Ok(copied) => {
+                            let payload: Value = omni_json_obj(vec![
+                                (OMNI_KEY_OK, Value::Bool(true)),
+                                (
+                                    OMNI_KEY_FROM,
+                                    Value::String(from.trim().trim_start_matches("./").to_string()),
+                                ),
+                                (
+                                    OMNI_KEY_TO,
+                                    Value::String(to.trim().trim_start_matches("./").to_string()),
+                                ),
+                                (OMNI_KEY_COPIED_BYTES, Value::from(copied)),
+                            ]);
                             (
-                                OMNI_KEY_FROM,
-                                Value::String(from.trim().trim_start_matches("./").to_string()),
-                            ),
-                            (
-                                OMNI_KEY_TO,
-                                Value::String(to.trim().trim_start_matches("./").to_string()),
-                            ),
-                            (OMNI_KEY_COPIED_BYTES, Value::from(copied)),
-                        ]);
-                        (
-                            to_string(&payload).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
-                            true,
-                        )
+                                to_string(&payload)
+                                    .unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
+                                true,
+                                None,
+                            )
+                        }
+                        Err(err) => maybe_escalate_omni_sandbox_error(
+                            engine,
+                            (tool_name, &target_desc, &origin_device),
+                            args,
+                            OperationCategory::EditFile,
+                            (is_read_only, bypass_sandbox),
+                            &err,
+                        ),
                     }
-                    Err(err) => (omni_error_json(&err), false),
                 }
             }
         }
@@ -5337,9 +5941,17 @@ pub(crate) fn try_execute_omni_tool(
                 (
                     to_string(&payload).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
                     false,
+                    None,
                 )
             }
-            Err(err) => (omni_error_json(&err), false),
+            Err(err) => maybe_escalate_omni_sandbox_error(
+                engine,
+                (tool_name, TOOL_GIT_BRANCH, &origin_device),
+                args,
+                OperationCategory::GitRead,
+                (is_read_only, bypass_sandbox),
+                &err,
+            ),
         },
         TOOL_GIT_SHOW => {
             let rev: &str = args
@@ -5362,9 +5974,17 @@ pub(crate) fn try_execute_omni_tool(
                     (
                         to_string(&payload).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
                         false,
+                        None,
                     )
                 }
-                Err(err) => (omni_error_json(&err), false),
+                Err(err) => maybe_escalate_omni_sandbox_error(
+                    engine,
+                    (tool_name, effective_rev, &origin_device),
+                    args,
+                    OperationCategory::GitRead,
+                    (is_read_only, bypass_sandbox),
+                    &err,
+                ),
             }
         }
         TOOL_ASK_USER_QUESTION => {
@@ -5385,11 +6005,34 @@ pub(crate) fn try_execute_omni_tool(
                 Ok(payload) => (
                     to_string(&payload).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
                     false,
+                    None,
                 ),
-                Err(err) => (omni_error_json(&err), false),
+                Err(err) => (omni_error_json(&err), false, None),
             }
         }
         _ => return None,
     };
     Some(outcome)
+}
+
+/// Dispatches any built-in omni-agent tool against `engine` and `memory_store`, returning `None` for non-omni tools and escalating sandbox denials or `AskAlways` mutating file operations to interactive user approval.
+///
+/// # Arguments
+///
+/// - `&AgentRuntimeEngine` - Active runtime engine supplying workspace root and permission posture.
+/// - `&OmniMemoryStore` - Persistent cross-session memory store.
+/// - `&str` - Invoked LLM tool name.
+/// - `&Value` - Parsed JSON arguments object.
+///
+/// # Returns
+///
+/// - `Option<(String, bool, Option<LlmPendingApproval>)>` - `Some((serialized_json_output, workspace_mutated, optional_pending_approval))` when `tool_name` is an omni tool, or `None`.
+#[must_use]
+pub(crate) fn try_execute_omni_tool(
+    engine: &AgentRuntimeEngine,
+    memory_store: &OmniMemoryStore,
+    tool_name: &str,
+    args: &Value,
+) -> Option<(String, bool, Option<LlmPendingApproval>)> {
+    execute_omni_tool_internal(engine, memory_store, tool_name, args, false, false)
 }

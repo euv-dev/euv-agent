@@ -20,3 +20,5 @@ pub(crate) const ANALYTICS_UNKNOWN_MODEL: &str = "unknown";
 pub(crate) const ANALYTICS_UNKNOWN_PROVIDER: &str = "custom";
 pub(crate) const ANALYTICS_UNTITLED_THREAD: &str = "Untitled Thread";
 pub(crate) const ANALYTICS_FILTER_ALL: &str = "all";
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const ANALYTICS_VIRTUAL_MEMORY_PREFIX: &str = ":memory:";

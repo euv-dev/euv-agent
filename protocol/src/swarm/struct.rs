@@ -282,7 +282,8 @@ pub struct SubAgentTurnOutcome {
 }
 
 /// Live status and output record tracked for an asynchronously scheduled sub-agent task.
-#[derive(Clone, Data, Debug, Default, Deserialize, Eq, New, PartialEq, Serialize)]
+#[derive(Clone, Data, Debug, Default, Deserialize, New, PartialEq, Serialize)]
+#[serde(default)]
 pub struct AsyncSubAgentTaskRecord {
     /// Unique monotonic task identifier (for example `"task-1"`).
     pub(crate) task_id: String,
@@ -295,7 +296,7 @@ pub struct AsyncSubAgentTaskRecord {
     /// Current lifecycle state (`Queued`, `Running`, `Waiting`, `Completed`, `Failed`, `TimedOut`, `Cancelled`).
     #[get(type(copy))]
     pub(crate) state: AsyncSubAgentTaskState,
-    /// Captured final output once the task completes.
+    /// Captured compact handover output once the task completes.
     #[new(skip)]
     pub(crate) output: String,
     /// Captured error diagnostic when the task fails or is cancelled.
@@ -324,10 +325,49 @@ pub struct AsyncSubAgentTaskRecord {
     #[serde(default)]
     #[get(skip)]
     pub(crate) child_thread_id: Option<String>,
+    /// Full untruncated assistant Markdown produced by the child sub-agent for its dedicated sub-session.
+    #[new(skip)]
+    #[serde(default)]
+    pub(crate) full_output_markdown: String,
+    /// Chronological tool, MCP, client-control, and skill call records executed during this task.
+    #[new(skip)]
+    #[serde(default)]
+    pub(crate) call_records: Vec<AgentCallRecord>,
+    /// Accumulated model thinking or reasoning trace emitted during this task.
+    #[new(skip)]
+    #[serde(default)]
+    pub(crate) reasoning_content: String,
+    /// Live declarative dynamic UI blocks mounted during this task.
+    #[new(skip)]
+    #[serde(default)]
+    pub(crate) dynamic_blocks: Vec<DynamicUiBlock>,
+    /// Pending permission approvals raised during this task requiring parent HITL resolution.
+    #[new(skip)]
+    #[serde(default)]
+    pub(crate) pending_approvals: Vec<LlmPendingApproval>,
+    /// Active model identifier that executed this task.
+    #[new(skip)]
+    #[serde(default)]
+    pub(crate) model_id: String,
+    /// Prompt tokens consumed during this task.
+    #[new(skip)]
+    #[get(type(copy))]
+    #[serde(default)]
+    pub(crate) prompt_tokens: u32,
+    /// Completion tokens generated during this task.
+    #[new(skip)]
+    #[get(type(copy))]
+    #[serde(default)]
+    pub(crate) completion_tokens: u32,
+    /// Prompt tokens served from provider prompt/KV cache during this task.
+    #[new(skip)]
+    #[get(type(copy))]
+    #[serde(default)]
+    pub(crate) cache_read_tokens: u32,
 }
 
 /// Aggregated outcome returned when waiting on one or more asynchronous sub-agent tasks.
-#[derive(Clone, Data, Debug, Default, Deserialize, Eq, New, PartialEq, Serialize)]
+#[derive(Clone, Data, Debug, Default, Deserialize, New, PartialEq, Serialize)]
 pub struct AsyncSubAgentWaitResult {
     /// Target task records that reached a terminal state before returning.
     pub(crate) completed: Vec<AsyncSubAgentTaskRecord>,

@@ -2959,44 +2959,52 @@ fn wave8_chat_collapsed_code_empty_bubble_hidden_order_pretty_json_and_thinking(
             );
             state.toggle_call_record_expanded("w8-persisted-call-1");
             let _: usize = settle_motion_frames(&mut app, 15);
-            let (json_headers_count, has_pretty_in_key, has_pretty_out_key): (usize, bool, bool) =
-                app.get_scene().with_read(
-                    |tree: &SceneTree| -> (usize, bool, bool) {
-                        let mut json_hdrs: usize = 0;
-                        let mut has_in: bool = false;
-                        let mut has_out: bool = false;
-                        for (idx, node) in tree.get_nodes().iter().enumerate() {
-                            if !node.get_alive() {
-                                continue;
+            let (has_formatted_ctrl, has_raw_ctrl, has_pretty_in_key, has_pretty_out_key): (
+                bool,
+                bool,
+                bool,
+                bool,
+            ) = app.get_scene().with_read(
+                |tree: &SceneTree| -> (bool, bool, bool, bool) {
+                    let mut has_fmt: bool = false;
+                    let mut has_raw: bool = false;
+                    let mut has_in: bool = false;
+                    let mut has_out: bool = false;
+                    for (idx, node) in tree.get_nodes().iter().enumerate() {
+                        if !node.get_alive() {
+                            continue;
+                        }
+                        let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                        if node_is_hidden_by_display_none(tree, nid) {
+                            continue;
+                        }
+                        if let NodeKind::Text(t) = node.get_kind() {
+                            let s: &str = t.trim();
+                            if s == "Formatted" {
+                                has_fmt = true;
                             }
-                            let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
-                            if node_is_hidden_by_display_none(tree, nid) {
-                                continue;
+                            if s == "Raw" {
+                                has_raw = true;
                             }
-                            if let NodeKind::Text(t) = node.get_kind() {
-                                let s: &str = t.trim();
-                                if s == "JSON" {
-                                    json_hdrs = json_hdrs.saturating_add(1);
-                                }
-                                if s.contains("src/wave8_demo.rs") {
-                                    has_in = true;
-                                }
-                                if s.contains("written_bytes") {
-                                    has_out = true;
-                                }
+                            if s.contains("src/wave8_demo.rs") {
+                                has_in = true;
+                            }
+                            if s.contains("written_bytes") {
+                                has_out = true;
                             }
                         }
-                        (json_hdrs, has_in, has_out)
-                    },
-                    (0, false, false),
-                );
+                    }
+                    (has_fmt, has_raw, has_in, has_out)
+                },
+                (false, false, false, false),
+            );
             assert!(
-                json_headers_count >= 2,
-                "expanded tool call Input & Output must both render via EuvCodeBlock JSON, found {json_headers_count}"
+                has_formatted_ctrl && has_raw_ctrl,
+                "expanded tool call inspector must expose Formatted/Raw controls"
             );
             assert!(
                 has_pretty_in_key && has_pretty_out_key,
-                "expanded tool call EuvCodeBlock must display formatted JSON input and output"
+                "expanded tool call inspector must display structured JSON input and output"
             );
             let persisted_rep: UiAnomalyReport =
                 UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());

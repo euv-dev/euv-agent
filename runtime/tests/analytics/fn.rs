@@ -287,3 +287,34 @@ fn round9_efficiency_telemetry_cost_tau_and_ratio_of_totals() {
     assert_eq!(snap.get_total_followup_user_tokens(), 45);
     assert_eq!(snap.get_total_thread_switches(), 3);
 }
+
+#[test]
+fn analytics_store_in_memory_sentinel_path_creates_no_files_on_disk() {
+    let dir: PathBuf = make_temp_dir("analytics-memory-sentinel");
+    let mem_dir: PathBuf = dir.join(":memory:");
+    let mem_file: PathBuf = mem_dir.join(ANALYTICS_FILE_NAME);
+    let store: AnalyticsStore = AnalyticsStore::open(mem_file.clone());
+    let mut ev: SessionUsageEvent = SessionUsageEvent::default();
+    let _: &mut SessionUsageEvent = ev
+        .set_timestamp_epoch_secs(1_760_000_000)
+        .set_thread_id("mem-t-1".to_string())
+        .set_model_id("gpt-5".to_string())
+        .set_prompt_tokens(100)
+        .set_completion_tokens(50)
+        .set_total_tokens(150)
+        .set_success(true);
+    store.record_event(ev).unwrap();
+    assert_eq!(store.event_count(), 1);
+    assert!(!mem_dir.exists());
+    assert!(!mem_file.exists());
+    store.clear().unwrap();
+    assert_eq!(store.event_count(), 0);
+    assert!(!mem_dir.exists());
+    let bare_store: AnalyticsStore = AnalyticsStore::open(PathBuf::from(":memory:"));
+    bare_store
+        .record_event(SessionUsageEvent::default())
+        .unwrap();
+    assert_eq!(bare_store.event_count(), 1);
+    assert!(!Path::new(":memory:").exists());
+    let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
+}

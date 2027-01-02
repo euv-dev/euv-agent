@@ -324,8 +324,30 @@ pub(crate) fn read_http_request(stream: &mut TcpStream) -> Result<ParsedHttpRequ
 /// - `&[u8]` - UTF-8 JSON body bytes.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn write_http_response(stream: &mut TcpStream, status: &str, body: &[u8]) {
+    write_http_response_with_etag(stream, status, None, body);
+}
+
+/// Writes an HTTP/1.1 response with optional `ETag` and CORS headers onto `stream`.
+///
+/// # Arguments
+///
+/// - `&mut TcpStream` - Connected peer TCP stream.
+/// - `&str` - HTTP status line suffix (for example `"200 OK"` or `"304 Not Modified"`).
+/// - `Option<&str>` - Optional formatted `ETag` header value.
+/// - `&[u8]` - UTF-8 JSON body bytes (empty for `204` or `304`).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn write_http_response_with_etag(
+    stream: &mut TcpStream,
+    status: &str,
+    etag: Option<&str>,
+    body: &[u8],
+) {
+    let etag_line: String = match etag {
+        Some(tag) => format!("{HEADER_BRIDGE_ETAG}: {tag}\r\n"),
+        None => String::new(),
+    };
     let header: String = format!(
-        "HTTP/1.1 {status}\r\n{HEADER_BRIDGE_CONTENT_TYPE}: {BRIDGE_MIME_JSON}\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: {HEADER_BRIDGE_CONTENT_TYPE}, {HEADER_BRIDGE_AUTHORIZATION}, {RPC_TOKEN_HEADER}\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {status}\r\n{HEADER_BRIDGE_CONTENT_TYPE}: {BRIDGE_MIME_JSON}\r\nContent-Length: {}\r\n{etag_line}Access-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: {HEADER_BRIDGE_CONTENT_TYPE}, {HEADER_BRIDGE_AUTHORIZATION}, {RPC_TOKEN_HEADER}, {HEADER_BRIDGE_IF_NONE_MATCH}\r\nAccess-Control-Expose-Headers: {HEADER_BRIDGE_ETAG}\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nConnection: close\r\n\r\n",
         body.len()
     );
     let _: Result<(), io::Error> = stream.write_all(header.as_bytes());
@@ -333,6 +355,40 @@ pub(crate) fn write_http_response(stream: &mut TcpStream, status: &str, body: &[
         let _: Result<(), io::Error> = stream.write_all(body);
     }
     let _: Result<(), io::Error> = stream.flush();
+}
+
+/// Parses a client-supplied remote model catalog version from `?since_version=<u64>` or `If-None-Match`.
+///
+/// # Arguments
+///
+/// - `&str` - Raw URL query string without leading `?`.
+/// - `&BTreeMap<String, String>` - Lowercased HTTP request headers.
+///
+/// # Returns
+///
+/// - `Option<u64>` - Parsed catalog version if supplied by the client.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+fn parse_client_catalog_version(query: &str, headers: &BTreeMap<String, String>) -> Option<u64> {
+    for pair in query.split('&') {
+        if let Some((key, val)) = pair.split_once('=')
+            && key.trim() == PAIR_MODELS_SINCE_VERSION_QUERY_KEY
+            && let Ok(ver) = val.trim().parse::<u64>()
+        {
+            return Some(ver);
+        }
+    }
+    if let Some(raw_etag) = headers.get(HEADER_IF_NONE_MATCH_LOWER) {
+        let trimmed: &str = raw_etag.trim();
+        let without_weak: &str = trimmed
+            .strip_prefix(BRIDGE_ETAG_WEAK_PREFIX)
+            .unwrap_or(trimmed);
+        let unquoted: &str = without_weak.trim().trim_matches('"');
+        if let Ok(ver) = unquoted.parse::<u64>() {
+            return Some(ver);
+        }
+    }
+    None
 }
 
 /// Writes an HTTP/1.1 Server-Sent Events (`text/event-stream`) response header onto `stream`.
@@ -386,7 +442,7 @@ fn write_unauthorized_response(stream: &mut TcpStream) {
     write_http_response(stream, HTTP_STATUS_UNAUTHORIZED, &payload);
 }
 
-/// Handles `POST /api/v1/pair/claim` returning authenticated PC identity and workspace metadata.
+/// Handles `POST /api/v1/pair/claim` returning authenticated PC identity, workspace metadata, and sanitized remote model catalog.
 ///
 /// # Arguments
 ///
@@ -403,7 +459,20 @@ fn handle_pair_claim_request(stream: &mut TcpStream, ctx: &BridgeRuntimeContext)
         .filter(|name: &String| !name.is_empty())
         .unwrap_or_else(|| FALLBACK_WORKSPACE_NAME.to_string());
     let model_label: String = read_bridge_lock(&ctx.active_model_label).clone();
-    let resp: RemotePairClaimResponse = RemotePairClaimResponse::new(
+    let (remote_models, catalog_ver, active_profile_id): (
+        Vec<RemoteModelCatalogEntry>,
+        u64,
+        String,
+    ) = {
+        let guard: RwLockReadGuard<'_, HostModelCatalogState> =
+            read_bridge_lock(&ctx.model_catalog);
+        (
+            guard.entries.clone(),
+            guard.catalog_version,
+            guard.active_profile_id.clone(),
+        )
+    };
+    let mut resp: RemotePairClaimResponse = RemotePairClaimResponse::new(
         device.get_device_id().clone(),
         device.get_display_name().clone(),
         ws_name,
@@ -411,6 +480,83 @@ fn handle_pair_claim_request(stream: &mut TcpStream, ctx: &BridgeRuntimeContext)
         model_label,
         PAIR_PROTOCOL_VERSION_LABEL.to_string(),
     );
+    let _: &mut RemotePairClaimResponse = resp
+        .set_remote_models(remote_models)
+        .set_remote_model_catalog_version(catalog_ver)
+        .set_active_profile_id(active_profile_id);
+    let payload: Vec<u8> = to_vec(&resp).unwrap_or_default();
+    write_http_response(stream, HTTP_STATUS_OK, &payload);
+}
+
+/// Handles authenticated `GET /api/v1/models` returning the sanitized host model catalog or `304 Not Modified`.
+///
+/// # Arguments
+///
+/// - `&mut TcpStream` - Connected peer TCP stream.
+/// - `&str` - Raw URL query string without leading `?`.
+/// - `&BTreeMap<String, String>` - Lowercased HTTP request headers.
+/// - `&BridgeRuntimeContext` - Shared bridge runtime context.
+#[cfg(not(target_arch = "wasm32"))]
+fn handle_remote_models_request(
+    stream: &mut TcpStream,
+    query: &str,
+    headers: &BTreeMap<String, String>,
+    ctx: &BridgeRuntimeContext,
+) {
+    let (catalog_ver, active_profile_id, entries, updated_at_ms): (
+        u64,
+        String,
+        Vec<RemoteModelCatalogEntry>,
+        u64,
+    ) = {
+        let guard: RwLockReadGuard<'_, HostModelCatalogState> =
+            read_bridge_lock(&ctx.model_catalog);
+        (
+            guard.catalog_version,
+            guard.active_profile_id.clone(),
+            guard.entries.clone(),
+            guard.updated_at_ms,
+        )
+    };
+    let etag: String = format!("\"{catalog_ver}\"");
+    if parse_client_catalog_version(query, headers) == Some(catalog_ver) {
+        write_http_response_with_etag(stream, HTTP_STATUS_NOT_MODIFIED, Some(etag.as_str()), &[]);
+        return;
+    }
+    let resp: RemoteModelCatalogResponse =
+        RemoteModelCatalogResponse::new(catalog_ver, active_profile_id, entries, updated_at_ms);
+    let payload: Vec<u8> = to_vec(&resp).unwrap_or_default();
+    write_http_response_with_etag(stream, HTTP_STATUS_OK, Some(etag.as_str()), &payload);
+}
+
+/// Handles authenticated `POST /api/v1/ephemeral-models/revoke` immediately purging and zeroizing the matching ephemeral lease.
+///
+/// # Arguments
+///
+/// - `&mut TcpStream` - Connected peer TCP stream.
+/// - `&[u8]` - Raw JSON request body containing [`RemoteEphemeralRevokeRequest`].
+/// - `&BridgeRuntimeContext` - Shared bridge runtime context.
+#[cfg(not(target_arch = "wasm32"))]
+fn handle_ephemeral_revoke_request(
+    stream: &mut TcpStream,
+    body: &[u8],
+    ctx: &BridgeRuntimeContext,
+) {
+    let decoded: Result<RemoteEphemeralRevokeRequest, Error> = from_slice(body);
+    let req: RemoteEphemeralRevokeRequest = match decoded {
+        Ok(parsed) => parsed,
+        Err(err) => {
+            let err_resp: AgentRpcResponse = AgentRpcResponse::Error {
+                code: RPC_ERR_BAD_REQUEST.to_string(),
+                message: format!("invalid ephemeral revoke JSON: {err}"),
+            };
+            let payload: Vec<u8> = to_vec(&err_resp).unwrap_or_default();
+            write_http_response(stream, HTTP_STATUS_BAD_REQUEST, &payload);
+            return;
+        }
+    };
+    let revoked: bool = ctx.ephemeral_vault.revoke(req.get_lease_id().trim());
+    let resp: RemoteEphemeralRevokeResponse = RemoteEphemeralRevokeResponse::new(revoked);
     let payload: Vec<u8> = to_vec(&resp).unwrap_or_default();
     write_http_response(stream, HTTP_STATUS_OK, &payload);
 }
@@ -469,6 +615,19 @@ fn handle_remote_state_request(stream: &mut TcpStream, ctx: &BridgeRuntimeContex
     let policy: PermissionPolicy = ctx.engine.permission_policy_snapshot();
     let perm_mode: PermissionMode = policy.get_mode();
     let pending_count: usize = policy.get_pending().len();
+    let (remote_models, catalog_ver, active_profile_id): (
+        Vec<RemoteModelCatalogEntry>,
+        u64,
+        String,
+    ) = {
+        let guard: RwLockReadGuard<'_, HostModelCatalogState> =
+            read_bridge_lock(&ctx.model_catalog);
+        (
+            guard.entries.clone(),
+            guard.catalog_version,
+            guard.active_profile_id.clone(),
+        )
+    };
     let mut snap: RemoteHostStateSnapshot = RemoteHostStateSnapshot::default();
     let _: &mut RemoteHostStateSnapshot = snap
         .set_device_id(device.get_device_id().clone())
@@ -478,7 +637,10 @@ fn handle_remote_state_request(stream: &mut TcpStream, ctx: &BridgeRuntimeContex
         .set_active_model_label(model_label)
         .set_permission_mode(perm_mode)
         .set_pending_approval_count(pending_count)
-        .set_protocol_version(PAIR_PROTOCOL_VERSION_LABEL.to_string());
+        .set_protocol_version(PAIR_PROTOCOL_VERSION_LABEL.to_string())
+        .set_remote_models(remote_models)
+        .set_remote_model_catalog_version(catalog_ver)
+        .set_active_profile_id(active_profile_id);
     let payload: Vec<u8> = to_vec(&snap).unwrap_or_default();
     write_http_response(stream, HTTP_STATUS_OK, &payload);
 }
@@ -566,6 +728,7 @@ fn handle_chat_cancel_request(stream: &mut TcpStream, body: &[u8], ctx: &BridgeR
 /// - `&BridgeRuntimeContext` - Shared bridge runtime context.
 #[cfg(not(target_arch = "wasm32"))]
 fn handle_chat_stream_request(stream: &mut TcpStream, body: &[u8], ctx: &BridgeRuntimeContext) {
+    let _: usize = ctx.ephemeral_vault.sweep_expired();
     let decoded: Result<RemoteChatStreamRequest, Error> = from_slice(body);
     let req: RemoteChatStreamRequest = match decoded {
         Ok(parsed) => parsed,
@@ -589,6 +752,96 @@ fn handle_chat_stream_request(stream: &mut TcpStream, body: &[u8], ctx: &BridgeR
         write_http_response(stream, HTTP_STATUS_SERVICE_UNAVAILABLE, &payload);
         return;
     };
+    let (resolved_model, lease_guard, scrub_secrets, active_lease_id): (
+        Option<ResolvedRemoteChatModel>,
+        Option<EphemeralLeaseGuard>,
+        Vec<String>,
+        Option<String>,
+    ) = match req.get_model_selection() {
+        RemoteChatModelSelection::RemoteDefault => (None, None, Vec::new(), None),
+        RemoteChatModelSelection::RemoteProfile { profile_id } => {
+            let found_opt: Option<ModelProviderProfile> = {
+                let guard: RwLockReadGuard<'_, HostModelCatalogState> =
+                    read_bridge_lock(&ctx.model_catalog);
+                guard.profiles_by_id.get(profile_id.as_str()).cloned()
+            };
+            let Some(profile) = found_opt else {
+                let err_resp: AgentRpcResponse = AgentRpcResponse::Error {
+                    code: BRIDGE_ERR_CODE_NOT_FOUND.to_string(),
+                    message: ERR_REMOTE_PROFILE_NOT_FOUND.to_string(),
+                };
+                let payload: Vec<u8> = to_vec(&err_resp).unwrap_or_default();
+                write_http_response(stream, HTTP_STATUS_NOT_FOUND, &payload);
+                return;
+            };
+            let display_label: String = if profile.get_name().trim().is_empty() {
+                profile.get_model_id().clone()
+            } else {
+                profile.get_name().clone()
+            };
+            (
+                Some(ResolvedRemoteChatModel::new(profile, false, display_label)),
+                None,
+                Vec::new(),
+                None,
+            )
+        }
+        RemoteChatModelSelection::EphemeralForwarded { envelope } => {
+            if ctx.auth_token.trim().is_empty() {
+                let err_resp: AgentRpcResponse = AgentRpcResponse::Error {
+                    code: BRIDGE_ERR_CODE_FORBIDDEN.to_string(),
+                    message: ERR_EPHEMERAL_FORWARDING_AUTH_REQUIRED.to_string(),
+                };
+                let payload: Vec<u8> = to_vec(&err_resp).unwrap_or_default();
+                write_http_response(stream, HTTP_STATUS_FORBIDDEN, &payload);
+                return;
+            }
+            let payload: EphemeralModelForwardPayload = match envelope
+                .decrypt_from_remote(ctx.auth_token.as_str(), req.get_thread_id().as_str())
+            {
+                Ok(decrypted) => decrypted,
+                Err(err_msg) => {
+                    let err_resp: AgentRpcResponse = AgentRpcResponse::Error {
+                        code: BRIDGE_ERR_CODE_FORBIDDEN.to_string(),
+                        message: err_msg,
+                    };
+                    let err_bytes: Vec<u8> = to_vec(&err_resp).unwrap_or_default();
+                    write_http_response(stream, HTTP_STATUS_FORBIDDEN, &err_bytes);
+                    return;
+                }
+            };
+            let lease_id: String = envelope.get_lease_id().clone();
+            let ttl_secs: u64 = envelope.get_ttl_secs();
+            ctx.ephemeral_vault
+                .insert(lease_id.clone(), payload, ttl_secs);
+            let guard: EphemeralLeaseGuard = EphemeralLeaseGuard {
+                vault: ctx.ephemeral_vault.clone(),
+                lease_id: lease_id.clone(),
+            };
+            let Some((eph_profile, secrets, display_label)) =
+                ctx.ephemeral_vault.resolve_profile(lease_id.as_str())
+            else {
+                drop(guard);
+                let err_resp: AgentRpcResponse = AgentRpcResponse::Error {
+                    code: BRIDGE_ERR_CODE_FORBIDDEN.to_string(),
+                    message: ERR_EPHEMERAL_AUTH_FAILED.to_string(),
+                };
+                let err_bytes: Vec<u8> = to_vec(&err_resp).unwrap_or_default();
+                write_http_response(stream, HTTP_STATUS_FORBIDDEN, &err_bytes);
+                return;
+            };
+            (
+                Some(ResolvedRemoteChatModel::new(
+                    eph_profile,
+                    true,
+                    display_label,
+                )),
+                Some(guard),
+                secrets,
+                Some(lease_id),
+            )
+        }
+    };
     let thread_id: String = req.get_thread_id().clone();
     let cancel_flag: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
     if !thread_id.is_empty() {
@@ -602,29 +855,50 @@ fn handle_chat_stream_request(stream: &mut TcpStream, body: &[u8], ctx: &BridgeR
     let _: Result<(), io::Error> =
         stream.set_write_timeout(Some(Duration::from_secs(BRIDGE_STREAM_WRITE_TIMEOUT_SECS)));
     if !write_sse_response_headers(stream) {
+        drop(lease_guard);
         cleanup_active_cancel(&ctx.active_cancels, &thread_id, &cancel_flag);
         return;
     }
-    let mut sent_completed: bool = false;
-    let exec_result: Result<Result<LlmAgentTurnResult, String>, Box<dyn Any + Send>> =
-        catch_unwind(AssertUnwindSafe(|| {
-            executor(&req, &cancel_flag, &mut |event: LlmStreamEvent| {
-                if matches!(event, LlmStreamEvent::Completed(_)) {
-                    sent_completed = true;
+    let Ok(mut emit_stream) = stream.try_clone() else {
+        drop(lease_guard);
+        cleanup_active_cancel(&ctx.active_cancels, &thread_id, &cancel_flag);
+        return;
+    };
+    let sent_completed: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+    let sent_completed_cb: Arc<AtomicBool> = sent_completed.clone();
+    let cancel_cb: Arc<AtomicBool> = cancel_flag.clone();
+    let cancel_exec: Arc<AtomicBool> = cancel_flag.clone();
+    let scrubber: SecretScrubber = SecretScrubber {
+        secrets: scrub_secrets,
+    };
+    let emit_vault: EphemeralModelVault = ctx.ephemeral_vault.clone();
+    let emit_cb: Box<dyn FnMut(RemoteStreamEvent) -> bool + Send> =
+        Box::new(move |mut wire: RemoteStreamEvent| -> bool {
+            let is_completed: bool = matches!(wire, RemoteStreamEvent::Completed(_));
+            scrubber.scrub_remote_stream_event(&mut wire);
+            if is_completed {
+                if let Some(ref lid) = active_lease_id {
+                    let _: bool = emit_vault.revoke(lid.as_str());
                 }
-                let wire: RemoteStreamEvent = RemoteStreamEvent::from_llm_event(event);
-                if !write_sse_event_frame(stream, &wire) {
-                    cancel_flag.store(true, Ordering::Release);
-                }
-            })
-        }));
+                sent_completed_cb.store(true, Ordering::Release);
+            }
+            let wrote: bool = write_sse_event_frame(&mut emit_stream, &wire);
+            if !wrote {
+                cancel_cb.store(true, Ordering::Release);
+            }
+            wrote
+        });
+    let exec_result: Result<(), Box<dyn Any + Send>> = catch_unwind(AssertUnwindSafe(move || {
+        executor(req, resolved_model, cancel_exec, emit_cb);
+    }));
+    drop(lease_guard);
     cleanup_active_cancel(&ctx.active_cancels, &thread_id, &cancel_flag);
-    if !sent_completed {
-        let terminal: Result<LlmAgentTurnResult, String> = match exec_result {
-            Ok(outcome) => outcome,
-            Err(_) => Err(ERR_REMOTE_EXECUTOR_PANICKED.to_string()),
+    if !sent_completed.load(Ordering::Acquire) {
+        let err_msg: String = match exec_result {
+            Ok(()) => ERR_REMOTE_STREAM_INCOMPLETE.to_string(),
+            Err(_) => ERR_REMOTE_EXECUTOR_PANICKED.to_string(),
         };
-        let wire: RemoteStreamEvent = RemoteStreamEvent::Completed(Box::new(terminal));
+        let wire: RemoteStreamEvent = RemoteStreamEvent::Completed(Box::new(Err(err_msg)));
         let _: bool = write_sse_event_frame(stream, &wire);
     }
 }
@@ -663,6 +937,7 @@ fn cleanup_active_cancel(
 /// - `&BridgeRuntimeContext` - Shared bridge runtime context.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn handle_bridge_connection(mut stream: TcpStream, ctx: &BridgeRuntimeContext) {
+    let _: usize = ctx.ephemeral_vault.sweep_expired();
     let timeout: Duration = Duration::from_secs(BRIDGE_IO_TIMEOUT_SECS);
     let _: Result<(), io::Error> = stream.set_read_timeout(Some(timeout));
     let _: Result<(), io::Error> = stream.set_write_timeout(Some(timeout));
@@ -670,7 +945,7 @@ pub(crate) fn handle_bridge_connection(mut stream: TcpStream, ctx: &BridgeRuntim
         write_http_response(&mut stream, HTTP_STATUS_BAD_REQUEST, &[]);
         return;
     };
-    let path: &str = raw_path.split('?').next().unwrap_or(raw_path.as_str());
+    let (path, query): (&str, &str) = raw_path.split_once('?').unwrap_or((raw_path.as_str(), ""));
     if method == HTTP_METHOD_OPTIONS {
         write_http_response(&mut stream, HTTP_STATUS_NO_CONTENT, &[]);
         return;
@@ -680,10 +955,9 @@ pub(crate) fn handle_bridge_connection(mut stream: TcpStream, ctx: &BridgeRuntim
         return;
     }
     let is_known_get: bool = method == HTTP_METHOD_GET
-        && matches!(
-            path,
-            PAIR_CONFIG_EXPORT_HTTP_PATH | PAIR_REMOTE_STATE_HTTP_PATH
-        );
+        && (path == PAIR_CONFIG_EXPORT_HTTP_PATH
+            || path == PAIR_REMOTE_STATE_HTTP_PATH
+            || path == PAIR_MODELS_HTTP_PATH);
     let is_known_post: bool = method == HTTP_METHOD_POST
         && matches!(
             path,
@@ -692,6 +966,7 @@ pub(crate) fn handle_bridge_connection(mut stream: TcpStream, ctx: &BridgeRuntim
                 | PAIR_CHAT_STREAM_HTTP_PATH
                 | PAIR_CHAT_CANCEL_HTTP_PATH
                 | PAIR_APPROVALS_RESOLVE_HTTP_PATH
+                | PAIR_EPHEMERAL_REVOKE_HTTP_PATH
         );
     if !is_known_get && !is_known_post {
         write_http_response(&mut stream, HTTP_STATUS_NOT_FOUND, &[]);
@@ -707,9 +982,11 @@ pub(crate) fn handle_bridge_connection(mut stream: TcpStream, ctx: &BridgeRuntim
     match path {
         PAIR_CONFIG_EXPORT_HTTP_PATH => handle_config_export_request(&mut stream, ctx),
         PAIR_REMOTE_STATE_HTTP_PATH => handle_remote_state_request(&mut stream, ctx),
+        PAIR_MODELS_HTTP_PATH => handle_remote_models_request(&mut stream, query, &headers, ctx),
         PAIR_APPROVALS_RESOLVE_HTTP_PATH => {
             handle_approval_resolve_request(&mut stream, &body, ctx)
         }
+        PAIR_EPHEMERAL_REVOKE_HTTP_PATH => handle_ephemeral_revoke_request(&mut stream, &body, ctx),
         PAIR_CLAIM_HTTP_PATH => handle_pair_claim_request(&mut stream, ctx),
         PAIR_CHAT_CANCEL_HTTP_PATH => handle_chat_cancel_request(&mut stream, &body, ctx),
         PAIR_CHAT_STREAM_HTTP_PATH => handle_chat_stream_request(&mut stream, &body, ctx),

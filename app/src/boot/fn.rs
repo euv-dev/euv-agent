@@ -3229,6 +3229,38 @@ fn web_agent_attach_system_listeners(win: &Window, doc: &Document) {
         ));
         on_vv_change.forget();
     }
+    let doc_fs: Document = doc.clone();
+    let win_fs: Window = win.clone();
+    let on_fs_change: Closure<dyn FnMut(JsValue)> = Closure::wrap(Box::new(move |_: JsValue| {
+        let webkit_fs_none: bool = Reflect::get(
+            doc_fs.as_ref(),
+            &JsValue::from_str(WEB_PROP_WEBKIT_FULLSCREEN_ELEMENT),
+        )
+        .ok()
+        .is_none_or(|val: JsValue| val.is_null() || val.is_undefined());
+        if doc_fs.fullscreen_element().is_none() && webkit_fs_none {
+            WEB_AGENT_RUNTIME.with(|slot: &RefCell<Option<(App, AgentClientState)>>| {
+                if let Ok(mut borrow) = slot.try_borrow_mut()
+                    && let Some((app, _)) = borrow.as_mut()
+                {
+                    app.set_immersive_fullscreen(false);
+                }
+            });
+            let _: usize = EuvFullscreenContext::sync_external_exit();
+            web_agent_mark_needs_frame();
+            web_agent_start_raf_pump(&win_fs);
+        }
+    })
+        as Box<dyn FnMut(JsValue)>);
+    drop(doc.add_event_listener_with_callback(
+        WEB_EVENT_FULLSCREEN_CHANGE,
+        on_fs_change.as_ref().unchecked_ref(),
+    ));
+    drop(doc.add_event_listener_with_callback(
+        WEB_EVENT_WEBKIT_FULLSCREEN_CHANGE,
+        on_fs_change.as_ref().unchecked_ref(),
+    ));
+    on_fs_change.forget();
 }
 
 /// Polls asynchronous agent client runtimes and steps one WebAssembly frame with real elapsed `dt_secs`.

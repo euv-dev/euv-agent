@@ -54,8 +54,175 @@ impl AsyncSubAgentScheduler {
             inner: Arc::new(RwLock::new(inner_state)),
             state_notify: Arc::new(Notify::new()),
             work_executor: Arc::new(RwLock::new(None)),
+            live_event_listener: Arc::new(RwLock::new(None)),
             #[cfg(not(target_arch = "wasm32"))]
             concurrency_sem: Arc::new(RwLock::new(Arc::new(Semaphore::new(max_conc)))),
+        }
+    }
+
+    /// Registers a live event listener invoked immediately whenever any async sub-agent emits a streaming event.
+    ///
+    /// # Arguments
+    ///
+    /// - `ListenerFn` - Thread-safe callback receiving `(agent_or_task_id, LlmStreamEvent)`.
+    pub fn set_live_event_listener<ListenerFn>(&self, listener: ListenerFn)
+    where
+        ListenerFn: Fn(&str, LlmStreamEvent) + Send + Sync + 'static,
+    {
+        let boxed: SubAgentLiveEventListener = Arc::new(listener);
+        let Self {
+            live_event_listener,
+            ..
+        } = self;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _: Option<()> = self.run_blocking(async {
+                let mut guard: RwLockWriteGuard<'_, Option<SubAgentLiveEventListener>> =
+                    live_event_listener.write().await;
+                *guard = Some(boxed);
+            });
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            if let Ok(mut guard) = live_event_listener.try_write() {
+                *guard = Some(boxed);
+            }
+        }
+    }
+
+    /// Enqueues a live sub-agent [`LlmStreamEvent`] in the shared FIFO buffer, fires any registered listener outside the lock, and wakes waiters.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Sub-agent task identifier or roster handle routing this event.
+    /// - `LlmStreamEvent` - Live streaming event emitted by the running child sub-agent.
+    pub fn emit_live_event(&self, agent_id: &str, event: LlmStreamEvent) {
+        let Self {
+            inner,
+            state_notify,
+            live_event_listener,
+            ..
+        } = self;
+        let queued_pair: (String, LlmStreamEvent) = (agent_id.to_string(), event.clone());
+        #[cfg(not(target_arch = "wasm32"))]
+        let listener_opt: Option<SubAgentLiveEventListener> = {
+            let _: Option<()> = self.run_blocking(async {
+                let mut guard: RwLockWriteGuard<'_, AsyncSubAgentSchedulerInner> =
+                    inner.write().await;
+                if guard.live_events.len() >= 4_096 {
+                    let _: Option<(String, LlmStreamEvent)> = guard.live_events.pop_front();
+                }
+                guard.live_events.push_back(queued_pair);
+            });
+            self.run_blocking(async {
+                let guard: RwLockReadGuard<'_, Option<SubAgentLiveEventListener>> =
+                    live_event_listener.read().await;
+                guard.clone()
+            })
+            .flatten()
+        };
+        #[cfg(target_arch = "wasm32")]
+        let listener_opt: Option<SubAgentLiveEventListener> = {
+            if let Ok(mut guard) = inner.try_write() {
+                if guard.live_events.len() >= 4_096 {
+                    let _: Option<(String, LlmStreamEvent)> = guard.live_events.pop_front();
+                }
+                guard.live_events.push_back(queued_pair);
+            }
+            live_event_listener.try_read().ok().and_then(
+                |g: RwLockReadGuard<
+                    '_,
+                    Option<Arc<dyn Fn(&str, LlmStreamEvent) + Send + Sync>>,
+                >| g.clone(),
+            )
+        };
+        if let Some(listener) = listener_opt {
+            listener(agent_id, event);
+        }
+        state_notify.notify_waiters();
+    }
+
+    /// Drains all buffered live streaming events emitted by background sub-agents in chronological FIFO order.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<(String, LlmStreamEvent)>` - Ordered `(agent_or_task_id, LlmStreamEvent)` pairs.
+    #[must_use]
+    pub fn drain_live_events(&self) -> Vec<(String, LlmStreamEvent)> {
+        let Self { inner, .. } = self;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.run_blocking(async {
+                let mut guard: RwLockWriteGuard<'_, AsyncSubAgentSchedulerInner> =
+                    inner.write().await;
+                guard.live_events.drain(..).collect()
+            })
+            .unwrap_or_default()
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            inner
+                .try_write()
+                .map(
+                    |mut guard: RwLockWriteGuard<'_, AsyncSubAgentSchedulerInner>| {
+                        guard.live_events.drain(..).collect()
+                    },
+                )
+                .unwrap_or_default()
+        }
+    }
+
+    /// Records a rich [`HandoverReport`] for `task_key` (task ID or roster name), enriching any matching task record immediately and stashing it for atomic merge on finalization.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Task identifier (`task-N`) or normalized sub-agent roster name.
+    /// - `&HandoverReport` - Completed child handover carrying full untruncated output, call records, reasoning, dynamic UI blocks, approvals, and tokens.
+    pub fn record_task_handover(&self, task_key: &str, report: &HandoverReport) {
+        let clean_key: &str = task_key.trim();
+        if clean_key.is_empty() {
+            return;
+        }
+        let Self { inner, .. } = self;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _: Option<()> = self.run_blocking(async {
+                let mut guard: RwLockWriteGuard<'_, AsyncSubAgentSchedulerInner> =
+                    inner.write().await;
+                if let Some(rec) =
+                    guard
+                        .tasks
+                        .iter_mut()
+                        .rev()
+                        .find(|item: &&mut AsyncSubAgentTaskRecord| {
+                            item.get_task_id() == clean_key || item.get_agent_name() == clean_key
+                        })
+                {
+                    apply_handover_to_task_record(rec, report);
+                }
+                let _: Option<HandoverReport> = guard
+                    .pending_handovers
+                    .insert(clean_key.to_string(), report.clone());
+            });
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            if let Ok(mut guard) = inner.try_write() {
+                if let Some(rec) =
+                    guard
+                        .tasks
+                        .iter_mut()
+                        .rev()
+                        .find(|item: &&mut AsyncSubAgentTaskRecord| {
+                            item.get_task_id() == clean_key || item.get_agent_name() == clean_key
+                        })
+                {
+                    apply_handover_to_task_record(rec, report);
+                }
+                let _: Option<HandoverReport> = guard
+                    .pending_handovers
+                    .insert(clean_key.to_string(), report.clone());
+            }
         }
     }
 
@@ -543,8 +710,21 @@ impl AsyncSubAgentScheduler {
         if let Ok(mut guard) = inner.try_write() {
             let seq: u64 = guard.next_task_seq;
             guard.next_task_seq = seq.saturating_add(1);
+            let task_id: String = format!("{ASYNC_TASK_ID_PREFIX}{seq}");
+            let stashed: Option<HandoverReport> =
+                guard.pending_handovers.remove(&task_id).or_else(|| {
+                    guard
+                        .pending_handovers
+                        .remove(record.get_agent_name().as_str())
+                });
+            if let Some(ref rep) = stashed {
+                apply_handover_to_task_record(&mut record, rep);
+            } else if !output.is_empty() {
+                let _: &mut AsyncSubAgentTaskRecord =
+                    record.set_full_output_markdown(output.clone());
+            }
             let _: &mut AsyncSubAgentTaskRecord = record
-                .set_task_id(format!("{ASYNC_TASK_ID_PREFIX}{seq}"))
+                .set_task_id(task_id)
                 .set_output(output)
                 .set_error(error)
                 .set_finished_at(DEFAULT_SCHEDULER_TS.to_string());
@@ -1986,7 +2166,113 @@ impl AsyncSubAgentScheduler {
         )
     }
 
-    /// Builds a bounded [`HandoverReport`] from a completed child [`LlmAgentTurnResult`], preserving `4_000`-token (`800+800` head/tail) truncation and full child-token telemetry.
+    /// Executes a sub-agent scoped to a [`WorkContract`], streaming live child [`LlmStreamEvent`] updates into `on_event` while inheriting parent permission and sandbox posture.
+    ///
+    /// # Arguments
+    ///
+    /// - `&AgentRuntimeEngine` - Parent runtime engine supplying workspace root and device metadata.
+    /// - `&ModelConfigStore` - User-configured custom model provider catalog.
+    /// - `&SubAgentProfile` - Target sub-agent profile.
+    /// - `&WorkContract` - Scoped work order replacing raw parent chat history.
+    /// - `&CoordinationBlackboard` - Shared blackboard enforcing territory leases and verified fact sharing.
+    /// - `SubAgentExecutionControl<'_>` - Optional parent committed prompt snapshot and cooperative cancellation flag.
+    /// - `EventFn` - Live streaming event callback receiving incremental text, reasoning, tool calls, and dynamic UI events.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<HandoverReport, String>` - Handover report carrying compact summary plus full untruncated child session details.
+    pub fn execute_work_contract_with_events<EventFn>(
+        parent_engine: &AgentRuntimeEngine,
+        model_store: &ModelConfigStore,
+        profile: &SubAgentProfile,
+        contract: &WorkContract,
+        blackboard: &CoordinationBlackboard,
+        control: SubAgentExecutionControl<'_>,
+        on_event: EventFn,
+    ) -> Result<HandoverReport, String>
+    where
+        EventFn: FnMut(LlmStreamEvent),
+    {
+        execute_subagent_work_contract_with_events(
+            parent_engine,
+            model_store,
+            profile,
+            contract,
+            blackboard,
+            control,
+            on_event,
+        )
+    }
+
+    /// Executes a sub-agent scoped to a [`WorkContract`], streaming all live child [`LlmStreamEvent`] updates directly into this scheduler's live queue/listener and recording full handover details onto the matching [`AsyncSubAgentTaskRecord`].
+    ///
+    /// # Arguments
+    ///
+    /// - `&AgentRuntimeEngine` - Parent runtime engine supplying workspace root and device metadata.
+    /// - `&ModelConfigStore` - User-configured custom model provider catalog.
+    /// - `&SubAgentProfile` - Target sub-agent profile.
+    /// - `&WorkContract` - Scoped work order replacing raw parent chat history.
+    /// - `&CoordinationBlackboard` - Shared blackboard enforcing territory leases and verified fact sharing.
+    /// - `SubAgentExecutionControl<'_>` - Optional parent committed prompt snapshot and cooperative cancellation flag.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<HandoverReport, String>` - Handover report carrying compact summary plus full untruncated child session details.
+    pub fn execute_work_contract_streaming(
+        &self,
+        parent_engine: &AgentRuntimeEngine,
+        model_store: &ModelConfigStore,
+        profile: &SubAgentProfile,
+        contract: &WorkContract,
+        blackboard: &CoordinationBlackboard,
+        control: SubAgentExecutionControl<'_>,
+    ) -> Result<HandoverReport, String> {
+        let route_key: String = if contract.get_task_id().trim().is_empty() {
+            contract.get_agent_name().clone()
+        } else {
+            contract.get_task_id().clone()
+        };
+        let report: HandoverReport = execute_subagent_work_contract_with_events(
+            parent_engine,
+            model_store,
+            profile,
+            contract,
+            blackboard,
+            control,
+            |ev: LlmStreamEvent| {
+                self.emit_live_event(&route_key, ev);
+            },
+        )?;
+        self.record_task_handover(&route_key, &report);
+        if contract.get_agent_name() != &route_key {
+            self.record_task_handover(contract.get_agent_name(), &report);
+        }
+        Ok(report)
+    }
+
+    /// Resolves a sub-agent [`SandboxEngine`] inheriting parent `PermissionMode` (including `Yolo`) and optional `SandboxEngine` policy.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Path` - Workspace root directory path.
+    /// - `PermissionMode` - Inherited parent permission posture.
+    /// - `Option<&SandboxEngine>` - Optional parent sandbox engine to inherit.
+    /// - `bool` - Whether read-only enforcement is required.
+    ///
+    /// # Returns
+    ///
+    /// - `SandboxEngine` - Effective child sandbox engine.
+    #[must_use]
+    pub fn resolve_sandbox_engine(
+        base_root: &Path,
+        parent_mode: PermissionMode,
+        parent_sandbox: Option<&SandboxEngine>,
+        read_only: bool,
+    ) -> SandboxEngine {
+        resolve_subagent_sandbox_engine(base_root, parent_mode, parent_sandbox, read_only)
+    }
+
+    /// Builds a bounded [`HandoverReport`] from a completed child [`LlmAgentTurnResult`], preserving `4_000`-token (`800+800` head/tail) parent handover truncation while retaining 100% untruncated child Markdown, tool calls, reasoning, dynamic UI blocks, approvals, model identity, and token counters.
     ///
     /// # Arguments
     ///
@@ -1996,7 +2282,7 @@ impl AsyncSubAgentScheduler {
     ///
     /// # Returns
     ///
-    /// - `HandoverReport` - Bounded handover report with full input/cached/output/request/retry/duration telemetry.
+    /// - `HandoverReport` - Handover report with compact parent summary plus full child session details and telemetry.
     #[must_use]
     pub fn build_handover_from_turn_result(
         contract: &WorkContract,
@@ -2009,13 +2295,24 @@ impl AsyncSubAgentScheduler {
             outcome.get_assistant_markdown(),
             transcript_ref,
         );
+        let cache_read_u32: u32 =
+            u32::try_from(outcome.get_cache_read_tokens()).unwrap_or(u32::MAX);
         let _: &mut HandoverReport = report
             .set_input_tokens(u64::from(outcome.get_prompt_tokens()))
             .set_cached_tokens(outcome.get_cache_read_tokens())
             .set_output_tokens(u64::from(outcome.get_completion_tokens()))
             .set_request_count(outcome.get_model_request_count())
             .set_retry_count(outcome.get_retry_count())
-            .set_duration_ms(outcome.get_elapsed_ms());
+            .set_duration_ms(outcome.get_elapsed_ms())
+            .set_full_output_markdown(outcome.get_assistant_markdown().clone())
+            .set_call_records(outcome.get_call_records().clone())
+            .set_reasoning_content(outcome.get_reasoning_content().clone())
+            .set_dynamic_blocks(outcome.get_dynamic_blocks().clone())
+            .set_pending_approvals(outcome.get_pending_approvals().clone())
+            .set_model_id(outcome.get_model_id().clone())
+            .set_prompt_tokens(outcome.get_prompt_tokens())
+            .set_completion_tokens(outcome.get_completion_tokens())
+            .set_cache_read_tokens(cache_read_u32);
         if !outcome.get_pending_approvals().is_empty() {
             let mut risks: Vec<String> = report.get_open_risks().clone();
             for apr in outcome.get_pending_approvals().iter() {
@@ -2300,5 +2597,40 @@ impl SwarmRunner {
         report: &HandoverReport,
     ) -> (usize, Vec<String>) {
         record_handover_findings_to_blackboard(blackboard, report)
+    }
+
+    /// Spawns a Swarm roster member directly from a configured [`SubAgentProfile`] while inheriting `parent_mode` and `parent_sandbox`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut SwarmSession` - Mutable target swarm session.
+    /// - `&SubAgentProfile` - Configured sub-agent profile.
+    /// - `&str` - Assignment brief posted publicly to the board.
+    /// - `&Path` - Coordinator workspace root directory.
+    /// - `&str` - Requesting roster actor (`coordinator` or delegating worker).
+    /// - `&str` - Formatted creation timestamp.
+    /// - `SubAgentSandboxContext<'_>` - Inherited parent permission posture and optional parent sandbox engine.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<SwarmMember, String>` - Newly spawned roster member or validation error.
+    pub fn spawn_member_from_profile_with_sandbox(
+        session: &mut SwarmSession,
+        profile: &SubAgentProfile,
+        brief: &str,
+        base_root: &Path,
+        requested_by: &str,
+        timestamp: &str,
+        sandbox_context: SubAgentSandboxContext<'_>,
+    ) -> Result<SwarmMember, String> {
+        spawn_member_from_profile_with_sandbox(
+            session,
+            profile,
+            brief,
+            base_root,
+            requested_by,
+            timestamp,
+            sandbox_context,
+        )
     }
 }

@@ -1724,7 +1724,11 @@ fn multi_tool_partial_approval_suspended_convo_preserves_every_tool_call_id_clea
     .unwrap();
     srv.join().unwrap();
     assert_eq!(turn.get_tool_calls_executed(), 1);
-    assert_eq!(turn.get_pending_approvals().len(), 2);
+    assert_eq!(turn.get_pending_approvals().len(), 1);
+    assert_eq!(
+        turn.get_pending_approvals()[0].get_tool_call_id(),
+        "c_write"
+    );
     let mut resumed: Vec<LlmChatMessage> = turn.get_suspended_convo().clone();
     assert!(
         resumed

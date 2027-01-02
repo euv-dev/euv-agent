@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "suite": "session_core",
+  "description": "Headless euv-agent-session controller, persistence, turn orchestration, slash routing, sub-agent, and remote peer suites.",
+  "lanes": [
+    {
+      "id": "session-core-lib",
+      "kind": "cargo_lib_test",
+      "package": "euv-agent-session",
+      "filters": ["tests::"],
+      "phase": "parallel",
+      "modes": ["quick", "gate", "ci", "full"],
+      "timeout_sec": 240,
+      "min_tests": 1,
+      "requires_guest_wasm": false
+    }
+  ]
+}

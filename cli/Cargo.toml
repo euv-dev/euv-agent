@@ -1,0 +1,41 @@
+[package]
+name = "euv-agent-cli"
+version.workspace = true
+readme.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = """Cross-platform terminal CLI, interactive REPL, headless JSON automation runner, and remote peer host daemon powered by the shared Euv Agent headless session engine."""
+keywords = ["agent", "cli", "repl", "llm", "swarm"]
+categories = ["command-line-utilities", "development-tools"]
+exclude.workspace = true
+autotests = false
+
+[lib]
+crate-type = ["rlib"]
+
+[[bin]]
+name = "euv-agent-cli"
+path = "src/main.rs"
+
+[dependencies]
+euv-agent-kernel = { workspace = true }
+euv-agent-plugins = { workspace = true }
+euv-agent-runtime = { workspace = true }
+euv-agent-session = { workspace = true }
+euv-agent-protocol = { workspace = true }
+
+serde = { workspace = true }
+tokio = { workspace = true }
+chrono = { workspace = true }
+serde_json = { workspace = true }
+lombok-macros = { workspace = true }
+
+[target.'cfg(not(target_arch="wasm32"))'.dependencies]
+tokio = { workspace = true, features = [
+    "sync",
+    "time",
+    "signal",
+    "rt-multi-thread",
+] }

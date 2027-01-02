@@ -527,17 +527,17 @@ fn chat_output_level_filters_timeline_and_streaming_while_preserving_approval_ga
     assert!(find_visible_text_bounds(&app, "FinalReplyMarkerAlpha").is_some());
     assert!(find_visible_text_bounds(&app, "ApproveCriticalGateDelta").is_some());
     assert!(find_visible_text_bounds(&app, "LiveStreamReplyZeta").is_some());
-    assert!(find_visible_text_bounds(&app, TOOL_RUN_COMMAND).is_some());
+    assert!(find_visible_text_bounds(&app, "$ echo ToolProbeGamma").is_some());
     state.set_chat_output_level(ChatOutputLevel::ToolCalls);
     let _: FrameStats = settle_app_animations(&mut app);
     assert!(find_visible_text_bounds(&app, "LiveThinkingProbeEpsilon").is_none());
-    assert!(find_visible_text_bounds(&app, TOOL_RUN_COMMAND).is_some());
+    assert!(find_visible_text_bounds(&app, "$ echo ToolProbeGamma").is_some());
     assert!(find_visible_text_bounds(&app, "FinalReplyMarkerAlpha").is_some());
     assert!(find_visible_text_bounds(&app, "ApproveCriticalGateDelta").is_some());
     state.set_chat_output_level(ChatOutputLevel::AiOnly);
     let _: FrameStats = settle_app_animations(&mut app);
     assert!(find_visible_text_bounds(&app, "LiveThinkingProbeEpsilon").is_none());
-    assert!(find_visible_text_bounds(&app, TOOL_RUN_COMMAND).is_none());
+    assert!(find_visible_text_bounds(&app, "$ echo ToolProbeGamma").is_none());
     assert!(find_visible_text_bounds(&app, "FinalReplyMarkerAlpha").is_some());
     assert!(find_visible_text_bounds(&app, "LiveStreamReplyZeta").is_some());
     assert!(find_visible_text_bounds(&app, "ApproveCriticalGateDelta").is_some());
@@ -2846,12 +2846,31 @@ fn settings_hot_swap_controls_display_effective_version_rollback_and_restore() {
         t(AppLocale::En, I18N_KEY_SETTINGS_UPDATE_RESTORE_BUILTIN)
     ));
     let mut active_snap: ReleaseUpdateSnapshot = ReleaseUpdateSnapshot::default();
+    let prior_entry: GuestVersionHistoryEntry = GuestVersionHistoryEntry::new(
+        "0.7.0".to_string(),
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_string(),
+        "github".to_string(),
+        "euv-dev/euv-agent".to_string(),
+        1024,
+        1_700_000_000_000,
+        false,
+    );
+    let current_entry: GuestVersionHistoryEntry = GuestVersionHistoryEntry::new(
+        "0.7.1".to_string(),
+        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".to_string(),
+        "github".to_string(),
+        "euv-dev/euv-agent".to_string(),
+        2048,
+        1_700_000_100_000,
+        true,
+    );
     let _: &mut ReleaseUpdateSnapshot = active_snap
         .set_phase(ReleaseUpdatePhase::AppliedWasm)
         .set_current_version("0.7.0".to_string())
         .set_latest_version("0.7.1".to_string())
         .set_full_app_wasm_active(true)
-        .set_sha256_verified(true);
+        .set_sha256_verified(true)
+        .set_version_history(vec![current_entry, prior_entry]);
     let _: bool = state.get_release_update_snapshot().set(active_snap.clone());
     let _: FrameStats = settle_app_animations(&mut app);
     assert!(state.is_guest_hot_swap_active());

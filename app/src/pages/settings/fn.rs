@@ -1050,8 +1050,15 @@ fn build_settings_update_body(
     } else {
         I18nLabels::localize_updater_detail(loc, snap)
     };
-    let summary_text: String = if snap.get_sha256_verified() && phase != ReleaseUpdatePhase::Failed
-    {
+    let show_sha256_ok: bool = snap.get_sha256_verified()
+        && snap.get_error().trim().is_empty()
+        && matches!(
+            phase,
+            ReleaseUpdatePhase::ReadyToInstall
+                | ReleaseUpdatePhase::Installing
+                | ReleaseUpdatePhase::AppliedWasm
+        );
+    let summary_text: String = if show_sha256_ok {
         let verified_lbl: &str = t(loc, I18N_KEY_SETTINGS_UPD_SHA256_OK);
         if localized_summary.is_empty() {
             verified_lbl.to_string()
@@ -1348,6 +1355,142 @@ fn build_settings_update_body(
     let actions_node: NodeId = actions_row.mount();
     let mut detail_nodes: Vec<NodeId> = status_row_nodes;
     detail_nodes.extend(progress_nodes);
+    let version_history: Vec<GuestVersionHistoryEntry> = state.app_wasm_version_history();
+    if !version_history.is_empty() {
+        let geo: ThemeGeometry = tokens.get_geometry();
+        let hist_box_style: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Column)
+            Space::Gap(Length::Number(SPACE_XS))
+            Space::Padding(Edges::all(SPACE_SM))
+            Paint::Background(pal.get_muted())
+            Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
+            Paint::Radius(Length::Number(geo.get_radius_md()))
+        };
+        let hist_title_style: Style = style! {
+            Text::Size(Length::Number(12.0))
+            Text::Weight(FontWeight::SemiBold)
+            Text::Color(pal.readable_foreground_with(pal.get_foreground(), pal.get_muted()))
+        };
+        let hist_row_style: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Row)
+            Flex::AlignItems(AlignItems::Center)
+            Flex::JustifyContent(JustifyContent::SpaceBetween)
+            Space::Gap(Length::Number(SPACE_XS))
+        };
+        let hist_meta_style: Style = style! {
+            Flex::Grow(FlexFactor::One)
+            Flex::Shrink(FlexFactor::One)
+            Width::Min(Length::Number(0.0))
+            Text::Size(Length::Number(11.5))
+            Text::Family(FontFamily::Monospace)
+            Text::Color(pal.readable_foreground_with(pal.get_muted_foreground(), pal.get_muted()))
+            Layout::Overflow(Overflow::Hidden)
+            Text::Overflow(TextOverflow::Ellipsis)
+        };
+        let mut hist_rows: Vec<NodeId> = Vec::with_capacity(version_history.len().min(6));
+        for entry in version_history.into_iter().take(6) {
+            let ver_clean: &str = entry.get_version().trim().trim_start_matches('v');
+            let sha_full: String = entry.get_sha256().clone();
+            let sha_short: &str = sha_full.get(..sha_full.len().min(10)).unwrap_or("");
+            let src_tag: &str = entry.get_source().trim();
+            let meta_label: String = if src_tag.is_empty() {
+                format!("v{ver_clean} · {sha_short}")
+            } else {
+                format!("v{ver_clean} ({src_tag}) · {sha_short}")
+            };
+            let trailing_node: NodeId = if entry.get_active() {
+                view! {
+                    EuvBadge {
+                        label: t(loc, I18N_KEY_SETTINGS_UPD_BADGE_ACTIVE).to_string()
+                        tone: EuvTone::Primary
+                        tokens: tokens
+                    }
+                }
+            } else {
+                let st_sw: AgentClientState = state.clone();
+                let sha_click: String = sha_full;
+                view! {
+                    EuvButton {
+                        label: t(loc, I18N_KEY_SETTINGS_UPD_BTN_SWITCH).to_string()
+                        tokens: tokens
+                        outline()
+                        small()
+                        on_click: move |_: &Event| {
+                            let _: Result<(), String> = st_sw.switch_release_wasm_version(&sha_click);
+                        }
+                    }
+                }
+            };
+            hist_rows.push(view! {
+                row {
+                    style: hist_row_style
+                    text {
+                        style: hist_meta_style
+                        { meta_label }
+                    }
+                    { trailing_node }
+                }
+            });
+        }
+        detail_nodes.push(view! {
+            column {
+                style: hist_box_style
+                text {
+                    style: hist_title_style
+                    { t(loc, I18N_KEY_SETTINGS_UPD_VERSION_HISTORY) }
+                }
+                ..hist_rows
+            }
+        });
+    }
+    let quarantined_hashes: Vec<String> = state.quarantined_app_wasm_sha256s();
+    if !quarantined_hashes.is_empty() {
+        let geo: ThemeGeometry = tokens.get_geometry();
+        let q_bg: Color =
+            ThemeTokens::blend_over(pal.get_destructive().with_alpha(18), pal.get_card());
+        let q_fg: Color = pal.readable_foreground_with(pal.get_destructive(), q_bg);
+        let q_box_style: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Column)
+            Space::Gap(Length::Number(4.0))
+            Space::Padding(Edges::all(SPACE_SM))
+            Paint::Background(q_bg)
+            Paint::Border(Border::new(geo.get_border_width(), pal.get_destructive().with_alpha(110)))
+            Paint::Radius(Length::Number(geo.get_radius_md()))
+        };
+        let q_title_style: Style = style! {
+            Text::Size(Length::Number(12.0))
+            Text::Weight(FontWeight::SemiBold)
+            Text::Color(q_fg)
+        };
+        let q_list_text: String = quarantined_hashes
+            .iter()
+            .take(6)
+            .map(|sha: &String| sha.get(..sha.len().min(12)).unwrap_or(sha.as_str()))
+            .collect::<Vec<&str>>()
+            .join(", ");
+        let q_hash_style: Style = style! {
+            Text::Size(Length::Number(11.0))
+            Text::Family(FontFamily::Monospace)
+            Text::Color(q_fg)
+            Text::Overflow(TextOverflow::Wrap)
+        };
+        detail_nodes.push(view! {
+            column {
+                style: q_box_style
+                text {
+                    style: q_title_style
+                    { t(loc, I18N_KEY_SETTINGS_UPD_QUARANTINED_TITLE) }
+                }
+                text {
+                    style: q_hash_style
+                    { q_list_text }
+                }
+            }
+        });
+    }
     view! {
         column {
             style: body_style
@@ -1380,10 +1523,12 @@ fn mount_app_updates_section(state: &AgentClientState, tokens: ThemeTokens) -> N
     };
     let update_host: NodeId = ctx.view(host_style);
     let snap_sig: Signal<ReleaseUpdateSnapshot> = state.get_release_update_snapshot();
+    let hot_status_sig: Signal<String> = state.get_hot_update_status();
     let loc_sig: Signal<AppLocale> = state.get_active_locale();
     let st_bind: AgentClientState = state.clone();
     ctx.bind_children(update_host, move || {
         let snap: ReleaseUpdateSnapshot = snap_sig.get();
+        let _hot_status: String = hot_status_sig.get();
         let cur_loc: AppLocale = loc_sig.get();
         let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         vec![build_settings_update_body(

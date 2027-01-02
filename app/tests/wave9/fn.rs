@@ -1603,7 +1603,7 @@ fn wave9_navigation_settings_models_real_interaction_smoke() {
     assert!(state.get_model_form_open().get_untracked());
     assert!(state.get_model_form_base_url().get_untracked().is_empty());
     assert!(state.get_model_form_model_id().get_untracked().is_empty());
-    assert!(!scene_visible_text_contains(
+    assert!(scene_visible_text_contains(
         &app,
         WIRE_LABEL_GEMINI_GENERATE
     ));

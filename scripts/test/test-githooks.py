@@ -115,7 +115,17 @@ class AgentGitHooksTests(unittest.TestCase):
         self.write("../hyperlane/.gitignore", "ignored/\n")
         self.write("../hyperlane/constant/src/common/const.rs", "pub const GB_4: u64 = 4294967296;\n")
         self.write("../hyperlane/constant/src/common/sibling-fixture.txt", "hyperlane committed\n")
-        for script in ("scripts/test/test-githooks.py", "scripts/test/test-package-version.py", "scripts/test/test-android-cargo.py", "scripts/test/test-mobile-host-scripts.py", "scripts/test/test-cache-cargo.py", "scripts/test/test-staged-snapshot.py", "scripts/test/test-workspace-tests.py"):
+        for script in (
+            "scripts/test/test-githooks.py",
+            "scripts/test/test-package-version.py",
+            "scripts/test/test-android-cargo.py",
+            "scripts/test/test-mobile-host-scripts.py",
+            "scripts/test/test-cache-cargo.py",
+            "scripts/test/test-staged-snapshot.py",
+            "scripts/test/test-workspace-tests.py",
+            "scripts/test/test-hot-update-e2e.py",
+            "scripts/test/test-automation-suites.py",
+        ):
             name = Path(script).name
             self.write(
                 script,
@@ -125,6 +135,19 @@ class AgentGitHooksTests(unittest.TestCase):
                 f"if os.environ.get('FAIL_PATTERN') == {name!r}:\n"
                 "    sys.exit(1)\n",
             )
+        self.write(
+            "scripts/test/run_automation_suites.py",
+            "from pathlib import Path\nimport os, sys\n"
+            "assert sys.argv[1:4] == ['--mode', 'gate', '--json-out']\n"
+            "assert Path(sys.argv[4]).suffix == '.json'\n"
+            "assert sys.argv[5:] == ['--timeout', '900']\n"
+            "Path(sys.argv[4]).parent.mkdir(parents=True, exist_ok=True)\n"
+            "Path(sys.argv[4]).write_text('{\"schema_version\":1,\"ok\":true}\\n', encoding='utf-8')\n"
+            "with open(os.environ['STUB_LOG'], 'a', encoding='utf-8') as fh:\n"
+            "    fh.write('run_automation_suites.py --mode gate\\n')\n"
+            "if os.environ.get('FAIL_PATTERN') == 'run_automation_suites.py --mode gate':\n"
+            "    sys.exit(1)\n",
+        )
         self.write(
             "scripts/package_version.py",
             "import os, sys\n"
@@ -343,6 +366,12 @@ class AgentGitHooksTests(unittest.TestCase):
             f"{repo}-1.2.3-windows-aarch64.zip",
             f"{repo}-1.2.3-linux-x86_64.tar.gz",
             f"{repo}-1.2.3-linux-aarch64.tar.gz",
+            f"{repo}-cli-1.2.3-windows-x86_64.zip",
+            f"{repo}-cli-1.2.3-windows-aarch64.zip",
+            f"{repo}-cli-1.2.3-macos-arm64.tar.gz",
+            f"{repo}-cli-1.2.3-macos-x86_64.tar.gz",
+            f"{repo}-cli-1.2.3-linux-x86_64.tar.gz",
+            f"{repo}-cli-1.2.3-linux-aarch64.tar.gz",
             f"{repo}-1.2.3-web-wasm.tar.gz",
             f"{repo}-1.2.3-dynamic.wasm",
             f"{repo}-1.2.3-guest.wasm",
@@ -550,7 +579,10 @@ class AgentGitHooksTests(unittest.TestCase):
             "test-package-version.py",
             "test-android-cargo.py",
             "test-mobile-host-scripts.py",
+            "test-hot-update-e2e.py",
+            "test-automation-suites.py",
             "ui_verify.py agent --agent-root . --suite quick",
+            "run_automation_suites.py --mode gate",
             "cargo clippy --workspace --all-targets -- -D warnings",
             "cargo test --profile fast -p euv-agent-app --lib --no-run --message-format=json",
             "fake-app-tests --nocapture --test-threads=1 --exact tests::demo::test_ok",
@@ -558,6 +590,9 @@ class AgentGitHooksTests(unittest.TestCase):
             "--skip tests::http_retry:: --skip tests::omni_tools:: --skip tests::sandbox:: --skip tests::voice:: --skip tests::voice_backends_cov:: --skip tests::voice_installer_cov::",
             "cargo test --profile fast --workspace --exclude euv-agent-app --exclude euv-agent-runtime --lib",
             "cargo run --profile fast -p euv-agent-app -- --headless --software --workspace .",
+            "cargo run --profile fast -p euv-agent-cli -- --version",
+            "cargo run --profile fast -p euv-agent-cli -- --help",
+            "cargo run --profile fast -p euv-agent-cli -- status --json --workspace .",
             "crate coverage",
             "--line-threshold 78",
             "--branch-threshold 58",
@@ -568,6 +603,7 @@ class AgentGitHooksTests(unittest.TestCase):
             "cargo check --workspace --lib --target armv7-linux-androideabi",
             "cargo check --workspace --lib --target x86_64-linux-android",
             "cargo check --workspace --lib --target wasm32-unknown-unknown",
+            "cargo check -p euv-agent-session --lib --target wasm32-unknown-unknown --features guest-wasm",
             "cargo check -p euv-agent-app --lib --target wasm32-unknown-unknown --no-default-features --features guest-wasm",
         )
         for fragment in expected:
@@ -585,7 +621,10 @@ class AgentGitHooksTests(unittest.TestCase):
             "test-package-version.py",
             "test-android-cargo.py",
             "test-mobile-host-scripts.py",
+            "test-hot-update-e2e.py",
+            "test-automation-suites.py",
             "ui_verify.py agent --agent-root . --suite quick",
+            "run_automation_suites.py --mode gate",
             "cargo clippy --workspace --all-targets",
             "cargo test --profile fast -p euv-agent-app --lib --no-run",
             "fake-app-tests",
@@ -593,11 +632,15 @@ class AgentGitHooksTests(unittest.TestCase):
             "--skip tests::http_retry::",
             "cargo test --profile fast --workspace --exclude euv-agent-app --exclude euv-agent-runtime --lib",
             "cargo run --profile fast -p euv-agent-app",
+            "cargo run --profile fast -p euv-agent-cli -- --version",
+            "cargo run --profile fast -p euv-agent-cli -- --help",
+            "cargo run --profile fast -p euv-agent-cli -- status --json --workspace .",
             "crate coverage",
             "cargo check --workspace --lib --target aarch64-linux-android",
             "cargo check --workspace --lib --target armv7-linux-androideabi",
             "cargo check --workspace --lib --target x86_64-linux-android",
             "cargo check --workspace --lib --target wasm32-unknown-unknown",
+            "cargo check -p euv-agent-session --lib --target wasm32-unknown-unknown --features guest-wasm",
             "cargo check -p euv-agent-app --lib --target wasm32-unknown-unknown --no-default-features --features guest-wasm",
         )
         for pattern in patterns:
@@ -833,6 +876,9 @@ class AgentGitHooksTests(unittest.TestCase):
             "cargo clippy --workspace --all-targets -- -D warnings",
             "python3 -B scripts/test/workspace_tests.py fast",
             "cargo run --profile fast -p euv-agent-app -- --headless --software --workspace .",
+            "cargo run --profile fast -p euv-agent-cli -- --version",
+            "cargo run --profile fast -p euv-agent-cli -- --help",
+            "cargo run --profile fast -p euv-agent-cli -- status --json --workspace .",
             "crate coverage",
             "--line-threshold 78",
             "--branch-threshold 58",
@@ -841,6 +887,10 @@ class AgentGitHooksTests(unittest.TestCase):
             "-- --test-threads=1",
             "python3 -B scripts/test/test-android-cargo.py",
             "python3 -B scripts/test/test-mobile-host-scripts.py",
+            "python3 -B scripts/test/test-hot-update-e2e.py",
+            "python3 -B scripts/test/test-automation-suites.py",
+            "python3 -B scripts/test/run_automation_suites.py --mode ci --with-guest-wasm --json-out target/automation/report.json",
+            "path: euv-agent/target/automation/report.json",
             "timeout-minutes: 20\n        run: python3 -B ../euv/scripts/test/ui_verify.py agent",
             "python3 -B ../euv/scripts/test/ui_verify.py agent --agent-root . --suite quick --json-out target/ui/quick.json --timeout 900",
             "path: euv-agent/target/ui/quick.json",
@@ -849,16 +899,30 @@ class AgentGitHooksTests(unittest.TestCase):
             "armv7a-linux-androideabi",
             "setup-android-ndk",
             "cargo check --workspace --lib --target wasm32-unknown-unknown",
+            "cargo check -p euv-agent-session --lib --target wasm32-unknown-unknown --features guest-wasm",
         )
         for fragment in required:
             self.assertIn(fragment, workflow, f"workflow missing {fragment}")
-        for fragment in ("package_version.py", "test-package-version.py", "test-android-cargo.py", "test-mobile-host-scripts.py", "android_cargo.py", "armv7-linux-androideabi", "wasm32-unknown-unknown"):
+        for fragment in (
+            "package_version.py",
+            "test-package-version.py",
+            "test-android-cargo.py",
+            "test-mobile-host-scripts.py",
+            "test-hot-update-e2e.py",
+            "test-automation-suites.py",
+            "run_automation_suites.py",
+            "android_cargo.py",
+            "armv7-linux-androideabi",
+            "wasm32-unknown-unknown",
+            "euv-agent-session",
+            "euv-agent-cli",
+        ):
             self.assertIn(fragment, hook)
         self.assertIn("cargo install --force crate-cli", workflow)
         self.assertIn("\n  build:\n", workflow)
         self.assertIn('target:\n          [aarch64-linux-android, armv7-linux-androideabi, x86_64-linux-android]', workflow)
         self.assertTrue(workflow.startswith("name: rust\n"))
-        allowed_jobs = {"check", "tests", "coverage", "clippy", "build", "wasm-check", "android-check"}
+        allowed_jobs = {"check", "tests", "automation", "coverage", "clippy", "build", "wasm-check", "android-check"}
         current_job = None
         for lineno, line in enumerate(workflow.splitlines(), 1):
             job_match = re.match(r"^  ([a-z0-9-]+):\s*$", line)
@@ -886,7 +950,7 @@ class AgentGitHooksTests(unittest.TestCase):
         workflow = RUST_WORKFLOW.read_text(encoding="utf-8")
         self.write("app/src/lib.rs", "//! gate change\n")
         self.git("add", "app/src/lib.rs")
-        for fixture in ("test-cache-cargo.py", "test-staged-snapshot.py", "test-workspace-tests.py"):
+        for fixture in ("test-cache-cargo.py", "test-staged-snapshot.py", "test-workspace-tests.py", "test-hot-update-e2e.py", "test-automation-suites.py"):
             with self.subTest(fixture=fixture):
                 self.assertIn(f"python3 -B scripts/test/{fixture}", workflow)
                 failed = self.run_pre_commit({"FAIL_PATTERN": fixture})
@@ -925,7 +989,7 @@ class AgentGitHooksTests(unittest.TestCase):
 
     def test_rust_build_cache_is_scoped_and_not_used_to_skip_checks(self) -> None:
         workflow = RUST_WORKFLOW.read_text(encoding="utf-8")
-        lanes = {'tests': 'ci-tests', 'coverage': 'ci-coverage', 'clippy': 'ci-clippy', 'android-check': 'ci-android-${{ matrix.target }}', 'wasm-check': 'ci-wasm'}
+        lanes = {'tests': 'ci-tests', 'automation': 'ci-automation', 'coverage': 'ci-coverage', 'clippy': 'ci-clippy', 'android-check': 'ci-android-${{ matrix.target }}', 'wasm-check': 'ci-wasm'}
         for key, lane in lanes.items():
             section = workflow.split(f"\n  {key}:\n", 1)[1]
             job = re.split(r"^  [a-z0-9-]+:$", section, maxsplit=1, flags=re.MULTILINE)[0]
@@ -955,6 +1019,21 @@ class AgentGitHooksTests(unittest.TestCase):
         release = RUST_WORKFLOW.read_text(encoding="utf-8").split("\n  release:", 1)[1]
         self.assertIn("build,", release.split("permissions:", 1)[0])
         self.assertIn("needs.build.result == 'success'", release)
+
+    def test_automation_job_gates_packaging_and_release(self) -> None:
+        workflow = RUST_WORKFLOW.read_text(encoding="utf-8")
+        self.assertIn("\n  automation:\n", workflow)
+        auto_job = re.split(r"^  [a-z0-9-]+:$", workflow.split("\n  automation:\n", 1)[1], maxsplit=1, flags=re.MULTILINE)[0]
+        self.assertIn("needs: [check]", auto_job)
+        self.assertIn("timeout-minutes: 35", auto_job)
+        self.assertIn("targets: wasm32-unknown-unknown", auto_job)
+        self.assertIn("lane: ci-automation", auto_job)
+        for name in ("package-android", "package-native", "package-web-wasm", "package-apple"):
+            job = re.split(r"^  [a-z0-9-]+:$", workflow.split(f"\n  {name}:\n", 1)[1], maxsplit=1, flags=re.MULTILINE)[0]
+            self.assertIn("automation", job.split("if:", 1)[0], name)
+        release = workflow.split("\n  release:", 1)[1]
+        self.assertIn("automation,", release.split("permissions:", 1)[0])
+        self.assertIn("needs.automation.result == 'success'", release)
 
     def test_hook_files_are_executable(self) -> None:
         for hook in (PRE_COMMIT_HOOK, COMMIT_MSG_HOOK, REPO_ROOT / ".githooks" / "pre_commit.py"):
@@ -990,6 +1069,12 @@ class AgentGitHooksTests(unittest.TestCase):
             self.assertIn('MACOSX_DEPLOYMENT_TARGET="11.0"', text, label)
             self.assertIn("-Wl,-weak_framework,ScreenCaptureKit", text, label)
             self.assertIn("14.0", text, label)
+            self.assertIn("-p euv-agent-cli --bin euv-agent-cli", text, label)
+            self.assertIn('objdump -T "${CLI_BIN}"', text, label)
+            self.assertIn('objdump -p "${CLI_BIN}"', text, label)
+            self.assertIn('otool -l "${CLI_BIN}"', text, label)
+            self.assertIn('otool -L "${CLI_BIN}"', text, label)
+            self.assertIn('"${CLI_BIN}" --version', text, label)
 
         for label, text in (("rust.yml", rust_wf), ("build-apk.yml", apk_wf), ("setup-android-ndk", ndk_action)):
             self.assertIn('NDK_API_LEVEL="24"', text, label)

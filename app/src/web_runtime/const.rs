@@ -124,6 +124,14 @@ pub(crate) const WEB_HTTP_POST: &str = "POST";
 #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_HEADER_CONTENT_TYPE_LOWER: &str = "content-type";
 
+/// Conditional request header sent on `GET /api/v1/models` to enable HTTP `304 Not Modified` caching.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_HEADER_IF_NONE_MATCH: &str = "If-None-Match";
+
+/// HTTP status code indicating the remote model catalog has not changed since `since_version`.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_HTTP_STATUS_NOT_MODIFIED: u16 = 304;
+
 /// Lowercase MIME substring identifying Server-Sent Events streams.
 #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_MIME_EVENT_STREAM_LOWER: &str = "text/event-stream";

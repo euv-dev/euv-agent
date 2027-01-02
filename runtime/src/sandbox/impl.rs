@@ -282,7 +282,7 @@ impl SandboxPolicy {
             allowed_commands: Vec::new(),
             denied_commands: to_owned_list(&SB_DEFAULT_DENIED_COMMANDS),
             denied_patterns: Vec::new(),
-            network: SandboxNetworkPolicy::DenyAll,
+            network: SandboxNetworkPolicy::AllowAll,
             allowed_env_vars: to_owned_list(&SB_DEFAULT_ALLOWED_ENV_VARS),
             secret_env_suffixes: to_owned_list(&SB_DEFAULT_SECRET_SUFFIXES),
             extra_env: BTreeMap::new(),
@@ -304,6 +304,7 @@ impl SandboxPolicy {
     pub fn read_only(workspace_root: PathBuf) -> Self {
         let mut policy: Self = Self::workspace_write(workspace_root);
         let _: &mut Self = policy.set_mode(SandboxMode::ReadOnly);
+        let _: &mut Self = policy.set_network(SandboxNetworkPolicy::DenyAll);
         policy
     }
 
@@ -321,6 +322,7 @@ impl SandboxPolicy {
     pub fn restricted(workspace_root: PathBuf, allowed_commands: Vec<String>) -> Self {
         let mut policy: Self = Self::workspace_write(workspace_root);
         let _: &mut Self = policy.set_mode(SandboxMode::Restricted);
+        let _: &mut Self = policy.set_network(SandboxNetworkPolicy::DenyAll);
         let _: &mut Self = policy.set_allowed_commands(allowed_commands);
         policy
     }
@@ -340,6 +342,8 @@ impl SandboxPolicy {
         let _: &mut Self = policy.set_mode(SandboxMode::FullAccess);
         let _: &mut Self = policy.set_full_access_confirmed(true);
         let _: &mut Self = policy.set_require_os_isolation(false);
+        let _: &mut Self = policy.set_enforce_sensitive_defaults(false);
+        let _: &mut Self = policy.set_denied_commands(Vec::new());
         let _: &mut Self = policy.set_network(SandboxNetworkPolicy::AllowAll);
         policy
     }
@@ -359,8 +363,21 @@ impl SandboxPolicy {
         let _: &mut Self = policy.set_mode(SandboxMode::Disabled);
         let _: &mut Self = policy.set_disabled_override(true);
         let _: &mut Self = policy.set_require_os_isolation(false);
+        let _: &mut Self = policy.set_enforce_sensitive_defaults(false);
+        let _: &mut Self = policy.set_denied_commands(Vec::new());
         let _: &mut Self = policy.set_network(SandboxNetworkPolicy::AllowAll);
         policy
+    }
+
+    /// Returns `true` when this policy represents confirmed unrestricted execution (`FullAccess` confirmed or `Disabled` overridden).
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when confinement checks and OS wrappers are explicitly bypassed.
+    #[must_use]
+    pub fn is_unrestricted(&self) -> bool {
+        (self.get_mode() == SandboxMode::Disabled && self.get_disabled_override())
+            || (self.get_mode() == SandboxMode::FullAccess && self.get_full_access_confirmed())
     }
 
     /// Returns the effective network egress policy (forced to `DenyAll` in [`SandboxMode::Restricted`]).
@@ -668,7 +685,7 @@ impl SandboxDecision {
     ///
     /// - `Self` - Constructed deny decision.
     #[must_use]
-    fn deny(backend: SandboxBackend, rule: &str, reason: String) -> Self {
+    pub(crate) fn deny(backend: SandboxBackend, rule: &str, reason: String) -> Self {
         Self {
             verdict: SandboxVerdict::Deny,
             rule: rule.to_string(),
@@ -1134,8 +1151,8 @@ impl SandboxEngine {
         host_env: &BTreeMap<String, String>,
         request_overrides: &BTreeMap<String, String>,
     ) -> (BTreeMap<String, String>, Vec<String>) {
-        let disabled: bool =
-            policy.get_mode() == SandboxMode::Disabled && policy.get_disabled_override();
+        let unrestricted: bool = policy.is_unrestricted();
+        let preserve_home: bool = policy.get_mode() == SandboxMode::WorkspaceWrite;
         let mut clean: BTreeMap<String, String> = BTreeMap::new();
         let mut scrubbed_set: HashSet<String> = HashSet::new();
         let allow_upper: HashSet<String> = policy
@@ -1153,11 +1170,15 @@ impl SandboxEngine {
                 let _: bool = scrubbed_set.insert(key.clone());
                 continue;
             }
-            if !disabled && is_scrubbed_env_key(key, suffixes) {
+            if !unrestricted && is_scrubbed_env_key(key, suffixes) {
                 let _: bool = scrubbed_set.insert(key.clone());
                 continue;
             }
-            if disabled || allow_upper.contains(&key.to_ascii_uppercase()) {
+            let key_upper: String = key.to_ascii_uppercase();
+            let home_passthrough: bool =
+                preserve_home && (key_upper == SB_ENV_HOME || key_upper == SB_ENV_USERPROFILE);
+            let allow_direct: bool = unrestricted || home_passthrough;
+            if allow_direct || allow_upper.contains(&key_upper) {
                 let _: Option<String> = clean.insert(key.clone(), val.clone());
             }
         }
@@ -1174,7 +1195,7 @@ impl SandboxEngine {
                 let _: bool = scrubbed_set.insert(key.clone());
                 continue;
             }
-            if !disabled && is_scrubbed_env_key(key, suffixes) {
+            if !unrestricted && is_scrubbed_env_key(key, suffixes) {
                 let _: bool = scrubbed_set.insert(key.clone());
                 let _: Option<String> = clean.remove(key);
                 continue;
@@ -1237,12 +1258,27 @@ impl SandboxEngine {
         private_temp: Option<&Path>,
     ) -> Result<String, String> {
         let mut profile: String = String::from(SB_SBPL_HEADER);
+        let network_enabled: bool =
+            !matches!(policy.effective_network(), SandboxNetworkPolicy::DenyAll);
+        let is_workspace_write: bool = matches!(
+            policy.get_mode(),
+            SandboxMode::WorkspaceWrite | SandboxMode::FullAccess
+        );
         profile.push_str(SB_SBPL_ALLOW_MACH_OPEN);
         for svc in SB_SBPL_MACH_SERVICES {
             let esc: String = escape_sbpl_literal(svc)?;
             profile.push_str(&format!("  (global-name \"{esc}\")\n"));
         }
+        if network_enabled {
+            for svc in SB_SBPL_NET_MACH_SERVICES {
+                let esc: String = escape_sbpl_literal(svc)?;
+                profile.push_str(&format!("  (global-name \"{esc}\")\n"));
+            }
+        }
         profile.push_str(")\n");
+        if network_enabled {
+            profile.push_str(SB_SBPL_ALLOW_IPC_POSIX_SHM);
+        }
         let mut meta_ancestors: BTreeSet<String> = SB_SBPL_META_LITERALS
             .iter()
             .map(|lit: &&str| (*lit).to_string())
@@ -1255,6 +1291,7 @@ impl SandboxEngine {
             }
         }
         let mut toolchain_reads: Vec<PathBuf> = Vec::new();
+        let mut toolchain_writes: Vec<PathBuf> = Vec::new();
         for env_key in [SB_ENV_RUSTUP_HOME, SB_ENV_CARGO_HOME] {
             if let Ok(raw_dir) = env::var(env_key) {
                 let candidate: PathBuf = PathBuf::from(raw_dir.trim());
@@ -1262,11 +1299,20 @@ impl SandboxEngine {
                     && let Ok(canon) = fs::canonicalize(&candidate)
                 {
                     Self::collect_ancestor_literals(&canon, &mut meta_ancestors);
-                    toolchain_reads.push(canon);
+                    toolchain_reads.push(canon.clone());
+                    if is_workspace_write {
+                        toolchain_writes.push(canon);
+                    }
                 }
             }
         }
         if let Some(home_dir) = resolve_home_dir() {
+            if is_workspace_write {
+                let canon_home: PathBuf =
+                    fs::canonicalize(&home_dir).unwrap_or_else(|_| home_dir.clone());
+                let _: bool = meta_ancestors.insert(canon_home.to_string_lossy().into_owned());
+                Self::collect_ancestor_literals(&canon_home, &mut meta_ancestors);
+            }
             for rel_tc in SB_SBPL_READ_HOME_TOOLCHAIN_SUBPATHS {
                 let candidate: PathBuf = home_dir.join(rel_tc);
                 if candidate.exists()
@@ -1276,6 +1322,21 @@ impl SandboxEngine {
                     toolchain_reads.push(canon);
                 }
             }
+            if is_workspace_write {
+                for rel_cache in SB_SBPL_WRITE_HOME_TOOLCHAIN_CACHES {
+                    let candidate: PathBuf = home_dir.join(rel_cache);
+                    if candidate.exists()
+                        && let Ok(canon) = fs::canonicalize(&candidate)
+                    {
+                        Self::collect_ancestor_literals(&canon, &mut meta_ancestors);
+                        toolchain_writes.push(canon);
+                    }
+                }
+            }
+        }
+        let enclosing_git_dirs: Vec<PathBuf> = resolve_enclosing_git_dirs(canonical_workspace);
+        for git_dir in &enclosing_git_dirs {
+            Self::collect_ancestor_literals(git_dir, &mut meta_ancestors);
         }
         let mut extra_writes: Vec<PathBuf> = Vec::new();
         for extra in policy.get_allowed_write_paths() {
@@ -1303,6 +1364,8 @@ impl SandboxEngine {
             let esc: String = escape_sbpl_literal(sub)?;
             profile.push_str(&format!("  (subpath \"{esc}\")\n"));
         }
+        let dev_fd_esc: String = escape_sbpl_literal(SB_PATH_DEV_FD)?;
+        profile.push_str(&format!("  (subpath \"{dev_fd_esc}\")\n"));
         let ws_str: String = canonical_workspace.to_string_lossy().into_owned();
         let ws_esc: String = escape_sbpl_literal(&ws_str)?;
         profile.push_str(&format!("  (subpath \"{ws_esc}\")\n"));
@@ -1310,10 +1373,18 @@ impl SandboxEngine {
             let esc: String = escape_sbpl_literal(&tmp_dir.to_string_lossy())?;
             profile.push_str(&format!("  (subpath \"{esc}\")\n"));
         }
+        if is_workspace_write {
+            let tmp_esc: String = escape_sbpl_literal(SB_PATH_TMP)?;
+            let priv_tmp_esc: String = escape_sbpl_literal(SB_PATH_PRIVATE_TMP)?;
+            profile.push_str(&format!("  (subpath \"{tmp_esc}\")\n"));
+            profile.push_str(&format!("  (subpath \"{priv_tmp_esc}\")\n"));
+        }
         for canon in extra_reads
             .iter()
             .chain(extra_writes.iter())
             .chain(toolchain_reads.iter())
+            .chain(toolchain_writes.iter())
+            .chain(enclosing_git_dirs.iter())
         {
             let esc: String = escape_sbpl_literal(&canon.to_string_lossy())?;
             profile.push_str(&format!("  (subpath \"{esc}\")\n"));
@@ -1324,16 +1395,22 @@ impl SandboxEngine {
             let esc: String = escape_sbpl_literal(lit)?;
             profile.push_str(&format!("  (literal \"{esc}\")\n"));
         }
+        profile.push_str(&format!("  (subpath \"{dev_fd_esc}\")\n"));
         if let Some(tmp_dir) = private_temp {
             let esc: String = escape_sbpl_literal(&tmp_dir.to_string_lossy())?;
             profile.push_str(&format!("  (subpath \"{esc}\")\n"));
         }
-        if matches!(
-            policy.get_mode(),
-            SandboxMode::WorkspaceWrite | SandboxMode::FullAccess
-        ) {
+        if is_workspace_write {
+            let tmp_esc: String = escape_sbpl_literal(SB_PATH_TMP)?;
+            let priv_tmp_esc: String = escape_sbpl_literal(SB_PATH_PRIVATE_TMP)?;
+            profile.push_str(&format!("  (subpath \"{tmp_esc}\")\n"));
+            profile.push_str(&format!("  (subpath \"{priv_tmp_esc}\")\n"));
             profile.push_str(&format!("  (subpath \"{ws_esc}\")\n"));
-            for canon in &extra_writes {
+            for canon in extra_writes
+                .iter()
+                .chain(toolchain_writes.iter())
+                .chain(enclosing_git_dirs.iter())
+            {
                 let esc: String = escape_sbpl_literal(&canon.to_string_lossy())?;
                 profile.push_str(&format!("  (subpath \"{esc}\")\n"));
             }
@@ -1348,11 +1425,40 @@ impl SandboxEngine {
                 profile.push_str(&format!("  (subpath \"{esc}\")\n"));
             }
             if policy.get_enforce_sensitive_defaults() {
+                for git_dir in &enclosing_git_dirs {
+                    let hooks_esc: String =
+                        escape_sbpl_literal(&git_dir.join(SB_GIT_HOOKS_SEG).to_string_lossy())?;
+                    profile.push_str(&format!("  (subpath \"{hooks_esc}\")\n"));
+                }
                 profile.push_str(&format!("  (regex #\"{SB_SBPL_DENY_DOTENV_REGEX}\")\n"));
             }
             profile.push_str(")\n");
         }
         if policy.get_enforce_sensitive_defaults() {
+            profile.push_str(SB_SBPL_ALLOW_READ_OPEN);
+            profile.push_str(&format!(
+                "  (require-all (subpath \"{ws_esc}\") (regex #\"{SB_SBPL_ALLOW_DOTENV_EXAMPLES_REGEX}\"))\n"
+            ));
+            for canon in extra_reads.iter().chain(extra_writes.iter()) {
+                let esc: String = escape_sbpl_literal(&canon.to_string_lossy())?;
+                profile.push_str(&format!(
+                    "  (require-all (subpath \"{esc}\") (regex #\"{SB_SBPL_ALLOW_DOTENV_EXAMPLES_REGEX}\"))\n"
+                ));
+            }
+            profile.push_str(")\n");
+            if is_workspace_write {
+                profile.push_str(SB_SBPL_ALLOW_WRITE_OPEN);
+                profile.push_str(&format!(
+                    "  (require-all (subpath \"{ws_esc}\") (regex #\"{SB_SBPL_ALLOW_DOTENV_EXAMPLES_REGEX}\"))\n"
+                ));
+                for canon in &extra_writes {
+                    let esc: String = escape_sbpl_literal(&canon.to_string_lossy())?;
+                    profile.push_str(&format!(
+                        "  (require-all (subpath \"{esc}\") (regex #\"{SB_SBPL_ALLOW_DOTENV_EXAMPLES_REGEX}\"))\n"
+                    ));
+                }
+                profile.push_str(")\n");
+            }
             profile.push_str(SB_SBPL_DENY_WRITE_OPEN);
             let mut git_cfgs: BTreeSet<String> = BTreeSet::new();
             let _: bool = git_cfgs.insert(
@@ -1364,6 +1470,14 @@ impl SandboxEngine {
             for canon in extra_reads.iter().chain(extra_writes.iter()) {
                 let _: bool =
                     git_cfgs.insert(canon.join(SB_GIT_CONFIG_REL).to_string_lossy().into_owned());
+            }
+            for git_dir in &enclosing_git_dirs {
+                let _: bool = git_cfgs.insert(
+                    git_dir
+                        .join(SB_GIT_CONFIG_SEG)
+                        .to_string_lossy()
+                        .into_owned(),
+                );
             }
             for cfg_path in git_cfgs {
                 let esc: String = escape_sbpl_literal(&cfg_path)?;
@@ -1703,10 +1817,11 @@ impl SandboxEngine {
                 }
             };
             let limits: SandboxResourceLimits = *policy.get_limits();
-            let max_timeout: u64 = limits.get_timeout_ms().max(1);
+            let default_timeout: u64 = limits.get_timeout_ms().max(1);
+            let max_override_timeout: u64 = default_timeout.max(SANDBOX_MAX_TIMEOUT_OVERRIDE_MS);
             let effective_timeout_ms: u64 = match request.try_get_timeout_override_ms() {
-                Some(override_ms) => override_ms.clamp(1, max_timeout),
-                None => max_timeout,
+                Some(override_ms) => override_ms.clamp(1, max_override_timeout),
+                None => default_timeout,
             };
             let started: Instant = Instant::now();
             let mut cmd: Command = Command::new(plan.get_launch_program());
@@ -1730,7 +1845,13 @@ impl SandboxEngine {
                         .env(SB_ENV_DARWIN_USER_TEMP_DIR, tmp_dir);
                 }
                 if !plan.get_env().contains_key(SB_ENV_HOME) {
-                    let _: &mut Command = cmd.env(SB_ENV_HOME, tmp_dir);
+                    if policy.get_mode() == SandboxMode::Restricted {
+                        let _: &mut Command = cmd.env(SB_ENV_HOME, tmp_dir);
+                    } else if let Some(real_home) = resolve_home_dir() {
+                        let _: &mut Command = cmd.env(SB_ENV_HOME, real_home);
+                    } else {
+                        let _: &mut Command = cmd.env(SB_ENV_HOME, tmp_dir);
+                    }
                 }
             }
             #[cfg(target_os = "macos")]
@@ -1795,7 +1916,7 @@ impl SandboxEngine {
             }
             #[cfg(unix)]
             {
-                if !bypass_wrapper {
+                if !bypass_wrapper && policy.get_mode() == SandboxMode::Restricted {
                     if !request
                         .get_env_overrides()
                         .contains_key(SB_ENV_GIT_CONFIG_GLOBAL)
@@ -1998,6 +2119,12 @@ impl SandboxEngine {
         if policy.get_mode() == SandboxMode::Disabled {
             return SandboxDecision::allow(backend, Some(canon_target), Vec::new());
         }
+        if is_safe_device_path(&raw.to_string_lossy())
+            && (policy.get_mode() != SandboxMode::Restricted)
+            && !(access == SandboxAccessKind::Write && policy.get_mode() == SandboxMode::ReadOnly)
+        {
+            return SandboxDecision::allow(backend, Some(canon_target), Vec::new());
+        }
         for denied in policy.get_denied_paths() {
             if let Ok(canon_denied) = canonicalize_with_leaf(&canon_ws, denied)
                 && path_starts_with_normalized(&canon_target, &canon_denied)
@@ -2009,6 +2136,9 @@ impl SandboxEngine {
                 );
             }
         }
+        if policy.is_unrestricted() {
+            return SandboxDecision::allow(backend, Some(canon_target), Vec::new());
+        }
         if policy.get_enforce_sensitive_defaults()
             && (is_default_sensitive_path(&canon_target)
                 || (access == SandboxAccessKind::Write && is_git_config_path(&canon_target)))
@@ -2018,9 +2148,6 @@ impl SandboxEngine {
                 SB_RULE_SENSITIVE_PATH,
                 SB_ERR_SENSITIVE_PATH.to_string(),
             );
-        }
-        if policy.get_mode() == SandboxMode::FullAccess {
-            return SandboxDecision::allow(backend, Some(canon_target), Vec::new());
         }
         if access == SandboxAccessKind::Write
             && matches!(
@@ -2116,6 +2243,13 @@ impl SandboxEngine {
         if policy.get_mode() == SandboxMode::Disabled {
             return SandboxDecision::allow(backend, None, Vec::new());
         }
+        if policy.is_unrestricted() {
+            let joined_full: String = request.audit_target();
+            if let Some(deny) = Self::check_dangerous_patterns(policy, backend, &joined_full) {
+                return deny;
+            }
+            return SandboxDecision::allow(backend, None, Vec::new());
+        }
         let mut warnings: Vec<String> = Vec::new();
         if request.get_use_shell() {
             return Self::eval_shell_line(policy, backend, program_trimmed, &mut warnings);
@@ -2203,7 +2337,10 @@ impl SandboxEngine {
         if trimmed.as_bytes().contains(&SB_NUL_BYTE) {
             return SandboxDecision::deny(backend, SB_RULE_NULL_BYTE, SB_ERR_NUL_BYTE.to_string());
         }
-        if policy.get_mode() != SandboxMode::FullAccess {
+        if matches!(
+            policy.get_mode(),
+            SandboxMode::ReadOnly | SandboxMode::Restricted
+        ) {
             if let Some(tok) = find_shell_injection_token(trimmed) {
                 return SandboxDecision::deny(
                     backend,
@@ -2226,26 +2363,51 @@ impl SandboxEngine {
         if let Some(deny) = Self::check_dangerous_patterns(policy, backend, trimmed) {
             return deny;
         }
-        let words: Vec<String> = split_shell_words(trimmed);
+        let unrestricted: bool = policy.is_unrestricted();
+        let words: Vec<String> = split_shell_tokens(trimmed);
         let mut expect_cmd: bool = true;
         let mut expect_write_target: bool = false;
         let mut active_cmd: String = String::new();
         let mut active_args: Vec<String> = Vec::new();
         for word in &words {
             if expect_write_target {
-                let dec: SandboxDecision =
-                    Self::eval_path(policy, backend, Path::new(word), SandboxAccessKind::Write);
-                if !dec.is_allowed() {
-                    return dec;
+                if !is_safe_device_path(word) {
+                    let dec: SandboxDecision =
+                        Self::eval_path(policy, backend, Path::new(word), SandboxAccessKind::Write);
+                    if !dec.is_allowed() {
+                        return dec;
+                    }
                 }
                 expect_write_target = false;
                 continue;
             }
-            if word == ">" || word == ">>" || word == "1>" || word == "2>" {
+            if word == ">"
+                || word == ">>"
+                || word == "1>"
+                || word == "2>"
+                || word == "&>"
+                || word == "1>>"
+                || word == "2>>"
+                || word == "&>>"
+            {
                 expect_write_target = true;
                 continue;
             }
-            if word == "&&" || word == "||" || word == "|" {
+            if let Some(attached_target) = extract_attached_redirection_target(word) {
+                if !attached_target.is_empty() && !is_safe_device_path(attached_target) {
+                    let dec: SandboxDecision = Self::eval_path(
+                        policy,
+                        backend,
+                        Path::new(attached_target),
+                        SandboxAccessKind::Write,
+                    );
+                    if !dec.is_allowed() {
+                        return dec;
+                    }
+                }
+                continue;
+            }
+            if word == "&&" || word == "||" || word == "|" || word == ";" || word == "\n" {
                 if !active_cmd.is_empty()
                     && let Some(deny) = Self::check_network_command(
                         policy,
@@ -2263,8 +2425,16 @@ impl SandboxEngine {
                 continue;
             }
             if expect_cmd {
+                if is_shell_env_assignment(word) {
+                    continue;
+                }
                 let cmd_name: String = normalize_command_name(word);
-                if cmd_name == SB_SHELL_EVAL_PREFIX || cmd_name == SB_SHELL_EXEC_PREFIX {
+                if SB_SHELL_KEYWORDS.contains(&cmd_name.as_str()) {
+                    continue;
+                }
+                if !unrestricted
+                    && (cmd_name == SB_SHELL_EVAL_PREFIX || cmd_name == SB_SHELL_EXEC_PREFIX)
+                {
                     return SandboxDecision::deny(
                         backend,
                         SB_RULE_SHELL_INJECTION,
@@ -2277,15 +2447,39 @@ impl SandboxEngine {
                 active_cmd = cmd_name;
                 expect_cmd = false;
             } else {
-                if let Some(path_str) = extract_path_like_arg(word) {
-                    let dec: SandboxDecision = Self::eval_path(
-                        policy,
-                        backend,
-                        Path::new(path_str),
-                        SandboxAccessKind::Read,
-                    );
-                    if !dec.is_allowed() {
-                        return dec;
+                if let Some(inner_sub) = word.strip_prefix("$(") {
+                    let inner_cmd: String = normalize_command_name(inner_sub.trim_end_matches(')'));
+                    if !inner_cmd.is_empty() {
+                        if !unrestricted
+                            && (inner_cmd == SB_SHELL_EVAL_PREFIX
+                                || inner_cmd == SB_SHELL_EXEC_PREFIX)
+                        {
+                            return SandboxDecision::deny(
+                                backend,
+                                SB_RULE_SHELL_INJECTION,
+                                format!("forbidden shell builtin `{inner_cmd}`"),
+                            );
+                        }
+                        if let Some(deny) = Self::check_command_name(policy, backend, &inner_cmd) {
+                            return deny;
+                        }
+                    }
+                } else {
+                    let cleaned_word: &str = if word.ends_with(')') && !word.contains('(') {
+                        word.trim_end_matches(')')
+                    } else {
+                        word.as_str()
+                    };
+                    if let Some(path_str) = extract_path_like_arg(cleaned_word) {
+                        let dec: SandboxDecision = Self::eval_path(
+                            policy,
+                            backend,
+                            Path::new(path_str),
+                            SandboxAccessKind::Read,
+                        );
+                        if !dec.is_allowed() {
+                            return dec;
+                        }
                     }
                 }
                 active_args.push(word.clone());
@@ -2347,6 +2541,9 @@ impl SandboxEngine {
         backend: SandboxBackend,
         cmd_name: &str,
     ) -> Option<SandboxDecision> {
+        if policy.is_unrestricted() {
+            return None;
+        }
         if policy
             .get_denied_commands()
             .iter()
@@ -2357,9 +2554,6 @@ impl SandboxEngine {
                 SB_RULE_CMD_DENIED,
                 format!("command `{cmd_name}` is denied by sandbox policy"),
             ));
-        }
-        if policy.get_mode() == SandboxMode::FullAccess {
-            return None;
         }
         let allowlist: &[String] = policy.get_allowed_commands();
         if policy.get_mode() == SandboxMode::Restricted {
@@ -2662,7 +2856,10 @@ impl SandboxEngine {
                 if let Ok(entries) = fs::read_dir(root) {
                     for entry in entries.flatten() {
                         let name: String = entry.file_name().to_string_lossy().to_ascii_lowercase();
-                        if (name == SB_DOTENV_NAME || name.starts_with(SB_DOTENV_PREFIX))
+                        let is_safe_dotenv: bool =
+                            SB_DOTENV_SAFE_EXEMPTIONS.contains(&name.as_str());
+                        if !is_safe_dotenv
+                            && (name == SB_DOTENV_NAME || name.starts_with(SB_DOTENV_PREFIX))
                             && masked_paths.insert(entry.path())
                         {
                             Self::append_bwrap_mask(&entry.path(), &mut args);

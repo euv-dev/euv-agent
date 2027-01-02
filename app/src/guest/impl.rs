@@ -969,8 +969,11 @@ impl AgentGuestApp {
             let mut rel: ReleaseUpdateSnapshot = st.get_release_update_snapshot().get_untracked();
             let _: &mut ReleaseUpdateSnapshot = rel
                 .set_current_version(resolved.to_string())
-                .set_latest_version(resolved.to_string())
                 .set_full_app_wasm_active(true);
+            let existing_latest: &str = rel.get_latest_version().trim();
+            if existing_latest.is_empty() || ReleaseInfo::is_newer(existing_latest, resolved) {
+                let _: &mut ReleaseUpdateSnapshot = rel.set_latest_version(resolved.to_string());
+            }
             let _: bool = st.get_release_update_snapshot().set(rel);
         }
     }

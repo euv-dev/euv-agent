@@ -127,6 +127,7 @@ jobs:
           VERSION="$(python -B scripts/package_version.py)"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           export EUV_BUILD_VERSION="$VERSION"
+          BASE_RUSTFLAGS="${RUSTFLAGS:-}"
           if [ "${{ matrix.cli_target }}" = "linux" ]; then
             export EUV_LINUX_GLIBC="2.28"
             export EUV_LINUX_DEB_EXTRA_DEPENDS="libxkbcommon0"
@@ -136,30 +137,42 @@ jobs:
             test -f "${XKB_REAL}"
             cp -f "${XKB_REAL}" "${XKB_LINK_DIR}/libxkbcommon.so"
             ln -sfn "libxkbcommon.so" "${XKB_LINK_DIR}/libxkbcommon.so.0"
-            export RUSTFLAGS="${RUSTFLAGS:+${RUSTFLAGS} }-L native=${XKB_LINK_DIR} -C link-arg=-Wl,--allow-shlib-undefined"
+            export RUSTFLAGS="${BASE_RUSTFLAGS:+${BASE_RUSTFLAGS} }-L native=${XKB_LINK_DIR} -C link-arg=-Wl,--allow-shlib-undefined"
             cargo zigbuild --release --target "${{ matrix.target }}.${EUV_LINUX_GLIBC}" -p euv-agent-app --bin euv-agent
+            cargo zigbuild --release --target "${{ matrix.target }}.${EUV_LINUX_GLIBC}" -p euv-agent-cli --bin euv-agent-cli
           elif [ "${{ matrix.cli_target }}" = "windows" ]; then
-            export RUSTFLAGS="${RUSTFLAGS:+${RUSTFLAGS} }-C target-feature=+crt-static"
+            export RUSTFLAGS="${BASE_RUSTFLAGS:+${BASE_RUSTFLAGS} }-C target-feature=+crt-static"
             cargo build --release --target "${{ matrix.target }}" -p euv-agent-app --bin euv-agent
+            cargo build --release --target "${{ matrix.target }}" -p euv-agent-cli --bin euv-agent-cli
           else
             cargo build --release --target "${{ matrix.target }}" -p euv-agent-app --bin euv-agent
+            cargo build --release --target "${{ matrix.target }}" -p euv-agent-cli --bin euv-agent-cli
           fi
           if [ ! -x "../euv/target/cli-fast/euv${{ matrix.ext }}" ]; then
             RUSTFLAGS="" cargo build --manifest-path ../euv/Cargo.toml --profile cli-fast -p euv-cli --bin euv
           fi
           BIN_PATH="target/${{ matrix.target }}/release/euv-agent${{ matrix.ext }}"
+          CLI_BIN="target/${{ matrix.target }}/release/euv-agent-cli${{ matrix.ext }}"
           test -f "${BIN_PATH}"
+          test -f "${CLI_BIN}"
           if [ "${{ matrix.cli_target }}" = "linux" ]; then
             MAX_GLIBC="$(objdump -T "${BIN_PATH}" | grep -oE 'GLIBC_[0-9]+\.[0-9]+' | sort -Vu | tail -n 1 || true)"
             echo "Verified Linux max GLIBC symbol: ${MAX_GLIBC:-none}"
             python3 -c 'import sys; s=sys.argv[1]; v=tuple(int(x) for x in s.removeprefix("GLIBC_").split(".")); assert v <= (2, 28), f"GLIBC too new: {s}"' "${MAX_GLIBC:-GLIBC_2.17}"
+            CLI_MAX_GLIBC="$(objdump -T "${CLI_BIN}" | grep -oE 'GLIBC_[0-9]+\.[0-9]+' | sort -Vu | tail -n 1 || true)"
+            echo "Verified Linux CLI max GLIBC symbol: ${CLI_MAX_GLIBC:-none}"
+            python3 -c 'import sys; s=sys.argv[1]; v=tuple(int(x) for x in s.removeprefix("GLIBC_").split(".")); assert v <= (2, 28), f"CLI GLIBC too new: {s}"' "${CLI_MAX_GLIBC:-GLIBC_2.17}"
           elif [ "${{ matrix.cli_target }}" = "windows" ] && command -v objdump >/dev/null 2>&1; then
             ! objdump -p "${BIN_PATH}" | grep -iE 'DLL Name: VCRUNTIME140|GetDpiForWindow'
+            ! objdump -p "${CLI_BIN}" | grep -iE 'DLL Name: VCRUNTIME140|GetDpiForWindow'
           fi
           if [ "${{ matrix.smoke }}" = "true" ]; then
             "${BIN_PATH}" --headless --software --workspace .
+            "${CLI_BIN}" --version
+            "${CLI_BIN}" status --json --workspace .
           fi
           OUT_DIR="dist/client-${{ matrix.platform }}"
+          CLI_STAGE_DIR="dist/cli-${{ matrix.platform }}"
           INSTALLER_NAME="$(eval "echo \"${{ matrix.installer_name }}\"")"
           ../euv/target/cli-fast/euv${{ matrix.ext }} build \
             --target "${{ matrix.cli_target }}" \
@@ -172,6 +185,26 @@ jobs:
             --out-dir "${OUT_DIR}" \
             --installer "${OUT_DIR}/${INSTALLER_NAME}"
           test -s "${OUT_DIR}/${INSTALLER_NAME}"
+          mkdir -p "${CLI_STAGE_DIR}"
+          cp "${CLI_BIN}" "${OUT_DIR}/euv-agent-cli${{ matrix.ext }}"
+          cp "${CLI_BIN}" "${CLI_STAGE_DIR}/euv-agent-cli${{ matrix.ext }}"
+          cp cli/README.md "${CLI_STAGE_DIR}/README.md"
+          if [ -f LICENSE ]; then cp LICENSE "${CLI_STAGE_DIR}/LICENSE"; fi
+          printf '%s' "$VERSION" > "${CLI_STAGE_DIR}/VERSION"
+          if [ "${{ matrix.cli_target }}" = "windows" ]; then
+            CLI_ARCHIVE_NAME="euv-agent-cli-${VERSION}-${{ matrix.platform }}.zip"
+            if command -v zip >/dev/null 2>&1; then
+              (cd "${CLI_STAGE_DIR}" && zip -rq "../client-${{ matrix.platform }}/${CLI_ARCHIVE_NAME}" .)
+            else
+              powershell -NoProfile -Command "Compress-Archive -Path '${CLI_STAGE_DIR}/*' -DestinationPath '${OUT_DIR}/${CLI_ARCHIVE_NAME}' -Force"
+            fi
+          else
+            CLI_ARCHIVE_NAME="euv-agent-cli-${VERSION}-${{ matrix.platform }}.tar.gz"
+            tar -czf "${OUT_DIR}/${CLI_ARCHIVE_NAME}" -C "${CLI_STAGE_DIR}" .
+          fi
+          test -s "${OUT_DIR}/euv-agent-cli${{ matrix.ext }}"
+          test -s "${OUT_DIR}/${CLI_ARCHIVE_NAME}"
+          rm -rf "${CLI_STAGE_DIR}"
           if [ "${{ matrix.cli_target }}" = "linux" ] && command -v dpkg-deb >/dev/null 2>&1; then
             DEB_DEPS="$(dpkg-deb -f "${OUT_DIR}/${INSTALLER_NAME}" Depends)"
             echo "Verified Debian Depends: ${DEB_DEPS}"
@@ -306,15 +339,24 @@ jobs:
             fi
             MACOS_RUSTFLAGS="${BASE_RUSTFLAGS:+${BASE_RUSTFLAGS} }-C link-arg=-Wl,-weak_framework,ScreenCaptureKit"
             RUSTFLAGS="${MACOS_RUSTFLAGS}" cargo build --release --target "${TARGET}" -p euv-agent-app --bin euv-agent
+            RUSTFLAGS="${MACOS_RUSTFLAGS}" cargo build --release --target "${TARGET}" -p euv-agent-cli --bin euv-agent-cli
             BIN_PATH="target/${TARGET}/release/euv-agent"
+            CLI_BIN="target/${TARGET}/release/euv-agent-cli"
             test -f "${BIN_PATH}"
+            test -f "${CLI_BIN}"
             otool -l "${BIN_PATH}" | grep -E "minos ${MACOSX_DEPLOYMENT_TARGET}|version ${MACOSX_DEPLOYMENT_TARGET}"
             ! otool -L "${BIN_PATH}" | grep -F 'ScreenCaptureKit' | grep -v 'weak'
+            otool -l "${CLI_BIN}" | grep -E "minos ${MACOSX_DEPLOYMENT_TARGET}|version ${MACOSX_DEPLOYMENT_TARGET}"
+            ! otool -L "${CLI_BIN}" | grep -F 'ScreenCaptureKit' | grep -v 'weak'
             if [ "${SMOKE}" = "true" ]; then
               "${BIN_PATH}" --headless --software --workspace .
+              "${CLI_BIN}" --version
+              "${CLI_BIN}" status --json --workspace .
             fi
             OUT_DIR="dist/client-${PLATFORM}"
+            CLI_STAGE_DIR="dist/cli-${PLATFORM}"
             INSTALLER_NAME="EuvAgent-${VERSION}-macos-${DMG_ARCH}.dmg"
+            CLI_ARCHIVE_NAME="euv-agent-cli-${VERSION}-macos-${DMG_ARCH}.tar.gz"
             RUSTFLAGS="${MACOS_RUSTFLAGS}" ../euv/target/cli-fast/euv build \
               --target macos \
               --rust-target "${TARGET}" \
@@ -326,6 +368,16 @@ jobs:
               --out-dir "${OUT_DIR}" \
               --installer "${OUT_DIR}/${INSTALLER_NAME}"
             test -s "${OUT_DIR}/${INSTALLER_NAME}"
+            mkdir -p "${CLI_STAGE_DIR}"
+            cp "${CLI_BIN}" "${OUT_DIR}/euv-agent-cli"
+            cp "${CLI_BIN}" "${CLI_STAGE_DIR}/euv-agent-cli"
+            cp cli/README.md "${CLI_STAGE_DIR}/README.md"
+            if [ -f LICENSE ]; then cp LICENSE "${CLI_STAGE_DIR}/LICENSE"; fi
+            printf '%s' "$VERSION" > "${CLI_STAGE_DIR}/VERSION"
+            tar -czf "${OUT_DIR}/${CLI_ARCHIVE_NAME}" -C "${CLI_STAGE_DIR}" .
+            test -s "${OUT_DIR}/euv-agent-cli"
+            test -s "${OUT_DIR}/${CLI_ARCHIVE_NAME}"
+            rm -rf "${CLI_STAGE_DIR}"
             cp README.md "${OUT_DIR}/README.md"
             printf '%s' "$VERSION" > "${OUT_DIR}/VERSION"
             ls -lh "${OUT_DIR}"

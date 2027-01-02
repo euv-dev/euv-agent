@@ -326,6 +326,167 @@ fn validate_git_clone_source(sandbox: &SandboxEngine, trimmed_url: &str) -> Resu
     Ok(trimmed_url.to_string())
 }
 
+/// Pre-evaluates sandbox network and path policies for a `git clone` request, returning a structured [`SandboxDecision`] when blocked by an escalatable or fail-closed sandbox rule.
+///
+/// # Arguments
+///
+/// - `&SandboxEngine` - Enforcing sandbox engine.
+/// - `&Path` - Workspace root directory.
+/// - `&str` - Repository URL or local bare path.
+/// - `Option<&str>` - Optional target directory name or path.
+///
+/// # Returns
+///
+/// - `Result<(), SandboxDecision>` - `Ok(())` when sandbox policies allow cloning, or the blocking [`SandboxDecision`].
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn check_git_clone_sandbox_decision(
+    sandbox: &SandboxEngine,
+    workspace_root: &Path,
+    url: &str,
+    target_dir: Option<&str>,
+) -> Result<(), SandboxDecision> {
+    let backend: SandboxBackend = sandbox.capabilities().get_backend();
+    let trimmed_url: &str = url.trim();
+    if trimmed_url.is_empty() {
+        return Err(SandboxDecision::deny(
+            backend,
+            SB_RULE_EMPTY_CMD,
+            ERR_EMPTY_COMMAND_INPUT.to_string(),
+        ));
+    }
+    if trimmed_url.contains('\0') || trimmed_url.starts_with('-') {
+        return Err(SandboxDecision::deny(
+            backend,
+            SB_RULE_INVALID_PATH,
+            ERR_GIT_CLONE_INVALID_URL.to_string(),
+        ));
+    }
+    let lower: String = trimmed_url.to_ascii_lowercase();
+    if lower.starts_with(GIT_EXT_SCHEME_PREFIX) {
+        return Err(SandboxDecision::deny(
+            backend,
+            SB_RULE_INVALID_PATH,
+            ERR_GIT_CLONE_INVALID_URL.to_string(),
+        ));
+    }
+    let network: SandboxNetworkPolicy = sandbox.policy().effective_network();
+    if lower.starts_with(GIT_FILE_SCHEME_PREFIX) {
+        let rest: &str = &trimmed_url[GIT_FILE_SCHEME_PREFIX.len()..];
+        let localhost_len: usize = GIT_FILE_LOCALHOST.len();
+        let local_str: &str = if rest.starts_with('/') {
+            rest
+        } else if rest
+            .as_bytes()
+            .get(..localhost_len)
+            .is_some_and(|host: &[u8]| host.eq_ignore_ascii_case(GIT_FILE_LOCALHOST.as_bytes()))
+            && rest.as_bytes().get(localhost_len) == Some(&b'/')
+        {
+            &rest[localhost_len..]
+        } else {
+            return Err(SandboxDecision::deny(
+                backend,
+                SB_RULE_INVALID_PATH,
+                ERR_GIT_CLONE_INVALID_URL.to_string(),
+            ));
+        };
+        let dec: SandboxDecision =
+            sandbox.check_path(Path::new(local_str), SandboxAccessKind::Read);
+        if !dec.is_allowed() {
+            return Err(dec);
+        }
+    } else if let Some(host) = extract_url_host(trimmed_url) {
+        if !network.allows_host(&host) {
+            let rule: &str = if matches!(network, SandboxNetworkPolicy::DenyAll) {
+                SB_RULE_NETWORK_DENIED
+            } else {
+                SB_RULE_HOST_NOT_ALLOWED
+            };
+            return Err(SandboxDecision::deny(
+                backend,
+                rule,
+                ERR_GIT_CLONE_NETWORK_DENIED.to_string(),
+            ));
+        }
+    } else if trimmed_url.contains("://") {
+        return Err(SandboxDecision::deny(
+            backend,
+            SB_RULE_INVALID_PATH,
+            ERR_GIT_CLONE_INVALID_URL.to_string(),
+        ));
+    } else {
+        let is_win_drive: bool = trimmed_url.len() >= 2
+            && trimmed_url.as_bytes()[0].is_ascii_alphabetic()
+            && trimmed_url.as_bytes()[1] == b':';
+        if !is_win_drive
+            && let Some((lhs, _)) = trimmed_url.split_once(':')
+            && !lhs.contains('/')
+            && !lhs.contains('\\')
+        {
+            if lhs.is_empty() || trimmed_url.contains("::") {
+                return Err(SandboxDecision::deny(
+                    backend,
+                    SB_RULE_INVALID_PATH,
+                    ERR_GIT_CLONE_INVALID_URL.to_string(),
+                ));
+            }
+            let host: &str = lhs.rsplit('@').next().unwrap_or("");
+            if !network.allows_host(host) {
+                let rule: &str = if matches!(network, SandboxNetworkPolicy::DenyAll) {
+                    SB_RULE_NETWORK_DENIED
+                } else {
+                    SB_RULE_HOST_NOT_ALLOWED
+                };
+                return Err(SandboxDecision::deny(
+                    backend,
+                    rule,
+                    ERR_GIT_CLONE_NETWORK_DENIED.to_string(),
+                ));
+            }
+        } else {
+            let dec: SandboxDecision =
+                sandbox.check_path(Path::new(trimmed_url), SandboxAccessKind::Read);
+            if !dec.is_allowed() {
+                return Err(dec);
+            }
+        }
+    }
+    let folder_rel: String = target_dir
+        .map(|val: &str| val.trim().to_string())
+        .filter(|val: &String| !val.is_empty())
+        .unwrap_or_else(|| derive_clone_folder_name(trimmed_url));
+    let canon_root: PathBuf = canonicalize_with_leaf(workspace_root, Path::new(""))
+        .map_err(|err: String| SandboxDecision::deny(backend, SB_RULE_INVALID_PATH, err))?;
+    let canon_dest: PathBuf = canonicalize_with_leaf(&canon_root, Path::new(&folder_rel))
+        .map_err(|err: String| SandboxDecision::deny(backend, SB_RULE_INVALID_PATH, err))?;
+    let dst_dec: SandboxDecision = sandbox.check_path(&canon_dest, SandboxAccessKind::Write);
+    if !dst_dec.is_allowed() {
+        return Err(dst_dec);
+    }
+    Ok(())
+}
+
+/// WebAssembly stub for `check_git_clone_sandbox_decision`.
+///
+/// # Arguments
+///
+/// - `&SandboxEngine` - Unused sandbox engine on WebAssembly.
+/// - `&Path` - Unused workspace root on WebAssembly.
+/// - `&str` - Unused repository URL on WebAssembly.
+/// - `Option<&str>` - Unused destination directory on WebAssembly.
+///
+/// # Returns
+///
+/// - `Result<(), SandboxDecision>` - Always returns `Ok(())` on WebAssembly so execution falls through to the peer-forwarding error.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn check_git_clone_sandbox_decision(
+    _sandbox: &SandboxEngine,
+    _workspace_root: &Path,
+    _url: &str,
+    _target_dir: Option<&str>,
+) -> Result<(), SandboxDecision> {
+    Ok(())
+}
+
 /// Clones a Git repository safely into `workspace_root` under `sandbox`, blocking flag injection, unauthorized `file://`/local sources, and disallowed network hosts.
 ///
 /// # Arguments
@@ -354,15 +515,13 @@ pub(crate) fn execute_git_clone_with_sandbox(
         .map(|val: &str| val.trim().to_string())
         .filter(|val: &String| !val.is_empty())
         .unwrap_or_else(|| derive_clone_folder_name(trimmed_url));
-    let destination: PathBuf = resolve_workspace_path(workspace_root, &folder_rel)?;
-    let dst_decision: SandboxDecision = sandbox.check_path(&destination, SandboxAccessKind::Write);
-    if !dst_decision.is_allowed() {
-        return Err(format!(
-            "sandbox denied ({}): {}",
-            dst_decision.get_rule(),
-            dst_decision.get_reason()
-        ));
-    }
+    let destination: PathBuf = resolve_sandboxed_path(
+        sandbox,
+        workspace_root,
+        &folder_rel,
+        SandboxAccessKind::Write,
+        false,
+    )?;
     let dest_str: String = destination.to_string_lossy().into_owned();
     let mut req: SandboxCommandRequest = SandboxCommandRequest::program(
         GIT_BIN.to_string(),

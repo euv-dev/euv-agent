@@ -570,16 +570,18 @@ fn screen_share_forwards_live_image_and_hint_over_remote_pc_chat_stream() {
     let received_messages: Arc<Mutex<Vec<LlmChatMessage>>> = Arc::new(Mutex::new(Vec::new()));
     let rec_clone: Arc<Mutex<Vec<LlmChatMessage>>> = Arc::clone(&received_messages);
     server.set_chat_executor(Arc::new(
-        move |req: &RemoteChatStreamRequest,
-              _cancel: &AtomicBool,
-              on_event: &mut dyn FnMut(LlmStreamEvent)|
-              -> Result<LlmAgentTurnResult, String> {
+        move |req: RemoteChatStreamRequest,
+              _resolved: Option<ResolvedRemoteChatModel>,
+              _cancel: Arc<AtomicBool>,
+              mut on_event: Box<dyn FnMut(RemoteStreamEvent) -> bool + Send>| {
             if let Ok(mut guard) = rec_clone.lock() {
                 *guard = req.get_messages().clone();
             }
             let reply: String = "I can see the attached green screen.".to_string();
-            on_event(LlmStreamEvent::Delta(reply.clone()));
-            Ok(LlmAgentTurnResult::new(reply, String::new(), 0, 10, 12, 1))
+            let _: bool = on_event(RemoteStreamEvent::Delta(reply.clone()));
+            let _: bool = on_event(RemoteStreamEvent::Completed(Box::new(Ok(
+                LlmAgentTurnResult::new(reply, String::new(), 0, 10, 12, 1),
+            ))));
         },
     ));
     let pair_uri: String = format!(

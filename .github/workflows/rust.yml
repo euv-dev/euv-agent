@@ -159,6 +159,7 @@ jobs:
               "python3 -B scripts/test/test-android-cargo.py",
               "python3 -B scripts/test/test-mobile-host-scripts.py",
               "python3 -B scripts/test/test-hot-update-e2e.py",
+              "python3 -B scripts/test/test-automation-suites.py",
           )
 
           def run_one(command: str) -> tuple[str, int, str]:
@@ -201,6 +202,77 @@ jobs:
           set -euo pipefail
           python3 -B scripts/test/workspace_tests.py fast
           cargo run --profile fast -p euv-agent-app -- --headless --software --workspace .
+          cargo run --profile fast -p euv-agent-cli -- --version
+          cargo run --profile fast -p euv-agent-cli -- --help
+          cargo run --profile fast -p euv-agent-cli -- status --json --workspace .
+
+  automation:
+    needs: [check]
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: checkout euv-agent
+        uses: actions/checkout@v4
+        with:
+          path: euv-agent
+
+      - name: checkout sibling workspace dependencies
+        uses: ./euv-agent/.github/actions/checkout-siblings
+        with:
+          token: ${{ secrets.SIBLING_REPO_TOKEN }}
+
+      - name: setup python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+
+      - name: install linux accessibility link deps
+        run: |
+          set -euo pipefail
+          for i in 1 2 3; do
+            if sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends libxkbcommon-dev; then
+              exit 0
+            fi
+            [ "$i" -lt 3 ] && sleep "$((i * 5))"
+          done
+          exit 1
+
+      - name: setup rust with webassembly target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+          targets: wasm32-unknown-unknown
+      - name: reuse cargo dependencies
+        uses: ./euv-agent/.github/actions/cache-cargo
+        with:
+          lane: ci-automation
+
+      - name: cache euv-cli binary
+        uses: actions/cache@v4
+        with:
+          path: euv/target/cli-fast/euv
+          key: euv-cli-fast-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('euv-agent/.github/actions/checkout-siblings/revisions.lock') }}
+
+      - name: build euv-cli if missing
+        run: |
+          set -euo pipefail
+          if [ ! -x "../euv/target/cli-fast/euv" ]; then
+            cargo build --manifest-path ../euv/Cargo.toml --profile cli-fast -p euv-cli --bin euv
+          fi
+
+      - name: run automation suite runner fixtures
+        run: python3 -B scripts/test/test-automation-suites.py
+
+      - name: run parallel batch automation suites
+        run: python3 -B scripts/test/run_automation_suites.py --mode ci --with-guest-wasm --json-out target/automation/report.json
+
+      - name: upload automation suite report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: euv-agent-automation-report
+          path: euv-agent/target/automation/report.json
+          if-no-files-found: error
 
   coverage:
     needs: [check]
@@ -469,6 +541,8 @@ jobs:
           RUSTFLAGS='-D warnings -C target-feature=+bulk-memory --cfg getrandom_backend="wasm_js"' \
             cargo check --workspace --lib --target wasm32-unknown-unknown
           RUSTFLAGS='-D warnings' \
+            cargo check -p euv-agent-session --lib --target wasm32-unknown-unknown --features guest-wasm
+          RUSTFLAGS='-D warnings' \
             cargo check -p euv-agent-app --lib --target wasm32-unknown-unknown --no-default-features --features guest-wasm
 
       - name: run real-artifact hot-update e2e suite
@@ -490,7 +564,8 @@ jobs:
 
   package-android:
     name: package-android-${{ matrix.abi }}
-    needs: [setup, check, clippy, tests, coverage, build, wasm-check]
+    needs:
+      [setup, check, clippy, tests, automation, coverage, build, wasm-check]
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == 'master' && needs.setup.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 35
@@ -639,7 +714,8 @@ jobs:
 
   package-native:
     name: package-${{ matrix.platform }}-${{ matrix.arch }}
-    needs: [setup, check, clippy, tests, coverage, build, wasm-check]
+    needs:
+      [setup, check, clippy, tests, automation, coverage, build, wasm-check]
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == 'master' && needs.setup.result == 'success'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
@@ -758,8 +834,11 @@ jobs:
           VERSION="${{ needs.setup.outputs.version }}"
           export EUV_BUILD_VERSION="$VERSION"
           ASSET_NAME="euv-agent-${VERSION}-${{ matrix.platform }}-${{ matrix.arch }}.${{ matrix.archive_ext }}"
+          CLI_ASSET_NAME="euv-agent-cli-${VERSION}-${{ matrix.platform }}-${{ matrix.arch }}.${{ matrix.archive_ext }}"
           INSTALLER_NAME="${{ matrix.installer_file_prefix }}-${VERSION}-${{ matrix.platform }}-${{ matrix.installer_arch }}${{ matrix.installer_suffix }}"
           STAGE_DIR="dist/client-${{ matrix.platform }}-${{ matrix.arch }}"
+          CLI_STAGE_DIR="dist/cli-${{ matrix.platform }}-${{ matrix.arch }}"
+          BASE_RUSTFLAGS="${RUSTFLAGS:-}"
           if [ "${{ matrix.platform }}" = "linux" ]; then
             export EUV_LINUX_GLIBC="2.28"
             export EUV_LINUX_DEB_EXTRA_DEPENDS="libxkbcommon0"
@@ -769,30 +848,41 @@ jobs:
             test -f "${XKB_REAL}"
             cp -f "${XKB_REAL}" "${XKB_LINK_DIR}/libxkbcommon.so"
             ln -sfn "libxkbcommon.so" "${XKB_LINK_DIR}/libxkbcommon.so.0"
-            export RUSTFLAGS="${RUSTFLAGS:+${RUSTFLAGS} }-L native=${XKB_LINK_DIR} -C link-arg=-Wl,--allow-shlib-undefined"
+            export RUSTFLAGS="${BASE_RUSTFLAGS:+${BASE_RUSTFLAGS} }-L native=${XKB_LINK_DIR} -C link-arg=-Wl,--allow-shlib-undefined"
             cargo zigbuild --release --target "${{ matrix.target }}.${EUV_LINUX_GLIBC}" -p euv-agent-app --bin euv-agent
+            cargo zigbuild --release --target "${{ matrix.target }}.${EUV_LINUX_GLIBC}" -p euv-agent-cli --bin euv-agent-cli
           elif [ "${{ matrix.platform }}" = "windows" ]; then
-            export RUSTFLAGS="${RUSTFLAGS:+${RUSTFLAGS} }-C target-feature=+crt-static"
+            export RUSTFLAGS="${BASE_RUSTFLAGS:+${BASE_RUSTFLAGS} }-C target-feature=+crt-static"
             cargo build --release --target "${{ matrix.target }}" -p euv-agent-app --bin euv-agent
+            cargo build --release --target "${{ matrix.target }}" -p euv-agent-cli --bin euv-agent-cli
           else
             cargo build --release --target "${{ matrix.target }}" -p euv-agent-app --bin euv-agent
+            cargo build --release --target "${{ matrix.target }}" -p euv-agent-cli --bin euv-agent-cli
           fi
           if [ ! -x "../euv/target/cli-fast/euv${{ matrix.ext }}" ]; then
             RUSTFLAGS="" cargo build --manifest-path ../euv/Cargo.toml --profile cli-fast -p euv-cli --bin euv
           fi
           BIN_PATH="target/${{ matrix.target }}/release/euv-agent${{ matrix.ext }}"
+          CLI_BIN="target/${{ matrix.target }}/release/euv-agent-cli${{ matrix.ext }}"
           test -f "${BIN_PATH}"
+          test -f "${CLI_BIN}"
           if [ "${{ matrix.platform }}" = "linux" ]; then
             MAX_GLIBC="$(objdump -T "${BIN_PATH}" | grep -oE 'GLIBC_[0-9]+\.[0-9]+' | sort -Vu | tail -n 1 || true)"
             echo "Verified Linux max GLIBC symbol: ${MAX_GLIBC:-none}"
             python3 -c 'import sys; s=sys.argv[1]; v=tuple(int(x) for x in s.removeprefix("GLIBC_").split(".")); assert v <= (2, 28), f"GLIBC too new: {s}"' "${MAX_GLIBC:-GLIBC_2.17}"
+            CLI_MAX_GLIBC="$(objdump -T "${CLI_BIN}" | grep -oE 'GLIBC_[0-9]+\.[0-9]+' | sort -Vu | tail -n 1 || true)"
+            echo "Verified Linux CLI max GLIBC symbol: ${CLI_MAX_GLIBC:-none}"
+            python3 -c 'import sys; s=sys.argv[1]; v=tuple(int(x) for x in s.removeprefix("GLIBC_").split(".")); assert v <= (2, 28), f"CLI GLIBC too new: {s}"' "${CLI_MAX_GLIBC:-GLIBC_2.17}"
           elif [ "${{ matrix.platform }}" = "windows" ] && command -v objdump >/dev/null 2>&1; then
             ! objdump -p "${BIN_PATH}" | grep -iE 'DLL Name: VCRUNTIME140|GetDpiForWindow'
+            ! objdump -p "${CLI_BIN}" | grep -iE 'DLL Name: VCRUNTIME140|GetDpiForWindow'
           fi
           if [ "${{ matrix.smoke }}" = "true" ]; then
             "${BIN_PATH}" --headless --software --workspace .
+            "${CLI_BIN}" --version
+            "${CLI_BIN}" status --json --workspace .
           fi
-          mkdir -p "${STAGE_DIR}" dist/release-assets
+          mkdir -p "${STAGE_DIR}" "${CLI_STAGE_DIR}" dist/release-assets
           ../euv/target/cli-fast/euv${{ matrix.ext }} build \
             --target "${{ matrix.platform }}" \
             --rust-target "${{ matrix.target }}" \
@@ -804,8 +894,23 @@ jobs:
             --out-dir "${STAGE_DIR}" \
             --archive "dist/release-assets/${ASSET_NAME}" \
             --installer "dist/release-assets/${INSTALLER_NAME}"
+          cp "${CLI_BIN}" "${CLI_STAGE_DIR}/euv-agent-cli${{ matrix.ext }}"
+          cp cli/README.md "${CLI_STAGE_DIR}/README.md"
+          if [ -f LICENSE ]; then cp LICENSE "${CLI_STAGE_DIR}/LICENSE"; fi
+          printf '%s' "$VERSION" > "${CLI_STAGE_DIR}/VERSION"
+          if [ "${{ matrix.archive_ext }}" = "zip" ]; then
+            if command -v zip >/dev/null 2>&1; then
+              (cd "${CLI_STAGE_DIR}" && zip -rq "../../dist/release-assets/${CLI_ASSET_NAME}" .)
+            else
+              powershell -NoProfile -Command "Compress-Archive -Path '${CLI_STAGE_DIR}/*' -DestinationPath 'dist/release-assets/${CLI_ASSET_NAME}' -Force"
+            fi
+          else
+            tar -czf "dist/release-assets/${CLI_ASSET_NAME}" -C "${CLI_STAGE_DIR}" .
+          fi
           test -s "dist/release-assets/${ASSET_NAME}"
           test -s "dist/release-assets/${INSTALLER_NAME}"
+          test -s "dist/release-assets/${CLI_ASSET_NAME}"
+          rm -rf "${CLI_STAGE_DIR}"
           if [ "${{ matrix.platform }}" = "linux" ] && command -v dpkg-deb >/dev/null 2>&1; then
             DEB_DEPS="$(dpkg-deb -f "dist/release-assets/${INSTALLER_NAME}" Depends)"
             echo "Verified Debian Depends: ${DEB_DEPS}"
@@ -823,7 +928,8 @@ jobs:
           if-no-files-found: error
 
   package-web-wasm:
-    needs: [setup, check, clippy, tests, coverage, build, wasm-check]
+    needs:
+      [setup, check, clippy, tests, automation, coverage, build, wasm-check]
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == 'master' && needs.setup.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -934,7 +1040,8 @@ jobs:
           if-no-files-found: error
 
   package-apple:
-    needs: [setup, check, clippy, tests, coverage, build, wasm-check]
+    needs:
+      [setup, check, clippy, tests, automation, coverage, build, wasm-check]
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == 'master' && needs.setup.result == 'success'
     runs-on: macos-15-intel
     timeout-minutes: 240
@@ -1007,17 +1114,26 @@ jobs:
             MACOS_RUSTFLAGS="${BASE_RUSTFLAGS:+${BASE_RUSTFLAGS} }-C link-arg=-Wl,-weak_framework,ScreenCaptureKit"
             ASSET_NAME="euv-agent-${VERSION}-macos-${ARCH}.tar.gz"
             INSTALLER_NAME="EuvAgent-${VERSION}-macos-${ARCH}.dmg"
+            CLI_ASSET_NAME="euv-agent-cli-${VERSION}-macos-${ARCH}.tar.gz"
             STAGE_DIR="dist/client-macos-${ARCH}"
+            CLI_STAGE_DIR="dist/cli-macos-${ARCH}"
             ASSET_DIR="dist/release-assets-macos-${ARCH}"
             RUSTFLAGS="${MACOS_RUSTFLAGS}" cargo build --release --target "${TARGET}" -p euv-agent-app --bin euv-agent
+            RUSTFLAGS="${MACOS_RUSTFLAGS}" cargo build --release --target "${TARGET}" -p euv-agent-cli --bin euv-agent-cli
             BIN_PATH="target/${TARGET}/release/euv-agent"
+            CLI_BIN="target/${TARGET}/release/euv-agent-cli"
             test -f "${BIN_PATH}"
+            test -f "${CLI_BIN}"
             otool -l "${BIN_PATH}" | grep -E "minos ${MACOSX_DEPLOYMENT_TARGET}|version ${MACOSX_DEPLOYMENT_TARGET}"
             ! otool -L "${BIN_PATH}" | grep -F 'ScreenCaptureKit' | grep -v 'weak'
+            otool -l "${CLI_BIN}" | grep -E "minos ${MACOSX_DEPLOYMENT_TARGET}|version ${MACOSX_DEPLOYMENT_TARGET}"
+            ! otool -L "${CLI_BIN}" | grep -F 'ScreenCaptureKit' | grep -v 'weak'
             if [ "${SMOKE}" = "true" ]; then
               "${BIN_PATH}" --headless --software --workspace .
+              "${CLI_BIN}" --version
+              "${CLI_BIN}" status --json --workspace .
             fi
-            mkdir -p "${STAGE_DIR}" "${ASSET_DIR}"
+            mkdir -p "${STAGE_DIR}" "${CLI_STAGE_DIR}" "${ASSET_DIR}"
             RUSTFLAGS="${MACOS_RUSTFLAGS}" ../euv/target/cli-fast/euv build \
               --target macos \
               --rust-target "${TARGET}" \
@@ -1029,10 +1145,16 @@ jobs:
               --out-dir "${STAGE_DIR}" \
               --archive "${ASSET_DIR}/${ASSET_NAME}" \
               --installer "${ASSET_DIR}/${INSTALLER_NAME}"
+            cp "${CLI_BIN}" "${CLI_STAGE_DIR}/euv-agent-cli"
+            cp cli/README.md "${CLI_STAGE_DIR}/README.md"
+            if [ -f LICENSE ]; then cp LICENSE "${CLI_STAGE_DIR}/LICENSE"; fi
+            printf '%s' "$VERSION" > "${CLI_STAGE_DIR}/VERSION"
+            tar -czf "${ASSET_DIR}/${CLI_ASSET_NAME}" -C "${CLI_STAGE_DIR}" .
             test -s "${ASSET_DIR}/${ASSET_NAME}"
             test -s "${ASSET_DIR}/${INSTALLER_NAME}"
+            test -s "${ASSET_DIR}/${CLI_ASSET_NAME}"
             ls -lh "${ASSET_DIR}"
-            rm -rf "${STAGE_DIR}"
+            rm -rf "${STAGE_DIR}" "${CLI_STAGE_DIR}"
             if [ "${CLEAN}" = "true" ]; then
               rm -rf "target/${TARGET}"
             fi
@@ -1112,6 +1234,7 @@ jobs:
         setup,
         check,
         tests,
+        automation,
         coverage,
         clippy,
         build,
@@ -1123,7 +1246,7 @@ jobs:
       ]
     permissions:
       contents: write
-    if: always() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == 'master' && needs.setup.outputs.tag != '' && needs.check.result == 'success' && needs.tests.result == 'success' && needs.coverage.result == 'success' && needs.clippy.result == 'success' && needs.build.result == 'success' && needs.wasm-check.result == 'success' && needs.package-android.result == 'success' && needs.package-native.result == 'success' && needs.package-web-wasm.result == 'success' && needs.package-apple.result == 'success'
+    if: always() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == 'master' && needs.setup.outputs.tag != '' && needs.check.result == 'success' && needs.tests.result == 'success' && needs.automation.result == 'success' && needs.coverage.result == 'success' && needs.clippy.result == 'success' && needs.build.result == 'success' && needs.wasm-check.result == 'success' && needs.package-android.result == 'success' && needs.package-native.result == 'success' && needs.package-web-wasm.result == 'success' && needs.package-apple.result == 'success'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout euv-agent
@@ -1162,14 +1285,20 @@ jobs:
           WINDOWS_ARM64_SETUP_ASSET="EuvAgent-${VERSION}-windows-aarch64-setup.exe"
           WINDOWS_X86_64_ASSET="euv-agent-${VERSION}-windows-x86_64.zip"
           WINDOWS_ARM64_ASSET="euv-agent-${VERSION}-windows-aarch64.zip"
+          WINDOWS_X86_64_CLI_ASSET="euv-agent-cli-${VERSION}-windows-x86_64.zip"
+          WINDOWS_ARM64_CLI_ASSET="euv-agent-cli-${VERSION}-windows-aarch64.zip"
           MACOS_ARM64_DMG_ASSET="EuvAgent-${VERSION}-macos-arm64.dmg"
           MACOS_X86_64_DMG_ASSET="EuvAgent-${VERSION}-macos-x86_64.dmg"
           MACOS_ARM64_ASSET="euv-agent-${VERSION}-macos-arm64.tar.gz"
           MACOS_X86_64_ASSET="euv-agent-${VERSION}-macos-x86_64.tar.gz"
+          MACOS_ARM64_CLI_ASSET="euv-agent-cli-${VERSION}-macos-arm64.tar.gz"
+          MACOS_X86_64_CLI_ASSET="euv-agent-cli-${VERSION}-macos-x86_64.tar.gz"
           LINUX_X86_64_DEB_ASSET="euv-agent-${VERSION}-linux-amd64.deb"
           LINUX_ARM64_DEB_ASSET="euv-agent-${VERSION}-linux-arm64.deb"
           LINUX_X86_64_ASSET="euv-agent-${VERSION}-linux-x86_64.tar.gz"
           LINUX_ARM64_ASSET="euv-agent-${VERSION}-linux-aarch64.tar.gz"
+          LINUX_X86_64_CLI_ASSET="euv-agent-cli-${VERSION}-linux-x86_64.tar.gz"
+          LINUX_ARM64_CLI_ASSET="euv-agent-cli-${VERSION}-linux-aarch64.tar.gz"
           APK_ARM64_ASSET="EuvAgent-${VERSION}-android-arm64.apk"
           APK_ARMV7_ASSET="EuvAgent-${VERSION}-android-armeabi-v7a.apk"
           APK_X86_64_ASSET="EuvAgent-${VERSION}-android-x86_64.apk"
@@ -1187,14 +1316,20 @@ jobs:
             "$WINDOWS_ARM64_SETUP_ASSET"
             "$WINDOWS_X86_64_ASSET"
             "$WINDOWS_ARM64_ASSET"
+            "$WINDOWS_X86_64_CLI_ASSET"
+            "$WINDOWS_ARM64_CLI_ASSET"
             "$MACOS_ARM64_DMG_ASSET"
             "$MACOS_X86_64_DMG_ASSET"
             "$MACOS_ARM64_ASSET"
             "$MACOS_X86_64_ASSET"
+            "$MACOS_ARM64_CLI_ASSET"
+            "$MACOS_X86_64_CLI_ASSET"
             "$LINUX_X86_64_DEB_ASSET"
             "$LINUX_ARM64_DEB_ASSET"
             "$LINUX_X86_64_ASSET"
             "$LINUX_ARM64_ASSET"
+            "$LINUX_X86_64_CLI_ASSET"
+            "$LINUX_ARM64_CLI_ASSET"
             "$APK_ARM64_ASSET"
             "$APK_ARMV7_ASSET"
             "$APK_X86_64_ASSET"
@@ -1230,14 +1365,20 @@ jobs:
             printf '| Windows Installer | `aarch64` | `%s` | [Download Setup EXE](%s/%s) |\n' "$WINDOWS_ARM64_SETUP_ASSET" "$BASE_URL" "$WINDOWS_ARM64_SETUP_ASSET"
             printf '| Windows Portable | `x86_64` | `%s` | [Download zip](%s/%s) |\n' "$WINDOWS_X86_64_ASSET" "$BASE_URL" "$WINDOWS_X86_64_ASSET"
             printf '| Windows Portable | `aarch64` | `%s` | [Download zip](%s/%s) |\n' "$WINDOWS_ARM64_ASSET" "$BASE_URL" "$WINDOWS_ARM64_ASSET"
+            printf '| Windows CLI | `x86_64` | `%s` | [Download zip](%s/%s) |\n' "$WINDOWS_X86_64_CLI_ASSET" "$BASE_URL" "$WINDOWS_X86_64_CLI_ASSET"
+            printf '| Windows CLI | `aarch64` | `%s` | [Download zip](%s/%s) |\n' "$WINDOWS_ARM64_CLI_ASSET" "$BASE_URL" "$WINDOWS_ARM64_CLI_ASSET"
             printf '| macOS Installer (Apple Silicon) | `arm64` | `%s` | [Download DMG](%s/%s) |\n' "$MACOS_ARM64_DMG_ASSET" "$BASE_URL" "$MACOS_ARM64_DMG_ASSET"
             printf '| macOS Installer (Intel) | `x86_64` | `%s` | [Download DMG](%s/%s) |\n' "$MACOS_X86_64_DMG_ASSET" "$BASE_URL" "$MACOS_X86_64_DMG_ASSET"
             printf '| macOS Portable (Apple Silicon) | `arm64` | `%s` | [Download tar.gz](%s/%s) |\n' "$MACOS_ARM64_ASSET" "$BASE_URL" "$MACOS_ARM64_ASSET"
             printf '| macOS Portable (Intel) | `x86_64` | `%s` | [Download tar.gz](%s/%s) |\n' "$MACOS_X86_64_ASSET" "$BASE_URL" "$MACOS_X86_64_ASSET"
+            printf '| macOS CLI (Apple Silicon) | `arm64` | `%s` | [Download tar.gz](%s/%s) |\n' "$MACOS_ARM64_CLI_ASSET" "$BASE_URL" "$MACOS_ARM64_CLI_ASSET"
+            printf '| macOS CLI (Intel) | `x86_64` | `%s` | [Download tar.gz](%s/%s) |\n' "$MACOS_X86_64_CLI_ASSET" "$BASE_URL" "$MACOS_X86_64_CLI_ASSET"
             printf '| Linux Installer (Debian/Ubuntu) | `amd64` | `%s` | [Download DEB](%s/%s) |\n' "$LINUX_X86_64_DEB_ASSET" "$BASE_URL" "$LINUX_X86_64_DEB_ASSET"
             printf '| Linux Installer (Debian/Ubuntu) | `arm64` | `%s` | [Download DEB](%s/%s) |\n' "$LINUX_ARM64_DEB_ASSET" "$BASE_URL" "$LINUX_ARM64_DEB_ASSET"
             printf '| Linux Portable | `x86_64` | `%s` | [Download tar.gz](%s/%s) |\n' "$LINUX_X86_64_ASSET" "$BASE_URL" "$LINUX_X86_64_ASSET"
             printf '| Linux Portable | `aarch64` | `%s` | [Download tar.gz](%s/%s) |\n' "$LINUX_ARM64_ASSET" "$BASE_URL" "$LINUX_ARM64_ASSET"
+            printf '| Linux CLI | `x86_64` | `%s` | [Download tar.gz](%s/%s) |\n' "$LINUX_X86_64_CLI_ASSET" "$BASE_URL" "$LINUX_X86_64_CLI_ASSET"
+            printf '| Linux CLI | `aarch64` | `%s` | [Download tar.gz](%s/%s) |\n' "$LINUX_ARM64_CLI_ASSET" "$BASE_URL" "$LINUX_ARM64_CLI_ASSET"
             printf '| Android | `arm64-v8a` | `%s` | [Download APK](%s/%s) |\n' "$APK_ARM64_ASSET" "$BASE_URL" "$APK_ARM64_ASSET"
             printf '| Android | `armeabi-v7a` | `%s` | [Download APK](%s/%s) |\n' "$APK_ARMV7_ASSET" "$BASE_URL" "$APK_ARMV7_ASSET"
             printf '| Android | `x86_64` | `%s` | [Download APK](%s/%s) |\n' "$APK_X86_64_ASSET" "$BASE_URL" "$APK_X86_64_ASSET"

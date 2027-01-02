@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "suite": "app_subagent_ui_redesign",
+  "description": "App sub-session UI redesign, tool-call inspector parity, and lossless GUI/CLI session persistence parity.",
+  "lanes": [
+    {
+      "id": "app-subagent-ui-redesign",
+      "kind": "cargo_lib_test",
+      "package": "euv-agent-app",
+      "filters": ["tests::subagent_and_ui_redesign::"],
+      "phase": "parallel",
+      "modes": ["quick", "gate", "ci", "full"],
+      "timeout_sec": 240,
+      "min_tests": 1,
+      "requires_guest_wasm": false
+    },
+    {
+      "id": "app-session-cli-parity",
+      "kind": "cargo_lib_test",
+      "package": "euv-agent-app",
+      "filters": ["tests::session_cli_parity::"],
+      "phase": "parallel",
+      "modes": ["quick", "gate", "ci", "full"],
+      "timeout_sec": 240,
+      "min_tests": 1,
+      "requires_guest_wasm": false
+    }
+  ]
+}

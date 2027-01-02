@@ -28,6 +28,15 @@ pub const PAIR_APPROVALS_RESOLVE_HTTP_PATH: &str = "/api/v1/approvals/resolve";
 /// HTTP path returning live isolated state metadata from the controlled remote host PC.
 pub const PAIR_REMOTE_STATE_HTTP_PATH: &str = "/api/v1/remote/state";
 
+/// HTTP path returning the sanitized remote model catalog with ETag and `since_version` 304 support.
+pub const PAIR_MODELS_HTTP_PATH: &str = "/api/v1/models";
+
+/// HTTP path revoking and immediately zeroizing an active ephemeral forwarded model lease on the host PC.
+pub const PAIR_EPHEMERAL_REVOKE_HTTP_PATH: &str = "/api/v1/ephemeral-models/revoke";
+
+/// Query parameter key carrying the client's last observed remote model catalog version for `304 Not Modified`.
+pub const PAIR_MODELS_SINCE_VERSION_QUERY_KEY: &str = "since_version";
+
 /// Wire protocol version identifier returned by `POST /api/v1/pair/claim`.
 pub const PAIR_PROTOCOL_VERSION_LABEL: &str = "euv-pair/v1";
 

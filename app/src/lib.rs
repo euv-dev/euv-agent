@@ -31,17 +31,21 @@ pub use {
 pub use {
     euv_agent_kernel::*,
     euv_agent_plugins::*,
+    euv_agent_protocol::{
+        FailedTurnResumeCheckpoint, PendingToolResumeState, ResolvedSessionConfig,
+    },
     euv_agent_runtime::{QrCodeMatrix, VoiceEngineHandle},
+    euv_agent_session::{CategorizedModelCatalog, CategorizedModelEntry},
 };
 
 #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 use chrono::Local;
-#[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
-use chrono::{DateTime, Utc};
+#[cfg(not(target_arch = "wasm32"))]
+use euv_agent_session::{NativeFsStorageHooks, SessionStorageHooks};
 #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 use euv_automation::VerifyProtocolReportV1;
 #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
-use js_sys::{Array, ArrayBuffer, Function, Object, Promise, Reflect, Uint8Array, global};
+use js_sys::{Array, ArrayBuffer, Function, Math, Object, Promise, Reflect, Uint8Array, global};
 #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 use std::collections::VecDeque;
 #[cfg(any(target_os = "android", target_os = "ios"))]
@@ -82,7 +86,6 @@ use std::{
     rc::Rc,
     slice,
     str::{SplitN, SplitWhitespace, Utf8Error, from_utf8},
-    string::FromUtf8Error,
     sync::{
         Arc, OnceLock,
         atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering},
@@ -116,11 +119,15 @@ use {
     euv::*,
     euv_agent_protocol::*,
     euv_agent_runtime::*,
+    euv_agent_session::{
+        SessionConfigResolver, SessionWorkspaceServices, SlashCommandRouter,
+        SubagentTreeCoordinator, ThreadStorePersistence, WireHistoryBuilder,
+    },
     euv_ui::*,
     flate2::read::ZlibDecoder,
     lombok_macros::{CustomDebug, Data, New},
     serde_json::{
-        Error, Map, Value, from_str, from_value, json, to_string, to_string_pretty, to_writer,
+        Error, Map, Value, from_str, from_value, json, to_string, to_string_pretty, to_value,
     },
     tokio::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard},
 };

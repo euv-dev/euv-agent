@@ -6,11 +6,11 @@ pub type ParsedHttpRequest = (String, String, BTreeMap<String, String>, Vec<u8>)
 /// Pluggable PC-side chat stream executor callback invoked by `POST /api/v1/chat/stream`.
 pub type RemoteChatExecutor = Arc<
     dyn Fn(
-            &RemoteChatStreamRequest,
-            &AtomicBool,
-            &mut dyn FnMut(LlmStreamEvent),
-        ) -> Result<LlmAgentTurnResult, String>
-        + Send
+            RemoteChatStreamRequest,
+            Option<ResolvedRemoteChatModel>,
+            Arc<AtomicBool>,
+            Box<dyn FnMut(RemoteStreamEvent) -> bool + Send>,
+        ) + Send
         + Sync,
 >;
 

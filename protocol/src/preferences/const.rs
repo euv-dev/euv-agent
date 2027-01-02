@@ -175,8 +175,8 @@ pub const ALL_PICKER_LOCALES: [AppLocale; 12] = [
 /// Default persisted sandbox confinement mode (`"workspace_write"`).
 pub const DEFAULT_SANDBOX_MODE: &str = "workspace_write";
 
-/// Default persisted sandbox network egress policy (`"deny_all"`).
-pub const DEFAULT_SANDBOX_NETWORK: &str = "deny_all";
+/// Default persisted sandbox network egress policy (`"allow_all"`).
+pub const DEFAULT_SANDBOX_NETWORK: &str = "allow_all";
 
 /// Default persisted flag requiring OS-enforced sandbox isolation (fail-closed on desktop).
 pub const DEFAULT_SANDBOX_REQUIRE_OS_ISOLATION: bool = true;
@@ -202,3 +202,6 @@ pub(crate) const LOCALE_LOWER_ZH_MO: &str = "zh-mo";
 pub(crate) const LOCALE_LOWER_ZH_HANT: &str = "zh-hant";
 pub(crate) const LOCALE_LOWER_ZH_CN: &str = "zh-cn";
 pub(crate) const LOCALE_LOWER_ZH_HANS: &str = "zh-hans";
+pub(crate) const SANDBOX_MODE_READ_ONLY: &str = "read_only";
+pub(crate) const SANDBOX_MODE_RESTRICTED: &str = "restricted";
+pub(crate) const SANDBOX_NETWORK_DENY_ALL: &str = "deny_all";

@@ -41,7 +41,7 @@ pub struct ClientConfigBundle {
 }
 
 /// Separate local secrets vault (`~/.euv-agent/secrets.json`, `0600` on Unix) holding actual API keys and tokens indexed by `{secret:<key_id>}`.
-#[derive(Clone, Data, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Data, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(default)]
 pub struct SecretVaultStore {
     /// Vault schema version (`1`).
@@ -52,7 +52,7 @@ pub struct SecretVaultStore {
 }
 
 /// Complete cross-device configuration overwrite transfer envelope serialized over LAN QR sync or compressed inline QR payloads.
-#[derive(Clone, Data, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Data, Deserialize, PartialEq, Serialize)]
 #[serde(default)]
 pub struct FullConfigTransferEnvelope {
     /// Wire envelope schema version (`1`).

@@ -668,17 +668,35 @@ pub(crate) fn redact_bundle_secrets(
 ) -> bool {
     let mut redacted: bool = false;
     for profile in bundle.get_mut_models().get_mut_profiles().iter_mut() {
+        let profile_id: String = profile.get_id().clone();
         let raw_key: String = profile.get_api_key().trim().to_string();
         if !raw_key.is_empty()
             && !SecretVaultStore::is_secret_ref(&raw_key)
             && !SecretVaultStore::is_env_ref(&raw_key)
         {
-            let key_id: String =
-                SecretVaultStore::model_api_key_secret_id(profile.get_id().as_str());
+            let key_id: String = SecretVaultStore::model_api_key_secret_id(profile_id.as_str());
             vault.set_secret(key_id.clone(), raw_key);
             let _: &mut ModelProviderProfile =
                 profile.set_api_key(SecretVaultStore::make_secret_ref(&key_id));
             redacted = true;
+        }
+        for (header_key, header_val) in profile.get_mut_custom_headers().iter_mut() {
+            if !EphemeralCrypto::is_sensitive_header_key(header_key.as_str()) {
+                continue;
+            }
+            let raw_header_val: String = header_val.trim().to_string();
+            if !raw_header_val.is_empty()
+                && !SecretVaultStore::is_secret_ref(&raw_header_val)
+                && !SecretVaultStore::is_env_ref(&raw_header_val)
+            {
+                let secret_id: String = SecretVaultStore::model_header_secret_id(
+                    profile_id.as_str(),
+                    header_key.as_str(),
+                );
+                vault.set_secret(secret_id.clone(), raw_header_val);
+                *header_val = SecretVaultStore::make_secret_ref(&secret_id);
+                redacted = true;
+            }
         }
     }
     let raw_voice_key: String = bundle.get_voice().get_api_key().trim().to_string();

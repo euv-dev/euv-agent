@@ -1004,6 +1004,22 @@ pub(crate) fn attach_overlay_escape_handlers(
                 }
             }
         });
+        ctx.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                if let Some(node) = tree.get_node_mut(target) {
+                    let is_dialog: bool = node
+                        .a11y_props_ref()
+                        .is_some_and(|a: &A11yProps| a.get_role() == A11yRole::Dialog);
+                    let is_barrier_container: bool =
+                        matches!(node.get_kind(), NodeKind::Portal) || is_dialog;
+                    if is_barrier_container {
+                        let _: &mut InteractionState =
+                            node.get_mut_interaction().set_focusable(false);
+                    }
+                }
+            },
+            (),
+        );
     }
 }
 
@@ -1569,8 +1585,16 @@ pub(crate) fn mount_fullscreen_overlay(
             }
         }
     };
-    if apply_safe_padding {
-        attach_overlay_escape_handlers(&mut ctx, &[body], state, layer);
+    attach_overlay_escape_handlers(&mut ctx, &[backdrop, surface_node, body], state, layer);
+    if !apply_safe_padding {
+        ctx.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                if let Some(node) = tree.get_node_mut(body) {
+                    let _: &mut InteractionState = node.get_mut_interaction().set_focusable(false);
+                }
+            },
+            (),
+        );
     }
     let prev_open: Cell<bool> = Cell::new(false);
     let prev_fs_theme: Cell<ThemeKey> = Cell::new(init_tok.key());
@@ -4628,6 +4652,9 @@ pub(crate) fn mount_workspace_header(
     let active_vid_sig: Signal<String> = state.get_active_plugin_view_id();
     let snaps_title_sig: Signal<Vec<PluginStatusSnapshot>> = state.get_plugin_snapshots();
     let active_thread_title_sig: Signal<String> = state.get_active_thread_title();
+    let active_tid_crumb_sig: Signal<String> = state.get_active_thread_id();
+    let threads_crumb_sig: Signal<Vec<AgentConversationThread>> = state.get_threads();
+    let st_parent_nav: AgentClientState = state.clone();
     let hdr_loc: AppLocale = state.active_locale_untracked();
     let title_locale_sig: Signal<AppLocale> = state.get_active_locale();
     let build_context_title = move || -> Vec<NodeId> {
@@ -4674,6 +4701,159 @@ pub(crate) fn mount_workspace_header(
             }
         };
         vec![node]
+    };
+    let build_parent_thread_crumb = move || -> Vec<NodeId> {
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
+        let lp: ThemePalette = live_tok.get_palette();
+        let lg: ThemeGeometry = live_tok.get_geometry();
+        let active_vid: String = active_vid_sig.get();
+        if active_vid != VIEW_ID_CORE_CHAT {
+            return Vec::new();
+        }
+        let cur_title_loc: AppLocale = title_locale_sig.get();
+        let active_tid: String = active_tid_crumb_sig.get();
+        let all_threads: Vec<AgentConversationThread> = threads_crumb_sig.get();
+        let Some(cur_thread) = all_threads
+            .iter()
+            .find(|t: &&AgentConversationThread| t.get_id().as_str() == active_tid.as_str())
+        else {
+            return Vec::new();
+        };
+        let Some(parent_id_ref) = cur_thread.try_get_parent_thread_id().as_deref() else {
+            return Vec::new();
+        };
+        let parent_id: String = parent_id_ref.to_string();
+        let parent_title: String = all_threads
+            .iter()
+            .find(|t: &&AgentConversationThread| t.get_id().as_str() == parent_id.as_str())
+            .map(|t: &AgentConversationThread| {
+                I18nLabels::default_thread_title(cur_title_loc, t.get_title())
+            })
+            .unwrap_or_else(|| t(cur_title_loc, I18N_KEY_SHELL_BACK_TO_PARENT).to_string());
+        let pill_idle: SurfaceColors =
+            lp.interaction_colors(InteractionRole::GhostSurface, false, false, false);
+        let pill_hov: SurfaceColors =
+            lp.interaction_colors(InteractionRole::GhostSurface, false, true, false);
+        let pill_bg: Color =
+            ThemeTokens::blend_over(lp.get_muted().with_alpha(170), pill_idle.get_bg());
+        let pill_style: Style = style! {
+            Width::Size(Length::FitContent)
+            Width::Max(Length::Number(140.0))
+            Height::Size(Length::Number(24.0))
+            Flex::Direction(FlexDirection::Row)
+            Flex::AlignItems(AlignItems::Center)
+            Space::Gap(Length::Number(4.0))
+            Space::Padding(Edges::new(0.0, 8.0, 0.0, 6.0))
+            Paint::Background(pill_bg)
+            Paint::Border(Border::new(lg.get_border_width(), lp.get_border()))
+            Paint::Radius(Length::Number(RADIUS_PILL))
+            Layout::Overflow(Overflow::Hidden)
+            Flex::Shrink(FlexFactor::None)
+            Interact::PointerEvents(PointerEvents::Auto)
+            Interact::StopEvent(Toggle::On)
+            Interact::Cursor(CursorIcon::Pointer)
+        };
+        let pill_hover_paint: PaintStyle = style! {
+            Paint::Background(pill_hov.get_bg())
+            Paint::Border(Border::new(lg.get_border_width(), lp.get_border()))
+            Paint::Radius(Length::Number(RADIUS_PILL))
+        }
+        .get_paint();
+        let back_icon_style: Style = style! {
+            Width::Size(Length::Number(11.0))
+            Height::Size(Length::Number(11.0))
+            Flex::Shrink(FlexFactor::None)
+            Interact::PointerEvents(PointerEvents::None)
+        };
+        let paint_back_ic = move |bounds: Rect, dl: &mut DisplayList| {
+            let col: Color = UiThemeState::live_tokens_untracked(tokens)
+                .get_palette()
+                .get_muted_foreground();
+            let cx: f32 = bounds.get_x() + bounds.get_width() * 0.5;
+            let cy: f32 = bounds.get_y() + bounds.get_height() * 0.5;
+            let dx: f32 = bounds.get_width() * 0.22;
+            let dy: f32 = bounds.get_height() * 0.28;
+            dl.push(DrawCommand::Line {
+                from: Point::new(cx + dx, cy - dy),
+                to: Point::new(cx - dx, cy),
+                color: col,
+                width: 1.5,
+            });
+            dl.push(DrawCommand::Line {
+                from: Point::new(cx - dx, cy),
+                to: Point::new(cx + dx, cy + dy),
+                color: col,
+                width: 1.5,
+            });
+        };
+        let back_lbl_style: Style = style! {
+            Text::Size(Length::Number(11.5))
+            Text::Weight(FontWeight::Medium)
+            Text::Color(lp.get_muted_foreground())
+            Flex::Shrink(FlexFactor::One)
+            Width::Min(Length::Number(0.0))
+            Layout::Overflow(Overflow::Hidden)
+            Text::Overflow(TextOverflow::Ellipsis)
+            Interact::PointerEvents(PointerEvents::None)
+        };
+        let sep_style: Style = style! {
+            Text::Size(Length::Number(12.5))
+            Text::Color(lp.get_muted_foreground())
+            Flex::Shrink(FlexFactor::None)
+            Interact::PointerEvents(PointerEvents::None)
+        };
+        let st_back: AgentClientState = st_parent_nav.clone();
+        let pid_click: String = parent_id;
+        let a11y_back: String = format!(
+            "{}: {parent_title}",
+            t(cur_title_loc, I18N_KEY_SHELL_A11Y_BACK_TO_PARENT)
+        );
+        let crumb_node: NodeId = view! {
+            row {
+                style: pill_style
+                role: A11yRole::Button
+                a11y_label: a11y_back
+                on_click: move |_: &Event| {
+                    st_back.select_thread(&pid_click);
+                }
+                canvas {
+                    style: back_icon_style
+                    painter: paint_back_ic
+                }
+                text {
+                    style: back_lbl_style
+                    { parent_title }
+                }
+            }
+        };
+        Context::current().get_scene().with_write(
+            |tree: &mut SceneTree| {
+                if let Some(node) = tree.get_node_mut(crumb_node) {
+                    let _: &mut InteractionState = node.get_mut_interaction().set_focusable(true);
+                    let _: &mut SceneNode = node.set_hover_style(Some(pill_hover_paint));
+                }
+            },
+            (),
+        );
+        let sep_node: NodeId = view! {
+            text {
+                style: sep_style
+                { "/" }
+            }
+        };
+        vec![crumb_node, sep_node]
+    };
+    let parent_crumb_slot_style: Style = style! {
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Space::Gap(Length::Number(4.0))
+        Flex::Shrink(FlexFactor::None)
+    };
+    let parent_crumb_slot: NodeId = view! {
+        row {
+            style: parent_crumb_slot_style
+            bind_children: build_parent_thread_crumb
+        }
     };
     let brand_badge_px: f32 = if vp_mode == WorkspaceViewportMode::Mobile {
         SHELL_BRAND_BADGE_COMPACT_PX
@@ -5020,6 +5200,7 @@ pub(crate) fn mount_workspace_header(
                 style: left_group_style
                 { history_btn }
                 { back_btn_slot }
+                { parent_crumb_slot }
                 { brand_node }
             }
             row {
@@ -5224,12 +5405,14 @@ pub(crate) fn mount_workspace_header(
         });
         Effect::new(move || {
             let is_mobile_vp: bool = vp_mode == WorkspaceViewportMode::Mobile;
+            let has_fullscreen: bool = EuvFullscreenContext::use_active().get();
             let has_overlay: bool = hdr_overlay_sig
                 .get()
                 .iter()
                 .any(|layer: &OverlayLayer| is_mobile_vp || *layer != OverlayLayer::CodeViewer)
                 || hdr_webview_sig.get()
-                || hdr_picker_sig.get();
+                || hdr_picker_sig.get()
+                || has_fullscreen;
             let scroll_hidden: bool = is_mobile_platform
                 && chrome_hidden_sig.get()
                 && hdr_prefs_sig.get().get_auto_hide_chrome_on_scroll()
@@ -6102,7 +6285,7 @@ fn mount_export_modal_body(state: &AgentClientState, tokens: ThemeTokens) -> Nod
         Width::Size(Length::Number(0.0))
         Height::Size(Length::Number(0.0))
         Layout::Overflow(Overflow::Hidden)
-        Interact::PointerEvents(PointerEvents::None)
+        Interact::PointerEvents(PointerEvents::Auto)
     };
     let root_style: Style = style! {
         Width::Size(Length::Percent(100.0))
@@ -6665,11 +6848,11 @@ fn attach_edge_swipe_open_gestures(
         let vp_w_guard: f32 = vp_sig.get_untracked().get_width();
         let is_mobile_guard: bool =
             AgentClientState::classify_viewport(vp_w_guard) == WorkspaceViewportMode::Mobile;
-        let has_blocking_ov: bool = st_down
-            .get_overlay_stack()
-            .get_untracked()
-            .iter()
-            .any(|layer: &OverlayLayer| is_mobile_guard || *layer != OverlayLayer::CodeViewer);
+        let has_blocking_ov: bool =
+            EuvOverlayStack::has_fullscreen()
+                || st_down.get_overlay_stack().get_untracked().iter().any(
+                    |layer: &OverlayLayer| is_mobile_guard || *layer != OverlayLayer::CodeViewer,
+                );
         if has_blocking_ov {
             edge_down.set(None);
             mob_down.set(false);

@@ -791,8 +791,7 @@ pub(crate) const OMNI_KEY_METHOD: &str = "method";
 /// JSON key `headers` for `http_request_call`.
 pub(crate) const OMNI_KEY_HEADERS: &str = "headers";
 
-/// JSON key `status` returned by `http_request_call`.
-#[cfg(not(target_arch = "wasm32"))]
+/// JSON key `status` returned by `http_request_call` and approval outcomes.
 pub(crate) const OMNI_KEY_STATUS: &str = "status";
 
 /// JSON key `rate` for `speak_text`.

@@ -72,16 +72,17 @@ fn try_execute_omni_tool_covers_memory_git_glob_files_image_http_and_readonly_gu
     }
     let mem_store: OmniMemoryStore = OmniMemoryStore::open(root.join("memory.json"));
     assert!(try_execute_omni_tool(&engine, &mem_store, "not_an_omni_tool", &json!({})).is_none());
-    let (store_out, store_mut): (String, bool) = try_execute_omni_tool(
-        &engine,
-        &mem_store,
-        TOOL_MEMORY_SAVE,
-        &json!({"key":"deploy_branch","content":"Always release from master after green CI","tags":["release","ci"]}),
-    )
-    .unwrap();
+    let (store_out, store_mut, _): (String, bool, Option<LlmPendingApproval>) =
+        try_execute_omni_tool(
+            &engine,
+            &mem_store,
+            TOOL_MEMORY_SAVE,
+            &json!({"key":"deploy_branch","content":"Always release from master after green CI","tags":["release","ci"]}),
+        )
+        .unwrap();
     assert!(!store_mut);
     assert!(store_out.contains("deploy_branch"));
-    let (recall_out, _): (String, bool) = try_execute_omni_tool(
+    let (recall_out, _, _): (String, bool, Option<LlmPendingApproval>) = try_execute_omni_tool(
         &engine,
         &mem_store,
         TOOL_MEMORY_SEARCH,
@@ -89,7 +90,7 @@ fn try_execute_omni_tool_covers_memory_git_glob_files_image_http_and_readonly_gu
     )
     .unwrap();
     assert!(recall_out.contains("deploy_branch"));
-    let (forget_out, _): (String, bool) = try_execute_omni_tool(
+    let (forget_out, _, _): (String, bool, Option<LlmPendingApproval>) = try_execute_omni_tool(
         &engine,
         &mem_store,
         TOOL_MEMORY_DELETE,
@@ -97,16 +98,16 @@ fn try_execute_omni_tool_covers_memory_git_glob_files_image_http_and_readonly_gu
     )
     .unwrap();
     assert!(forget_out.contains("true") || forget_out.contains("deleted"));
-    let (git_st, _): (String, bool) =
+    let (git_st, _, _): (String, bool, Option<LlmPendingApproval>) =
         try_execute_omni_tool(&engine, &mem_store, TOOL_GIT_STATUS, &json!({})).unwrap();
     assert!(git_st.contains("branch") || git_st.contains("entries"));
-    let (git_df, _): (String, bool) =
+    let (git_df, _, _): (String, bool, Option<LlmPendingApproval>) =
         try_execute_omni_tool(&engine, &mem_store, TOOL_GIT_DIFF, &json!({})).unwrap();
     assert!(!git_df.is_empty());
-    let (git_lg, _): (String, bool) =
+    let (git_lg, _, _): (String, bool, Option<LlmPendingApproval>) =
         try_execute_omni_tool(&engine, &mem_store, TOOL_GIT_LOG, &json!({"limit":3})).unwrap();
     assert!(git_lg.contains("entries") || git_lg.contains("commit"));
-    let (glob_out, _): (String, bool) = try_execute_omni_tool(
+    let (glob_out, _, _): (String, bool, Option<LlmPendingApproval>) = try_execute_omni_tool(
         &engine,
         &mem_store,
         TOOL_GLOB_FILES,
@@ -114,7 +115,7 @@ fn try_execute_omni_tool_covers_memory_git_glob_files_image_http_and_readonly_gu
     )
     .unwrap();
     assert!(glob_out.contains("src/main.rs"));
-    let (img_out, _): (String, bool) = try_execute_omni_tool(
+    let (img_out, _, _): (String, bool, Option<LlmPendingApproval>) = try_execute_omni_tool(
         &engine,
         &mem_store,
         TOOL_INSPECT_IMAGE,
@@ -122,7 +123,7 @@ fn try_execute_omni_tool_covers_memory_git_glob_files_image_http_and_readonly_gu
     )
     .unwrap();
     assert!(img_out.contains("image/png"));
-    let (mv_out, mv_mut): (String, bool) = try_execute_omni_tool(
+    let (mv_out, mv_mut, _): (String, bool, Option<LlmPendingApproval>) = try_execute_omni_tool(
         &engine,
         &mem_store,
         TOOL_MOVE_FILE,
@@ -131,7 +132,7 @@ fn try_execute_omni_tool_covers_memory_git_glob_files_image_http_and_readonly_gu
     .unwrap();
     assert!(mv_mut);
     assert!(mv_out.contains("notes_moved.txt"));
-    let (del_out, del_mut): (String, bool) = try_execute_omni_tool(
+    let (del_out, del_mut, _): (String, bool, Option<LlmPendingApproval>) = try_execute_omni_tool(
         &engine,
         &mem_store,
         TOOL_DELETE_FILE,
@@ -140,7 +141,7 @@ fn try_execute_omni_tool_covers_memory_git_glob_files_image_http_and_readonly_gu
     .unwrap();
     assert!(del_mut);
     assert!(del_out.contains("notes_moved.txt"));
-    let (http_err, _): (String, bool) = try_execute_omni_tool(
+    let (http_err, _, _): (String, bool, Option<LlmPendingApproval>) = try_execute_omni_tool(
         &engine,
         &mem_store,
         TOOL_HTTP_REQUEST_CALL,
@@ -148,7 +149,7 @@ fn try_execute_omni_tool_covers_memory_git_glob_files_image_http_and_readonly_gu
     )
     .unwrap();
     assert!(http_err.contains("error"));
-    let (speak_err, _): (String, bool) =
+    let (speak_err, _, _): (String, bool, Option<LlmPendingApproval>) =
         try_execute_omni_tool(&engine, &mem_store, TOOL_SPEAK_TEXT, &json!({"text":"   "}))
             .unwrap();
     assert!(speak_err.contains("error"));
@@ -158,7 +159,7 @@ fn try_execute_omni_tool_covers_memory_git_glob_files_image_http_and_readonly_gu
         DevicePlatform::Linux,
         PermissionMode::PlanReadOnly,
     );
-    let (ro_del, ro_mut): (String, bool) = try_execute_omni_tool(
+    let (ro_del, ro_mut, _): (String, bool, Option<LlmPendingApproval>) = try_execute_omni_tool(
         &readonly_engine,
         &mem_store,
         TOOL_DELETE_FILE,
@@ -167,7 +168,7 @@ fn try_execute_omni_tool_covers_memory_git_glob_files_image_http_and_readonly_gu
     .unwrap();
     assert!(!ro_mut);
     assert!(ro_del.contains("error") || ro_del.contains("PlanReadOnly") || ro_del.contains("read"));
-    let (ro_http, _): (String, bool) = try_execute_omni_tool(
+    let (ro_http, _, _): (String, bool, Option<LlmPendingApproval>) = try_execute_omni_tool(
         &readonly_engine,
         &mem_store,
         TOOL_HTTP_REQUEST_CALL,

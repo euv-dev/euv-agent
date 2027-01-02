@@ -1042,7 +1042,10 @@ pub(crate) fn execute_accessibility_action_checked(
             CU_ERR_EMPTY_SELECTOR.to_string(),
         );
     }
-    if !confirmed && let Some(escalation) = classify_cu_safety_boundary(trimmed_sel, action, None) {
+    if !confirmed
+        && !permission_mode.is_yolo()
+        && let Some(escalation) = classify_cu_safety_boundary(trimmed_sel, action, None)
+    {
         return computer_use_escalation_report(
             backend,
             app_name.unwrap_or_default().to_string(),

@@ -245,7 +245,7 @@ pub(crate) const MILESTONE_ALIAS_FINISHED: &str = "finished";
 pub(crate) const MILESTONE_ALIAS_STUCK: &str = "stuck";
 
 /// Handover instruction appended to scoped sub-agent [`WorkContract`] prompts.
-pub(crate) const WORK_CONTRACT_HANDOVER_DIRECTIVE: &str = "Return a concise handover summary (<= 600 chars) listing touched files, verified evidence, and any open risks. Do not dump raw logs.";
+pub(crate) const WORK_CONTRACT_HANDOVER_DIRECTIVE: &str = "Provide a complete, clear final answer for the child session listing touched files, verified evidence, and any open risks; a compact handover summary (<= 600 chars) is automatically distilled for parent context without dumping raw logs.";
 
 /// Label when no owned paths are specified in a [`WorkContract`].
 pub(crate) const WORK_CONTRACT_PATHS_ANY: &str = "(read-only / advisory)";

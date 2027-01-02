@@ -253,26 +253,28 @@ fn omni_tool_schemas_dispatcher_permissions_and_conversation_export_work() {
         let _: &mut SandboxPolicy = pol.set_require_os_isolation(false);
         ro_engine.set_sandbox_policy(pol);
     }
-    let (status_out, status_mutated): (String, bool) = try_execute_omni_tool(
-        &ro_engine,
-        &mem_store,
-        TOOL_GIT_STATUS,
-        &Value::Object(Map::new()),
-    )
-    .unwrap();
+    let (status_out, status_mutated, _): (String, bool, Option<LlmPendingApproval>) =
+        try_execute_omni_tool(
+            &ro_engine,
+            &mem_store,
+            TOOL_GIT_STATUS,
+            &Value::Object(Map::new()),
+        )
+        .unwrap();
     assert!(!status_mutated);
     let status_val: Value = from_str(&status_out).unwrap();
     assert_eq!(status_val["clean"], Value::Bool(true));
     let mut del_args: Map<String, Value> = Map::new();
     let _: Option<Value> =
         del_args.insert("path".to_string(), Value::String("README.md".to_string()));
-    let (denied_out, denied_mutated): (String, bool) = try_execute_omni_tool(
-        &ro_engine,
-        &mem_store,
-        TOOL_DELETE_FILE,
-        &Value::Object(del_args),
-    )
-    .unwrap();
+    let (denied_out, denied_mutated, _): (String, bool, Option<LlmPendingApproval>) =
+        try_execute_omni_tool(
+            &ro_engine,
+            &mem_store,
+            TOOL_DELETE_FILE,
+            &Value::Object(del_args),
+        )
+        .unwrap();
     assert!(!denied_mutated);
     let denied_val: Value = from_str(&denied_out).unwrap();
     assert_eq!(denied_val["ok"], Value::Bool(false));
@@ -435,25 +437,27 @@ fn glob_files_http_request_call_and_speak_text_omni_tools_work_with_guards() {
         PermissionMode::AutoSafe,
     );
     let mem_store: OmniMemoryStore = OmniMemoryStore::open(ws.join("mem.json"));
-    let (glob_json, mutated): (String, bool) = try_execute_omni_tool(
-        &engine,
-        &mem_store,
-        TOOL_GLOB_FILES,
-        &from_str::<Value>(r#"{"pattern":"**/*.rs"}"#).unwrap(),
-    )
-    .unwrap();
+    let (glob_json, mutated, _): (String, bool, Option<LlmPendingApproval>) =
+        try_execute_omni_tool(
+            &engine,
+            &mem_store,
+            TOOL_GLOB_FILES,
+            &from_str::<Value>(r#"{"pattern":"**/*.rs"}"#).unwrap(),
+        )
+        .unwrap();
     assert!(!mutated);
     let glob_val: Value = from_str(&glob_json).unwrap();
     assert_eq!(glob_val["ok"], Value::Bool(true));
     assert_eq!(glob_val["count"], Value::from(2));
 
-    let (empty_speak_json, _): (String, bool) = try_execute_omni_tool(
-        &engine,
-        &mem_store,
-        TOOL_SPEAK_TEXT,
-        &from_str::<Value>(r#"{"text":"   "}"#).unwrap(),
-    )
-    .unwrap();
+    let (empty_speak_json, _, _): (String, bool, Option<LlmPendingApproval>) =
+        try_execute_omni_tool(
+            &engine,
+            &mem_store,
+            TOOL_SPEAK_TEXT,
+            &from_str::<Value>(r#"{"text":"   "}"#).unwrap(),
+        )
+        .unwrap();
     let empty_speak_val: Value = from_str(&empty_speak_json).unwrap();
     assert_eq!(empty_speak_val["ok"], Value::Bool(false));
 
@@ -638,22 +642,24 @@ fn omni_tools_sandbox_denials_git_failures_and_inspect_image_errors() {
         DevicePlatform::MacOs,
         PermissionMode::AutoSafe,
     );
-    let (denied_img, denied_mut): (String, bool) = try_execute_omni_tool(
-        &engine,
-        &mem_store,
-        TOOL_INSPECT_IMAGE,
-        &json!({"path": ".env"}),
-    )
-    .unwrap();
+    let (denied_img, denied_mut, _): (String, bool, Option<LlmPendingApproval>) =
+        try_execute_omni_tool(
+            &engine,
+            &mem_store,
+            TOOL_INSPECT_IMAGE,
+            &json!({"path": ".env"}),
+        )
+        .unwrap();
     assert!(!denied_mut);
     assert!(denied_img.contains("sandbox denied"));
-    let (missing_img, missing_mut): (String, bool) = try_execute_omni_tool(
-        &engine,
-        &mem_store,
-        TOOL_INSPECT_IMAGE,
-        &json!({"path": "missing.png"}),
-    )
-    .unwrap();
+    let (missing_img, missing_mut, _): (String, bool, Option<LlmPendingApproval>) =
+        try_execute_omni_tool(
+            &engine,
+            &mem_store,
+            TOOL_INSPECT_IMAGE,
+            &json!({"path": "missing.png"}),
+        )
+        .unwrap();
     assert!(!missing_mut);
     let parsed_missing: Value = from_str(&missing_img).unwrap();
     assert_eq!(
@@ -697,26 +703,28 @@ fn omni_tools_parity_new_ten_tools_and_plan_readonly_guards_work() {
         engine.set_sandbox_policy(pol.clone());
         ro_engine.set_sandbox_policy(pol);
     }
-    let (dir_ro, dir_ro_mut): (String, bool) = try_execute_omni_tool(
-        &ro_engine,
-        &mem_store,
-        TOOL_CREATE_DIRECTORY,
-        &json!({"path": "nested/dir"}),
-    )
-    .unwrap();
+    let (dir_ro, dir_ro_mut, _): (String, bool, Option<LlmPendingApproval>) =
+        try_execute_omni_tool(
+            &ro_engine,
+            &mem_store,
+            TOOL_CREATE_DIRECTORY,
+            &json!({"path": "nested/dir"}),
+        )
+        .unwrap();
     assert!(!dir_ro_mut);
     assert!(dir_ro.contains(OMNI_ERR_CODE_DENIED));
-    let (dir_ok, dir_ok_mut): (String, bool) = try_execute_omni_tool(
-        &engine,
-        &mem_store,
-        TOOL_CREATE_DIRECTORY,
-        &json!({"path": "nested/dir"}),
-    )
-    .unwrap();
+    let (dir_ok, dir_ok_mut, _): (String, bool, Option<LlmPendingApproval>) =
+        try_execute_omni_tool(
+            &engine,
+            &mem_store,
+            TOOL_CREATE_DIRECTORY,
+            &json!({"path": "nested/dir"}),
+        )
+        .unwrap();
     assert!(dir_ok_mut);
     assert!(dir_ok.contains("\"ok\":true"));
     assert!(repo.join("nested/dir").is_dir());
-    let (copy_ok, copy_mut): (String, bool) = try_execute_omni_tool(
+    let (copy_ok, copy_mut, _): (String, bool, Option<LlmPendingApproval>) = try_execute_omni_tool(
         &engine,
         &mem_store,
         TOOL_COPY_FILE,
@@ -725,37 +733,40 @@ fn omni_tools_parity_new_ten_tools_and_plan_readonly_guards_work() {
     .unwrap();
     assert!(copy_mut);
     assert!(copy_ok.contains("\"ok\":true"));
-    let (copy_dup, copy_dup_mut): (String, bool) = try_execute_omni_tool(
-        &engine,
-        &mem_store,
-        TOOL_COPY_FILE,
-        &json!({"from": "src/sample.rs", "to": "nested/dir/sample_copy.rs", "overwrite": false}),
-    )
-    .unwrap();
+    let (copy_dup, copy_dup_mut, _): (String, bool, Option<LlmPendingApproval>) =
+        try_execute_omni_tool(
+            &engine,
+            &mem_store,
+            TOOL_COPY_FILE,
+            &json!({"from": "src/sample.rs", "to": "nested/dir/sample_copy.rs", "overwrite": false}),
+        )
+        .unwrap();
     assert!(!copy_dup_mut);
     assert!(copy_dup.contains("\"ok\":false"));
-    let (copy_over, copy_over_mut): (String, bool) = try_execute_omni_tool(
-        &engine,
-        &mem_store,
-        TOOL_COPY_FILE,
-        &json!({"from": "src/sample.rs", "to": "nested/dir/sample_copy.rs", "overwrite": true}),
-    )
-    .unwrap();
+    let (copy_over, copy_over_mut, _): (String, bool, Option<LlmPendingApproval>) =
+        try_execute_omni_tool(
+            &engine,
+            &mem_store,
+            TOOL_COPY_FILE,
+            &json!({"from": "src/sample.rs", "to": "nested/dir/sample_copy.rs", "overwrite": true}),
+        )
+        .unwrap();
     assert!(copy_over_mut);
     assert!(copy_over.contains("\"ok\":true"));
-    let (me_fail, me_fail_mut): (String, bool) = try_execute_omni_tool(
-        &engine,
-        &mem_store,
-        TOOL_MULTI_EDIT_FILE,
-        &json!({
-            "path": "src/sample.rs",
-            "edits": [
-                {"old_text": "1", "new_text": "10"},
-                {"old_text": "NONEXISTENT_TOKEN", "new_text": "20"}
-            ]
-        }),
-    )
-    .unwrap();
+    let (me_fail, me_fail_mut, _): (String, bool, Option<LlmPendingApproval>) =
+        try_execute_omni_tool(
+            &engine,
+            &mem_store,
+            TOOL_MULTI_EDIT_FILE,
+            &json!({
+                "path": "src/sample.rs",
+                "edits": [
+                    {"old_text": "1", "new_text": "10"},
+                    {"old_text": "NONEXISTENT_TOKEN", "new_text": "20"}
+                ]
+            }),
+        )
+        .unwrap();
     assert!(!me_fail_mut);
     assert!(me_fail.contains("\"ok\":false"));
     assert!(
@@ -763,7 +774,7 @@ fn omni_tools_parity_new_ten_tools_and_plan_readonly_guards_work() {
             .unwrap()
             .contains("{ 1 }")
     );
-    let (me_ok, me_ok_mut): (String, bool) = try_execute_omni_tool(
+    let (me_ok, me_ok_mut, _): (String, bool, Option<LlmPendingApproval>) = try_execute_omni_tool(
         &engine,
         &mem_store,
         TOOL_MULTI_EDIT_FILE,
@@ -781,22 +792,24 @@ fn omni_tools_parity_new_ten_tools_and_plan_readonly_guards_work() {
     let after_me: String = fs::read_to_string(repo.join("src/sample.rs")).unwrap();
     assert!(after_me.contains("{ 10 }") && after_me.contains("{ 20 }"));
     let codex_patch: &str = "*** Begin Patch\n*** Add File: src/added.rs\n+pub fn gamma() -> i32 { 30 }\n*** Update File: src/sample.rs\n@@\n pub struct Demo {}\n-pub fn alpha() -> i32 { 10 }\n+pub fn alpha() -> i32 { 100 }\n*** Delete File: nested/dir/sample_copy.rs\n*** End Patch\n";
-    let (patch_ro, patch_ro_mut): (String, bool) = try_execute_omni_tool(
-        &ro_engine,
-        &mem_store,
-        TOOL_APPLY_PATCH,
-        &json!({"patch": codex_patch}),
-    )
-    .unwrap();
+    let (patch_ro, patch_ro_mut, _): (String, bool, Option<LlmPendingApproval>) =
+        try_execute_omni_tool(
+            &ro_engine,
+            &mem_store,
+            TOOL_APPLY_PATCH,
+            &json!({"patch": codex_patch}),
+        )
+        .unwrap();
     assert!(!patch_ro_mut);
     assert!(patch_ro.contains(OMNI_ERR_CODE_DENIED));
-    let (patch_ok, patch_ok_mut): (String, bool) = try_execute_omni_tool(
-        &engine,
-        &mem_store,
-        TOOL_APPLY_PATCH,
-        &json!({"patch": codex_patch}),
-    )
-    .unwrap();
+    let (patch_ok, patch_ok_mut, _): (String, bool, Option<LlmPendingApproval>) =
+        try_execute_omni_tool(
+            &engine,
+            &mem_store,
+            TOOL_APPLY_PATCH,
+            &json!({"patch": codex_patch}),
+        )
+        .unwrap();
     assert!(patch_ok_mut);
     let patch_val: Value = from_str(&patch_ok).unwrap();
     assert_eq!(patch_val["ok"].as_bool(), Some(true));
@@ -808,7 +821,7 @@ fn omni_tools_parity_new_ten_tools_and_plan_readonly_guards_work() {
             .contains("{ 100 }")
     );
     let unified_patch: &str = "--- a/src/added.rs\n+++ b/src/added.rs\n@@ -1,1 +1,1 @@\n-pub fn gamma() -> i32 { 30 }\n+pub fn gamma() -> i32 { 300 }\n";
-    let (up_ok, up_mut): (String, bool) = try_execute_omni_tool(
+    let (up_ok, up_mut, _): (String, bool, Option<LlmPendingApproval>) = try_execute_omni_tool(
         &engine,
         &mem_store,
         TOOL_APPLY_PATCH,
@@ -822,92 +835,116 @@ fn omni_tools_parity_new_ten_tools_and_plan_readonly_guards_work() {
             .unwrap()
             .contains("{ 300 }")
     );
-    let (br_out, br_mut): (String, bool) = try_execute_omni_tool(
-        &engine,
-        &mem_store,
-        TOOL_BATCH_READ_FILES,
-        &json!({
-            "files": [
-                {"path": "src/sample.rs", "start_line": 1, "end_line": 2},
-                {"path": "src/added.rs"},
-                {"path": "../escape.txt"}
-            ]
-        }),
-    )
-    .unwrap();
+    let (br_out, br_mut, br_apr): (String, bool, Option<LlmPendingApproval>) =
+        try_execute_omni_tool(
+            &engine,
+            &mem_store,
+            TOOL_BATCH_READ_FILES,
+            &json!({
+                "files": [
+                    {"path": "src/sample.rs", "start_line": 1, "end_line": 2},
+                    {"path": "src/added.rs"},
+                    {"path": "src/missing.rs"}
+                ]
+            }),
+        )
+        .unwrap();
     assert!(!br_mut);
+    assert!(br_apr.is_none());
     let br_val: Value = from_str(&br_out).unwrap();
     assert_eq!(br_val["ok"].as_bool(), Some(true));
     assert_eq!(br_val["files"].as_array().unwrap().len(), 3);
     assert_eq!(br_val["files"][0]["ok"].as_bool(), Some(true));
     assert_eq!(br_val["files"][2]["ok"].as_bool(), Some(false));
-    let (outline_out, outline_mut): (String, bool) = try_execute_omni_tool(
-        &engine,
-        &mem_store,
-        TOOL_FILE_OUTLINE,
-        &json!({"path": "src/sample.rs"}),
-    )
-    .unwrap();
+    let (br_esc_out, _, br_esc_apr): (String, bool, Option<LlmPendingApproval>) =
+        try_execute_omni_tool(
+            &engine,
+            &mem_store,
+            TOOL_BATCH_READ_FILES,
+            &json!({
+                "files": [
+                    {"path": "src/sample.rs", "start_line": 1, "end_line": 2},
+                    {"path": "../escape.txt"}
+                ]
+            }),
+        )
+        .unwrap();
+    assert!(br_esc_apr.is_some());
+    let br_esc_val: Value = from_str(&br_esc_out).unwrap();
+    assert_eq!(br_esc_val["ok"].as_bool(), Some(false));
+    let (outline_out, outline_mut, _): (String, bool, Option<LlmPendingApproval>) =
+        try_execute_omni_tool(
+            &engine,
+            &mem_store,
+            TOOL_FILE_OUTLINE,
+            &json!({"path": "src/sample.rs"}),
+        )
+        .unwrap();
     assert!(!outline_mut);
     let outline_val: Value = from_str(&outline_out).unwrap();
     assert_eq!(outline_val["count"].as_u64(), Some(3));
-    let (stat_out, stat_mut): (String, bool) = try_execute_omni_tool(
-        &engine,
-        &mem_store,
-        TOOL_FILE_STAT,
-        &json!({"path": "src/sample.rs"}),
-    )
-    .unwrap();
+    let (stat_out, stat_mut, _): (String, bool, Option<LlmPendingApproval>) =
+        try_execute_omni_tool(
+            &engine,
+            &mem_store,
+            TOOL_FILE_STAT,
+            &json!({"path": "src/sample.rs"}),
+        )
+        .unwrap();
     assert!(!stat_mut);
     let stat_val: Value = from_str(&stat_out).unwrap();
     assert_eq!(stat_val["exists"].as_bool(), Some(true));
     assert_eq!(stat_val["language"].as_str(), Some(LANG_RUST));
-    let (branch_out, branch_mut): (String, bool) =
+    let (branch_out, branch_mut, _): (String, bool, Option<LlmPendingApproval>) =
         try_execute_omni_tool(&engine, &mem_store, TOOL_GIT_BRANCH, &json!({})).unwrap();
     assert!(!branch_mut);
     let branch_val: Value = from_str(&branch_out).unwrap();
     assert_eq!(branch_val["ok"].as_bool(), Some(true));
     assert!(!branch_val["branches"].as_array().unwrap().is_empty());
-    let (show_bad, show_bad_mut): (String, bool) = try_execute_omni_tool(
-        &engine,
-        &mem_store,
-        TOOL_GIT_SHOW,
-        &json!({"rev": "--stat"}),
-    )
-    .unwrap();
+    let (show_bad, show_bad_mut, _): (String, bool, Option<LlmPendingApproval>) =
+        try_execute_omni_tool(
+            &engine,
+            &mem_store,
+            TOOL_GIT_SHOW,
+            &json!({"rev": "--stat"}),
+        )
+        .unwrap();
     assert!(!show_bad_mut);
     assert!(show_bad.contains("\"ok\":false"));
-    let (show_ok, show_ok_mut): (String, bool) =
+    let (show_ok, show_ok_mut, _): (String, bool, Option<LlmPendingApproval>) =
         try_execute_omni_tool(&engine, &mem_store, TOOL_GIT_SHOW, &json!({"rev": "HEAD"})).unwrap();
     assert!(!show_ok_mut);
     assert!(show_ok.contains("\"ok\":true"));
-    let (ask_bad, ask_bad_mut): (String, bool) = try_execute_omni_tool(
-        &engine,
-        &mem_store,
-        TOOL_ASK_USER_QUESTION,
-        &json!({"question": "Pick one", "options": ["Only one"]}),
-    )
-    .unwrap();
+    let (ask_bad, ask_bad_mut, _): (String, bool, Option<LlmPendingApproval>) =
+        try_execute_omni_tool(
+            &engine,
+            &mem_store,
+            TOOL_ASK_USER_QUESTION,
+            &json!({"question": "Pick one", "options": ["Only one"]}),
+        )
+        .unwrap();
     assert!(!ask_bad_mut);
     assert!(ask_bad.contains("\"ok\":false"));
-    let (ask_ok, ask_ok_mut): (String, bool) = try_execute_omni_tool(
-        &engine,
-        &mem_store,
-        TOOL_ASK_USER_QUESTION,
-        &json!({"question": "Choose backend", "options": ["SQLite", "Postgres"], "multi_select": false}),
-    )
-    .unwrap();
+    let (ask_ok, ask_ok_mut, _): (String, bool, Option<LlmPendingApproval>) =
+        try_execute_omni_tool(
+            &engine,
+            &mem_store,
+            TOOL_ASK_USER_QUESTION,
+            &json!({"question": "Choose backend", "options": ["SQLite", "Postgres"], "multi_select": false}),
+        )
+        .unwrap();
     assert!(!ask_ok_mut);
     let ask_val: Value = from_str(&ask_ok).unwrap();
     assert_eq!(ask_val["awaiting_user_input"].as_bool(), Some(true));
     assert_eq!(ask_val["options"].as_array().unwrap().len(), 2);
-    let (glob_out, glob_mut): (String, bool) = try_execute_omni_tool(
-        &engine,
-        &mem_store,
-        TOOL_GLOB_FILES,
-        &json!({"pattern": "**/*.rs"}),
-    )
-    .unwrap();
+    let (glob_out, glob_mut, _): (String, bool, Option<LlmPendingApproval>) =
+        try_execute_omni_tool(
+            &engine,
+            &mem_store,
+            TOOL_GLOB_FILES,
+            &json!({"pattern": "**/*.rs"}),
+        )
+        .unwrap();
     assert!(!glob_mut);
     assert!(glob_out.contains("src/sample.rs"));
     assert!(!glob_out.contains("Library/Noise/ignored.rs"));
@@ -960,7 +997,7 @@ fn omni_tools_parity_error_branches_sandbox_denials_and_edge_cases() {
         engine.set_sandbox_policy(pol.clone());
         ro_engine.set_sandbox_policy(pol);
     }
-    let (me_ro, _): (String, bool) = try_execute_omni_tool(
+    let (me_ro, _, _): (String, bool, Option<LlmPendingApproval>) = try_execute_omni_tool(
         &ro_engine,
         &mem_store,
         TOOL_MULTI_EDIT_FILE,
@@ -978,7 +1015,7 @@ fn omni_tools_parity_error_branches_sandbox_denials_and_edge_cases() {
         )
         .is_err()
     );
-    let (me_empty_old, _): (String, bool) = try_execute_omni_tool(
+    let (me_empty_old, _, _): (String, bool, Option<LlmPendingApproval>) = try_execute_omni_tool(
         &engine,
         &mem_store,
         TOOL_MULTI_EDIT_FILE,
@@ -986,7 +1023,7 @@ fn omni_tools_parity_error_branches_sandbox_denials_and_edge_cases() {
     )
     .unwrap();
     assert!(me_empty_old.contains("\"ok\":false"));
-    let (me_missing, _): (String, bool) = try_execute_omni_tool(
+    let (me_missing, _, _): (String, bool, Option<LlmPendingApproval>) = try_execute_omni_tool(
         &engine,
         &mem_store,
         TOOL_MULTI_EDIT_FILE,
@@ -994,7 +1031,7 @@ fn omni_tools_parity_error_branches_sandbox_denials_and_edge_cases() {
     )
     .unwrap();
     assert!(me_missing.contains("\"ok\":false"));
-    let (me_ambig, _): (String, bool) = try_execute_omni_tool(
+    let (me_ambig, _, _): (String, bool, Option<LlmPendingApproval>) = try_execute_omni_tool(
         &engine,
         &mem_store,
         TOOL_MULTI_EDIT_FILE,
@@ -1002,7 +1039,7 @@ fn omni_tools_parity_error_branches_sandbox_denials_and_edge_cases() {
     )
     .unwrap();
     assert!(me_ambig.contains("\"ok\":false"));
-    let (me_all, me_all_mut): (String, bool) = try_execute_omni_tool(
+    let (me_all, me_all_mut, _): (String, bool, Option<LlmPendingApproval>) = try_execute_omni_tool(
         &engine,
         &mem_store,
         TOOL_MULTI_EDIT_FILE,
@@ -1023,7 +1060,7 @@ fn omni_tools_parity_error_branches_sandbox_denials_and_edge_cases() {
     );
     let bad_hunk_patch: &str =
         "*** Begin Patch\n*** Update File: src/dup.txt\n@@\n-MISSING\n+NEW\n*** End Patch\n";
-    let (ph_err, _): (String, bool) = try_execute_omni_tool(
+    let (ph_err, _, _): (String, bool, Option<LlmPendingApproval>) = try_execute_omni_tool(
         &engine,
         &mem_store,
         TOOL_APPLY_PATCH,
@@ -1033,7 +1070,7 @@ fn omni_tools_parity_error_branches_sandbox_denials_and_edge_cases() {
     assert!(ph_err.contains("\"ok\":false"));
     let missing_upd_patch: &str =
         "*** Begin Patch\n*** Update File: src/absent.txt\n@@\n-a\n+b\n*** End Patch\n";
-    let (pm_err, _): (String, bool) = try_execute_omni_tool(
+    let (pm_err, _, _): (String, bool, Option<LlmPendingApproval>) = try_execute_omni_tool(
         &engine,
         &mem_store,
         TOOL_APPLY_PATCH,
@@ -1042,7 +1079,7 @@ fn omni_tools_parity_error_branches_sandbox_denials_and_edge_cases() {
     .unwrap();
     assert!(pm_err.contains("\"ok\":false"));
     let del_dir_patch: &str = "*** Begin Patch\n*** Delete File: src\n*** End Patch\n";
-    let (pd_err, _): (String, bool) = try_execute_omni_tool(
+    let (pd_err, _, _): (String, bool, Option<LlmPendingApproval>) = try_execute_omni_tool(
         &engine,
         &mem_store,
         TOOL_APPLY_PATCH,
@@ -1051,7 +1088,7 @@ fn omni_tools_parity_error_branches_sandbox_denials_and_edge_cases() {
     .unwrap();
     assert!(pd_err.contains("\"ok\":false"));
     let unified_add_del: &str = "--- /dev/null\n+++ b/src/u_new.txt\n@@ -0,0 +1,2 @@\n+line1\n+line2\n\\ No newline at end of file\n--- a/src/del.txt\n+++ /dev/null\n@@ -1,1 +0,0 @@\n-bye\n";
-    let (uad_ok, uad_mut): (String, bool) = try_execute_omni_tool(
+    let (uad_ok, uad_mut, _): (String, bool, Option<LlmPendingApproval>) = try_execute_omni_tool(
         &engine,
         &mem_store,
         TOOL_APPLY_PATCH,
@@ -1066,7 +1103,7 @@ fn omni_tools_parity_error_branches_sandbox_denials_and_edge_cases() {
         "*** Begin Patch\n*** Update File: {}\n@@\n-line1\n+line1_abs\n*** End Patch\n",
         repo.join("src/u_new.txt").display()
     );
-    let (abs_ok, abs_mut): (String, bool) = try_execute_omni_tool(
+    let (abs_ok, abs_mut, _): (String, bool, Option<LlmPendingApproval>) = try_execute_omni_tool(
         &engine,
         &mem_store,
         TOOL_APPLY_PATCH,
@@ -1082,16 +1119,17 @@ fn omni_tools_parity_error_branches_sandbox_denials_and_edge_cases() {
     );
     let abs_outside_patch: &str =
         "*** Begin Patch\n*** Add File: /etc/euv_agent_forbidden.txt\n+nope\n*** End Patch\n";
-    let (abs_out_err, abs_out_mut): (String, bool) = try_execute_omni_tool(
-        &engine,
-        &mem_store,
-        TOOL_APPLY_PATCH,
-        &json!({"patch": abs_outside_patch}),
-    )
-    .unwrap();
+    let (abs_out_err, abs_out_mut, _): (String, bool, Option<LlmPendingApproval>) =
+        try_execute_omni_tool(
+            &engine,
+            &mem_store,
+            TOOL_APPLY_PATCH,
+            &json!({"patch": abs_outside_patch}),
+        )
+        .unwrap();
     assert!(!abs_out_mut);
     assert!(abs_out_err.contains("\"ok\":false"));
-    let (br_empty, _): (String, bool) = try_execute_omni_tool(
+    let (br_empty, _, _): (String, bool, Option<LlmPendingApproval>) = try_execute_omni_tool(
         &engine,
         &mem_store,
         TOOL_BATCH_READ_FILES,
@@ -1117,7 +1155,7 @@ fn omni_tools_parity_error_branches_sandbox_denials_and_edge_cases() {
     assert!(execute_file_outline_with_sandbox(&deny_sb, &repo, "src/dup.txt", 10).is_err());
     assert!(execute_file_stat_with_sandbox(&deny_sb, &repo, "src/dup.txt").is_err());
     assert!(execute_create_directory_with_sandbox(&ro_sb, &repo, "new_dir").is_err());
-    let (copy_ro, _): (String, bool) = try_execute_omni_tool(
+    let (copy_ro, _, _): (String, bool, Option<LlmPendingApproval>) = try_execute_omni_tool(
         &ro_engine,
         &mem_store,
         TOOL_COPY_FILE,
@@ -1131,7 +1169,7 @@ fn omni_tools_parity_error_branches_sandbox_denials_and_edge_cases() {
     assert!(
         execute_copy_file_with_sandbox(&ro_sb, &repo, "src/u_new.txt", "src/c.txt", false).is_err()
     );
-    let (copy_missing, _): (String, bool) = try_execute_omni_tool(
+    let (copy_missing, _, _): (String, bool, Option<LlmPendingApproval>) = try_execute_omni_tool(
         &engine,
         &mem_store,
         TOOL_COPY_FILE,
@@ -1139,7 +1177,7 @@ fn omni_tools_parity_error_branches_sandbox_denials_and_edge_cases() {
     )
     .unwrap();
     assert!(copy_missing.contains("\"ok\":false"));
-    let (copy_dir, _): (String, bool) = try_execute_omni_tool(
+    let (copy_dir, _, _): (String, bool, Option<LlmPendingApproval>) = try_execute_omni_tool(
         &engine,
         &mem_store,
         TOOL_COPY_FILE,
@@ -1147,7 +1185,7 @@ fn omni_tools_parity_error_branches_sandbox_denials_and_edge_cases() {
     )
     .unwrap();
     assert!(copy_dir.contains("\"ok\":false"));
-    let (show_trunc, _): (String, bool) =
+    let (show_trunc, _, _): (String, bool, Option<LlmPendingApproval>) =
         try_execute_omni_tool(&engine, &mem_store, TOOL_GIT_SHOW, &json!({"rev": ""})).unwrap();
     let show_val: Value = from_str(&show_trunc).unwrap();
     assert_eq!(show_val["ok"].as_bool(), Some(true));
@@ -1167,10 +1205,10 @@ fn omni_tools_parity_error_branches_sandbox_denials_and_edge_cases() {
         let _: &mut SandboxPolicy = pol.set_require_os_isolation(false);
         non_git_engine.set_sandbox_policy(pol);
     }
-    let (br_err, _): (String, bool) =
+    let (br_err, _, _): (String, bool, Option<LlmPendingApproval>) =
         try_execute_omni_tool(&non_git_engine, &mem_store, TOOL_GIT_BRANCH, &json!({})).unwrap();
     assert!(br_err.contains("\"ok\":false"));
-    let (sh_err, _): (String, bool) = try_execute_omni_tool(
+    let (sh_err, _, _): (String, bool, Option<LlmPendingApproval>) = try_execute_omni_tool(
         &non_git_engine,
         &mem_store,
         TOOL_GIT_SHOW,
@@ -1178,7 +1216,7 @@ fn omni_tools_parity_error_branches_sandbox_denials_and_edge_cases() {
     )
     .unwrap();
     assert!(sh_err.contains("\"ok\":false"));
-    let (ask_empty_q, _): (String, bool) = try_execute_omni_tool(
+    let (ask_empty_q, _, _): (String, bool, Option<LlmPendingApproval>) = try_execute_omni_tool(
         &engine,
         &mem_store,
         TOOL_ASK_USER_QUESTION,
@@ -1186,7 +1224,7 @@ fn omni_tools_parity_error_branches_sandbox_denials_and_edge_cases() {
     )
     .unwrap();
     assert!(ask_empty_q.contains("\"ok\":false"));
-    let (glob_cap, _): (String, bool) = try_execute_omni_tool(
+    let (glob_cap, _, _): (String, bool, Option<LlmPendingApproval>) = try_execute_omni_tool(
         &engine,
         &mem_store,
         TOOL_GLOB_FILES,
@@ -1194,7 +1232,7 @@ fn omni_tools_parity_error_branches_sandbox_denials_and_edge_cases() {
     )
     .unwrap();
     assert!(glob_cap.contains("\"truncated\":true"));
-    let (glob_esc, _): (String, bool) = try_execute_omni_tool(
+    let (glob_esc, _, _): (String, bool, Option<LlmPendingApproval>) = try_execute_omni_tool(
         &engine,
         &mem_store,
         TOOL_GLOB_FILES,
@@ -1326,7 +1364,7 @@ fn omni_http_tools_enforce_sandbox_network_policy_for_all_modes() {
     let mut deny_pol: SandboxPolicy = SandboxPolicy::workspace_write(repo.clone());
     let _: &mut SandboxPolicy = deny_pol.set_network(SandboxNetworkPolicy::DenyAll);
     engine.set_sandbox_policy(deny_pol);
-    let (ws_deny, ws_mut): (String, bool) = try_execute_omni_tool(
+    let (ws_deny, ws_mut, _): (String, bool, Option<LlmPendingApproval>) = try_execute_omni_tool(
         &engine,
         &mem_store,
         TOOL_WEB_SEARCH,
@@ -1335,7 +1373,7 @@ fn omni_http_tools_enforce_sandbox_network_policy_for_all_modes() {
     .unwrap();
     assert!(!ws_mut);
     assert!(ws_deny.contains("network egress is denied by sandbox policy"));
-    let (wf_deny, wf_mut): (String, bool) = try_execute_omni_tool(
+    let (wf_deny, wf_mut, _): (String, bool, Option<LlmPendingApproval>) = try_execute_omni_tool(
         &engine,
         &mem_store,
         TOOL_WEB_FETCH,
@@ -1344,7 +1382,7 @@ fn omni_http_tools_enforce_sandbox_network_policy_for_all_modes() {
     .unwrap();
     assert!(!wf_mut);
     assert!(wf_deny.contains("network egress is denied by sandbox policy"));
-    let (hr_deny, hr_mut): (String, bool) = try_execute_omni_tool(
+    let (hr_deny, hr_mut, _): (String, bool, Option<LlmPendingApproval>) = try_execute_omni_tool(
         &engine,
         &mem_store,
         TOOL_HTTP_REQUEST_CALL,
@@ -1356,7 +1394,7 @@ fn omni_http_tools_enforce_sandbox_network_policy_for_all_modes() {
     let mut loopback_pol: SandboxPolicy = SandboxPolicy::workspace_write(repo.clone());
     let _: &mut SandboxPolicy = loopback_pol.set_network(SandboxNetworkPolicy::LoopbackOnly);
     engine.set_sandbox_policy(loopback_pol);
-    let (ws_ext_deny, _): (String, bool) = try_execute_omni_tool(
+    let (ws_ext_deny, _, _): (String, bool, Option<LlmPendingApproval>) = try_execute_omni_tool(
         &engine,
         &mem_store,
         TOOL_WEB_SEARCH,
@@ -1364,7 +1402,7 @@ fn omni_http_tools_enforce_sandbox_network_policy_for_all_modes() {
     )
     .unwrap();
     assert!(ws_ext_deny.contains("html.duckduckgo.com"));
-    let (wf_ext_deny, _): (String, bool) = try_execute_omni_tool(
+    let (wf_ext_deny, _, _): (String, bool, Option<LlmPendingApproval>) = try_execute_omni_tool(
         &engine,
         &mem_store,
         TOOL_WEB_FETCH,
@@ -1372,10 +1410,10 @@ fn omni_http_tools_enforce_sandbox_network_policy_for_all_modes() {
     )
     .unwrap();
     assert!(wf_ext_deny.contains("example.com"));
-    let (wf_bad_url, _): (String, bool) =
+    let (wf_bad_url, _, _): (String, bool, Option<LlmPendingApproval>) =
         try_execute_omni_tool(&engine, &mem_store, TOOL_WEB_FETCH, &json!({"url": ""})).unwrap();
     assert!(wf_bad_url.contains("target URL host could not be verified"));
-    let (hr_ext_deny, _): (String, bool) = try_execute_omni_tool(
+    let (hr_ext_deny, _, _): (String, bool, Option<LlmPendingApproval>) = try_execute_omni_tool(
         &engine,
         &mem_store,
         TOOL_HTTP_REQUEST_CALL,
@@ -1383,7 +1421,7 @@ fn omni_http_tools_enforce_sandbox_network_policy_for_all_modes() {
     )
     .unwrap();
     assert!(hr_ext_deny.contains("example.com"));
-    let (wf_ok, _): (String, bool) = try_execute_omni_tool(
+    let (wf_ok, _, _): (String, bool, Option<LlmPendingApproval>) = try_execute_omni_tool(
         &engine,
         &mem_store,
         TOOL_WEB_FETCH,
@@ -1392,7 +1430,7 @@ fn omni_http_tools_enforce_sandbox_network_policy_for_all_modes() {
     .unwrap();
     let wf_val: Value = from_str::<Value>(&wf_ok).unwrap();
     assert_eq!(wf_val["status_code"], json!(200));
-    let (ws_ok, _): (String, bool) = try_execute_omni_tool(
+    let (ws_ok, _, _): (String, bool, Option<LlmPendingApproval>) = try_execute_omni_tool(
         &engine,
         &mem_store,
         TOOL_WEB_SEARCH,
@@ -1401,7 +1439,7 @@ fn omni_http_tools_enforce_sandbox_network_policy_for_all_modes() {
     .unwrap();
     let ws_val: Value = from_str::<Value>(&ws_ok).unwrap();
     assert_eq!(ws_val["ok"], json!(true));
-    let (hr_ok, _): (String, bool) = try_execute_omni_tool(
+    let (hr_ok, _, _): (String, bool, Option<LlmPendingApproval>) = try_execute_omni_tool(
         &engine,
         &mem_store,
         TOOL_HTTP_REQUEST_CALL,
@@ -1465,11 +1503,11 @@ fn omni_http_tools_enforce_sandbox_network_policy_for_all_modes() {
         check_omni_network_egress(&allow_all_sb, TOOL_WEB_FETCH, "https://any.example.test/x")
             .is_ok()
     );
-    let (ws_err, ws_err_mut): (String, bool) =
+    let (ws_err, ws_err_mut, _): (String, bool, Option<LlmPendingApproval>) =
         try_execute_omni_tool(&engine, &mem_store, TOOL_WEB_SEARCH, &json!({"query": ""})).unwrap();
     assert!(!ws_err_mut);
     assert!(ws_err.contains("\"ok\":false"));
-    let (wf_err, wf_err_mut): (String, bool) =
+    let (wf_err, wf_err_mut, _): (String, bool, Option<LlmPendingApproval>) =
         try_execute_omni_tool(&engine, &mem_store, TOOL_WEB_FETCH, &json!({"url": ""})).unwrap();
     assert!(!wf_err_mut);
     assert!(wf_err.contains("\"ok\":false"));
