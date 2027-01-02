@@ -33,6 +33,8 @@ mod snapshot_store;
 mod subagent_parity_policy;
 mod swarm_runner;
 mod sync_lock;
+#[cfg(not(target_arch = "wasm32"))]
+mod tls;
 mod tool_scheduler;
 mod vision_capture;
 mod voice;
@@ -45,7 +47,7 @@ mod workspace;
 use std::os::unix::fs::symlink;
 use std::{
     env, process,
-    sync::{Mutex, MutexGuard, PoisonError, atomic::AtomicU64},
+    sync::{Mutex, MutexGuard, PoisonError, WaitTimeoutResult, atomic::AtomicU64},
 };
 
 use super::*;

@@ -31,7 +31,7 @@ pub(crate) struct RuntimeInner {
     pub(crate) shared_chat: Vec<AgentMessageRecord>,
     /// Ordered ring buffer of peer sync events.
     #[new(skip)]
-    pub(crate) events: Vec<PeerSyncEvent>,
+    pub(crate) events: VecDeque<PeerSyncEvent>,
     /// Next monotonic sync event sequence identifier.
     #[new(skip)]
     #[get(type(copy))]
@@ -57,7 +57,7 @@ pub(crate) struct RuntimeInner {
     pub(crate) dynamic_app_initial_states: BTreeMap<String, BTreeMap<String, Value>>,
     /// Global bounded ring buffer of recent dynamic UI interaction and logic telemetry events.
     #[new(skip)]
-    pub(crate) dynamic_ui_events: Vec<DynamicUiEventRecord>,
+    pub(crate) dynamic_ui_events: VecDeque<DynamicUiEventRecord>,
     /// Next monotonic sequence number assigned to recorded dynamic UI events.
     #[new(skip)]
     #[get(type(copy))]

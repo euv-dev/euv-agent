@@ -191,7 +191,7 @@ pub(crate) fn commit_completed_turn(
         u64::try_from(clean_body.chars().count().saturating_add(3) / 4).unwrap_or(0);
     let mut usage: SessionUsageEvent = SessionUsageEvent::default();
     let _: &mut SessionUsageEvent = usage
-        .set_timestamp_epoch_secs(QrCodeMatrix::current_epoch_secs())
+        .set_timestamp_epoch_secs(AgentRuntimeEngine::current_epoch_secs())
         .set_thread_id(thread_id.to_string())
         .set_thread_title(thread_title_for_analytics)
         .set_parent_thread_id(parent_id_for_analytics)

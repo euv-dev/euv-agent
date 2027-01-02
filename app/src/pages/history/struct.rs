@@ -64,15 +64,15 @@ pub(crate) struct ThreadTreeFlattenContext<'a> {
     /// Complete thread metadata slice for the sidebar.
     #[get(type(copy))]
     pub(crate) threads: &'a [ThreadSidebarRowMeta],
-    /// Map of parent thread id to direct child metadata indices.
+    /// Borrowed map of parent thread id to direct child metadata indices.
     #[get(type(copy))]
-    pub(crate) children_by_parent: &'a BTreeMap<String, Vec<usize>>,
+    pub(crate) children_by_parent: &'a HashMap<&'a str, Vec<usize>>,
     /// Set of currently expanded parent thread identifiers.
     #[get(type(copy))]
     pub(crate) expanded: &'a BTreeSet<String>,
-    /// Set of thread identifiers on the active thread's ancestor chain.
+    /// Borrowed set of thread identifiers on the active thread's ancestor chain.
     #[get(type(copy))]
-    pub(crate) active_ancestors: &'a BTreeSet<String>,
+    pub(crate) active_ancestors: &'a HashSet<&'a str>,
     /// Live runtime status and pending-approval map keyed by thread id.
     #[get(type(copy))]
     pub(crate) run_struct: &'a BTreeMap<String, (ThreadRunStatus, usize)>,
@@ -89,4 +89,28 @@ pub struct HistoryPane {
     /// Active theme tokens snapshot for this render pass.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
+}
+
+/// Retained per-row visual handles enabling O(1) in-place active thread restyling without rebuilding the history list.
+pub(crate) struct HistoryRowVisuals {
+    /// Root clickable row node.
+    pub(crate) item_node: NodeId,
+    /// Title text node whose font weight toggles on active state changes.
+    pub(crate) title_text_node: NodeId,
+    /// Shared resting background color read by hover/press effects.
+    pub(crate) idle_bg_cell: Rc<Cell<Color>>,
+    /// Shared pressed background color read by hover/press effects.
+    pub(crate) press_bg_cell: Rc<Cell<Color>>,
+    /// Resting background when this row is active.
+    pub(crate) active_idle_bg: Color,
+    /// Resting background when this row is inactive.
+    pub(crate) inactive_idle_bg: Color,
+    /// Pressed background when this row is active.
+    pub(crate) active_press_bg: Color,
+    /// Pressed background when this row is inactive.
+    pub(crate) inactive_press_bg: Color,
+    /// Whether this row is in approval-waiting state (always emphasized).
+    pub(crate) is_approval: bool,
+    /// Whether this row is multi-selected.
+    pub(crate) is_selected: bool,
 }

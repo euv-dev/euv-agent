@@ -318,8 +318,10 @@ pub(crate) fn normalize_cu_role_name(raw: &str) -> String {
     if trimmed.contains('_') || trimmed.chars().all(|ch: char| !ch.is_ascii_uppercase()) {
         return trimmed.to_ascii_lowercase();
     }
-    if trimmed.len() >= 2
-        && trimmed[..2].eq_ignore_ascii_case(CU_ROLE_PREFIX_AX)
+    if trimmed
+        .as_bytes()
+        .get(..2)
+        .is_some_and(|head: &[u8]| head.eq_ignore_ascii_case(CU_ROLE_PREFIX_AX.as_bytes()))
         && trimmed
             .chars()
             .nth(2)

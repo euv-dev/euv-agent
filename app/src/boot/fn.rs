@@ -472,10 +472,10 @@ pub(crate) fn create_agent_guest_app(
             ThemeMode::Light
         });
     app_cfg.set_window(window_cfg);
-    let backend: Box<dyn PlatformBackend> = Box::new(
-        HeadlessPlatform::emulating(platform, init_scale, safe_area)
-            .with_system_dark_mode(init.get_dark_mode()),
-    );
+    let mut headless: HeadlessPlatform =
+        HeadlessPlatform::emulating(platform, init_scale, safe_area);
+    headless.set_system_dark_mode(init.get_dark_mode());
+    let backend: Box<dyn PlatformBackend> = Box::new(headless);
     let mut app: App = App::with_platform(app_cfg, backend)?;
     let phys_w: u32 = ((init_w as f64) * (init_scale as f64)).round().max(1.0) as u32;
     let phys_h: u32 = ((init_h as f64) * (init_scale as f64)).round().max(1.0) as u32;
@@ -741,13 +741,16 @@ pub(crate) fn run_headless_agent_smoke(
         workspace_root,
         PermissionMode::AutoSafe,
     )?;
-    let mut threads: Vec<AgentConversationThread> = state.get_threads().get_untracked();
-    for thread in threads.iter_mut() {
-        let _: &mut AgentConversationThread = thread
-            .set_created_at(HEADLESS_SMOKE_TIMESTAMP.to_string())
-            .set_updated_at(HEADLESS_SMOKE_TIMESTAMP.to_string());
-    }
-    let _: bool = state.get_threads().set(threads);
+    let _: bool = state
+        .get_threads()
+        .update(|threads: &mut Vec<AgentConversationThread>| {
+            for thread in threads.iter_mut() {
+                let _: &mut AgentConversationThread = thread
+                    .set_created_at(HEADLESS_SMOKE_TIMESTAMP.to_string())
+                    .set_updated_at(HEADLESS_SMOKE_TIMESTAMP.to_string());
+            }
+            true
+        });
     app.step_frame()
 }
 

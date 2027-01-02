@@ -651,3 +651,170 @@ fn scheduler_record_handover_and_swarm_spawn_member_with_sandbox_work_end_to_end
     );
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }
+
+#[test]
+fn apply_handover_execute_work_contract_with_events_and_outside_cwd_escalation() {
+    let base: PathBuf = make_temp_dir("subagent_handover_exec_cov");
+    let ws: PathBuf = base.join("ws");
+    let outside: PathBuf = base.join("outside");
+    fs::create_dir_all(&ws).unwrap();
+    fs::create_dir_all(&outside).unwrap();
+    let canon_ws: PathBuf = fs::canonicalize(&ws).unwrap();
+    let canon_outside: PathBuf = fs::canonicalize(&outside).unwrap();
+    let mut task_rec: AsyncSubAgentTaskRecord = AsyncSubAgentTaskRecord::default();
+    let mut handover: HandoverReport = HandoverReport::default();
+    let sample_call: AgentCallRecord = AgentCallRecord::new(
+        "c-hand-1".to_string(),
+        AgentCallCategory::ToolCall,
+        "builtin".to_string(),
+        "read_file".to_string(),
+        "{}".to_string(),
+        AgentCallStatus::Succeeded,
+    );
+    let sample_blk: DynamicUiBlock = DynamicUiBlock::Callout {
+        title: "Handover".to_string(),
+        description: "Synced".to_string(),
+        tone: DynamicTone::Success,
+    };
+    let sample_apr: LlmPendingApproval = LlmPendingApproval::new(
+        "apr-hand-1".to_string(),
+        "echo ok".to_string(),
+        "check".to_string(),
+    );
+    let _: &mut HandoverReport = handover
+        .set_full_output_markdown("Full handover markdown body.".to_string())
+        .set_call_records(vec![sample_call.clone()])
+        .set_reasoning_content("Verified everything.".to_string())
+        .set_dynamic_blocks(vec![sample_blk.clone()])
+        .set_pending_approvals(vec![sample_apr.clone()])
+        .set_model_id("gpt-5-handover".to_string())
+        .set_prompt_tokens(210)
+        .set_completion_tokens(95)
+        .set_cache_read_tokens(40);
+    apply_handover_to_task_record(&mut task_rec, &handover);
+    assert_eq!(
+        task_rec.get_full_output_markdown(),
+        "Full handover markdown body."
+    );
+    assert_eq!(task_rec.get_call_records(), &vec![sample_call]);
+    assert_eq!(task_rec.get_reasoning_content(), "Verified everything.");
+    assert_eq!(task_rec.get_dynamic_blocks(), &vec![sample_blk]);
+    assert_eq!(task_rec.get_pending_approvals(), &vec![sample_apr]);
+    assert_eq!(task_rec.get_model_id(), "gpt-5-handover");
+    assert_eq!(task_rec.get_prompt_tokens(), 210);
+    assert_eq!(task_rec.get_completion_tokens(), 95);
+    assert_eq!(task_rec.get_cache_read_tokens(), 40);
+    let listener: TcpListener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr: SocketAddr = listener.local_addr().unwrap();
+    let srv_handle: JoinHandle<()> = spawn(move || {
+        if let Ok((mut stream, _)) = listener.accept() {
+            let _: String = drain_http_request(&mut stream);
+            let body: String = json!({
+                "choices": [{
+                    "message": {
+                        "role": "assistant",
+                        "content": "Contract executed cleanly."
+                    }
+                }],
+                "usage": {"prompt_tokens": 55, "completion_tokens": 12}
+            })
+            .to_string();
+            let reply: String = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _: Result<(), io::Error> = stream.write_all(reply.as_bytes());
+            let _: Result<(), io::Error> = stream.flush();
+        }
+    });
+    let engine: AgentRuntimeEngine = AgentRuntimeEngine::create(
+        canon_ws.clone(),
+        None,
+        DevicePlatform::MacOs,
+        PermissionMode::AutoSafe,
+    );
+    let profile_model: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "sub-exec-cov".to_string(),
+        "Sub Exec Cov".to_string(),
+        ProviderWireApi::OpenAiChat,
+        format!("http://{addr}/v1"),
+        "sk-sub-cov".to_string(),
+        "gpt-5-cov".to_string(),
+    );
+    let model_store: ModelConfigStore =
+        ModelConfigStore::new("sub-exec-cov".to_string(), vec![profile_model]);
+    let sub_profile: SubAgentProfile = SubAgentProfile::new(
+        "cov-worker".to_string(),
+        "cov-worker".to_string(),
+        "Builder".to_string(),
+        SwarmWorkspaceMode::Inherit,
+        false,
+    );
+    let charter: TaskCharter = TaskCharter::new("Verify contract stream".to_string());
+    let bb: CoordinationBlackboard = CoordinationBlackboard::default();
+    let contract: WorkContract = CoordinationBlackboard::build_subagent_work_contract(
+        &sub_profile,
+        &charter,
+        &bb,
+        "task-stream-cov-1",
+        "Summarize workspace status",
+        Vec::new(),
+    );
+    let cancel: AtomicBool = AtomicBool::new(false);
+    let mut seen_events: usize = 0;
+    let report: HandoverReport = AsyncSubAgentScheduler::execute_work_contract_with_events(
+        &engine,
+        &model_store,
+        &sub_profile,
+        &contract,
+        &bb,
+        (None, &cancel),
+        |_: LlmStreamEvent| {
+            seen_events += 1;
+        },
+    )
+    .expect("execute_work_contract_with_events");
+    srv_handle.join().unwrap();
+    assert!(
+        report
+            .effective_full_output()
+            .contains("Contract executed cleanly.")
+    );
+    let _: usize = seen_events;
+    let outside_str: String = canon_outside.to_string_lossy().into_owned();
+    let esc_resp: AgentRpcResponse = engine.dispatch_rpc(AgentRpcRequest::ExecuteCommand {
+        command: "pwd".to_string(),
+        cwd: Some(outside_str.clone()),
+        harness: AgentHarnessKind::Native,
+        origin_device: "pc".to_string(),
+    });
+    let esc_apr_id: String = match esc_resp {
+        AgentRpcResponse::CommandResult(out) => {
+            assert_eq!(out.get_verdict(), PermissionVerdict::RequireApproval);
+            out.pending_approval_id()
+                .expect("outside cwd should escalate to approval")
+                .to_string()
+        }
+        other => panic!("expected escalated CommandResult for outside cwd, got {other:?}"),
+    };
+    let approved_esc: AgentRpcResponse = engine.dispatch_rpc(AgentRpcRequest::ResolveApproval {
+        approval_id: esc_apr_id,
+        approve: true,
+        switch_to_yolo: false,
+    });
+    assert!(matches!(
+        approved_esc,
+        AgentRpcResponse::CommandResult(ref out) if out.get_verdict() == PermissionVerdict::Allow && out.get_exit_code() == 0
+    ));
+    let _: AgentRpcResponse = engine.dispatch_rpc(AgentRpcRequest::SetPermissionMode {
+        mode: PermissionMode::PlanReadOnly,
+    });
+    let ro_resp: AgentRpcResponse = engine.dispatch_rpc(AgentRpcRequest::ExecuteCommand {
+        command: "pwd".to_string(),
+        cwd: Some(outside_str),
+        harness: AgentHarnessKind::Native,
+        origin_device: "pc".to_string(),
+    });
+    assert!(matches!(ro_resp, AgentRpcResponse::Error { .. }));
+    let _: Result<(), io::Error> = fs::remove_dir_all(&base);
+}

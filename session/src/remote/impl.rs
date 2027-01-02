@@ -245,7 +245,7 @@ impl RemotePeerCoordinator {
             ver,
             claim.get_active_profile_id().clone(),
             claim.get_remote_models().clone(),
-            QrCodeMatrix::current_epoch_secs(),
+            AgentRuntimeEngine::current_epoch_secs(),
         );
         let Self { catalog_cache, .. } = self;
         let _: Option<RemoteCatalogCacheEntry> = catalog_cache.insert(peer_id.to_string(), entry);
@@ -262,7 +262,7 @@ impl RemotePeerCoordinator {
         peer_id: &str,
         outcome: &RemoteCatalogFetchOutcome,
     ) {
-        let now_secs: u64 = QrCodeMatrix::current_epoch_secs();
+        let now_secs: u64 = AgentRuntimeEngine::current_epoch_secs();
         let Self { catalog_cache, .. } = self;
         match outcome {
             RemoteCatalogFetchOutcome::NotModified => {
@@ -398,7 +398,7 @@ impl RemotePeerCoordinator {
         let client: PeerBridgeClient =
             PeerBridgeClient::new(endpoint_url.trim().to_string(), token.trim().to_string());
         let claim: RemotePairClaimResponse = client.claim_pairing()?;
-        let now_secs: u64 = QrCodeMatrix::current_epoch_secs();
+        let now_secs: u64 = AgentRuntimeEngine::current_epoch_secs();
         let mut peer: PairedPcProfile = PairedPcProfile::new(
             claim.get_device_id().clone(),
             claim.get_device_name().clone(),
@@ -471,7 +471,7 @@ impl RemotePeerCoordinator {
                 nonce,
                 &payload,
             )?;
-        let now_secs: u64 = QrCodeMatrix::current_epoch_secs();
+        let now_secs: u64 = AgentRuntimeEngine::current_epoch_secs();
         let lease: ActiveEphemeralLease = ActiveEphemeralLease::new(
             lease_id,
             peer.get_id().clone(),

@@ -1113,3 +1113,102 @@ fn approval_coordinator_format_outcomes_plugin_dispatch_and_controller_lifecycle
     )));
     let _: Result<(), io::Error> = fs::remove_dir_all(&root);
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn e2e_subagent_lifecycle_and_dynamic_ui_events_flow_through_turn_manager() {
+    let nanos: u128 = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("clock")
+        .as_nanos();
+    let ws: PathBuf = env::temp_dir().join(format!("euv-session-sub-ui-{nanos}"));
+    fs::create_dir_all(&ws).expect("create ws");
+    let listener: TcpListener = TcpListener::bind("127.0.0.1:0").expect("bind sub ui server");
+    let addr: SocketAddr = listener.local_addr().expect("local addr");
+    let srv_handle: JoinHandle<()> = spawn(move || {
+        let mut parent_turns: usize = 0;
+        for _ in 0..3_usize {
+            let Ok((mut stream, _)) = listener.accept() else {
+                break;
+            };
+            let req_text: String = read_http_request(&mut stream);
+            let sse_frames: Vec<&str> = if req_text.contains("Audit subagent task") {
+                vec![
+                    "data: {\"id\":\"sub-1\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"Subagent verified clean.\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":30,\"completion_tokens\":9}}\n\n",
+                    "data: [DONE]\n\n",
+                ]
+            } else if parent_turns == 0 {
+                parent_turns += 1;
+                vec![
+                    "data: {\"id\":\"p-1\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"tool_calls\":[{\"index\":0,\"id\":\"call_ui_1\",\"type\":\"function\",\"function\":{\"name\":\"render_euv_ui\",\"arguments\":\"{\\\"openui\\\":\\\"title = \\\\\\\"Live Status\\\\\\\"\\\\nroot = Column([Heading(\\\\\\\"OK\\\\\\\", 2)])\\\"}\"}},{\"index\":1,\"id\":\"call_sub_1\",\"type\":\"function\",\"function\":{\"name\":\"spawn_subagent\",\"arguments\":\"{\\\"task\\\":\\\"Audit subagent task\\\",\\\"name\\\":\\\"auditor\\\",\\\"max_rounds\\\":2}\"}}]},\"finish_reason\":null}]}\n\n",
+                    "data: {\"id\":\"p-1\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}],\"usage\":{\"prompt_tokens\":70,\"completion_tokens\":22}}\n\n",
+                    "data: [DONE]\n\n",
+                ]
+            } else {
+                vec![
+                    "data: {\"id\":\"p-2\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"Mounted UI and finished subagent audit.\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":90,\"completion_tokens\":14}}\n\n",
+                    "data: [DONE]\n\n",
+                ]
+            };
+            let header: &str = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n";
+            if stream.write_all(header.as_bytes()).is_err() {
+                break;
+            }
+            for frame in sse_frames.iter() {
+                if stream.write_all(frame.as_bytes()).is_err() {
+                    break;
+                }
+                let _: Result<(), io::Error> = stream.flush();
+            }
+        }
+    });
+    let mut opts: SessionBootOptions = SessionBootOptions::isolated_memory(ws.clone());
+    let _: &mut SessionBootOptions =
+        opts.set_permission_mode_override(Some(PermissionMode::AutoSafe));
+    let mut ctrl: AgentSessionController =
+        AgentSessionController::boot(opts).expect("boot controller");
+    let profile: ModelProviderProfile = ModelProviderProfile::new(
+        "mock-sub-ui".to_string(),
+        "Mock Sub UI".to_string(),
+        ProviderWireApi::OpenAiChat,
+        format!("http://{addr}/v1"),
+        "sk-mock-sub-ui".to_string(),
+        "gpt-mock-sub".to_string(),
+    );
+    ctrl.upsert_local_model_profile(profile, true)
+        .expect("upsert profile");
+    let _: Vec<SessionEvent> = ctrl
+        .submit_input("Render status UI and run subagent audit")
+        .expect("submit");
+    let events: Vec<SessionEvent> = wait_until_terminal(&mut ctrl, 10);
+    let _: Result<(), Box<dyn Any + Send>> = srv_handle.join();
+    assert!(
+        events
+            .iter()
+            .any(|ev: &SessionEvent| matches!(ev, SessionEvent::DynamicUiMounted { .. })),
+        "expected DynamicUiMounted event, got {events:?}"
+    );
+    assert!(
+        events
+            .iter()
+            .any(|ev: &SessionEvent| matches!(ev, SessionEvent::SubagentStarted { .. })),
+        "expected SubagentStarted event, got {events:?}"
+    );
+    assert!(
+        events.iter().any(|ev: &SessionEvent| matches!(
+            ev,
+            SessionEvent::SubagentFinished {
+                succeeded: true,
+                ..
+            }
+        )),
+        "expected SubagentFinished event, got {events:?}"
+    );
+    assert!(
+        events
+            .iter()
+            .any(|ev: &SessionEvent| matches!(ev, SessionEvent::TurnCompleted { .. }))
+    );
+    assert!(ctrl.threads().len() >= 2);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}

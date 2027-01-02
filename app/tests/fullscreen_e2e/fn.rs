@@ -225,7 +225,7 @@ fn chat_history_code_block_fullscreen_closes_via_pointer_click_escape_and_extern
     );
     let _: bool = state.get_chat_messages().set(vec![code_msg]);
     let _: FrameStats = settle_app_animations(&mut app);
-    let close_lbl: String = UiI18nStrings::current().get_close().clone();
+    let close_lbl: String = UiI18nStrings::current().get_close().to_string();
     let fs_pt: (f32, f32) = find_visible_action_center(&app, "Fullscreen")
         .expect("chat history code block must show Fullscreen button");
     dispatch_click_with_frame_steps(&mut app, fs_pt.0, fs_pt.1);
@@ -257,7 +257,7 @@ fn streaming_code_block_parked_in_fs_parking_host_closes_via_real_pointer_click_
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
     let (mut app, state, _ws_guard): (App, AgentClientState, TempWorkspaceGuard) =
         create_fullscreen_app("fs-e2e-streaming-parked");
-    let close_lbl: String = UiI18nStrings::current().get_close().clone();
+    let close_lbl: String = UiI18nStrings::current().get_close().to_string();
     let _: bool = state.get_chat_messages().set(Vec::new());
     let _: bool = state.get_composer_streaming().set(true);
     let _: bool = state
@@ -316,7 +316,7 @@ fn evicted_code_block_parked_in_fs_parking_host_closes_via_real_pointer_click() 
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
     let (mut app, state, _ws_guard): (App, AgentClientState, TempWorkspaceGuard) =
         create_fullscreen_app("fs-e2e-evicted-parked");
-    let close_lbl: String = UiI18nStrings::current().get_close().clone();
+    let close_lbl: String = UiI18nStrings::current().get_close().to_string();
     let origin_msg: ChatMessageData = ChatMessageData::new(
         "fs-e2e-evict-origin".to_string(),
         ChatRole::Assistant,

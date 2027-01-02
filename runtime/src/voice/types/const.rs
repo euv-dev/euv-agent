@@ -56,27 +56,17 @@ pub(crate) const VOICE_WAV_EXT: &str = "wav";
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VOICE_MP3_EXT: &str = "mp3";
-
 pub(crate) const VOICE_LANG_AUTO: &str = "auto";
-
 pub(crate) const VOICE_TAG_THINK_OPEN: &str = "<think>";
-
 pub(crate) const VOICE_TAG_THINK_CLOSE: &str = "</think>";
-
 pub(crate) const VOICE_FENCE_BACKTICK: &str = "```";
-
 pub(crate) const VOICE_FENCE_TILDE: &str = "~~~";
-
 pub(crate) const VOICE_HIDDEN_FENCE_LANGS: [&str; 4] =
     ["euv-ui", "euv_ui", "subagent", "agent-spawn"];
-
 pub(crate) const VOICE_CODE_ONLY_FALLBACK_ZH: &str = "代码内容已展示在屏幕上。";
-
 pub(crate) const VOICE_CODE_ONLY_FALLBACK_EN: &str = "Code snippet displayed on screen.";
-
 pub(crate) const VOICE_URL_BREEZE2_MODEL: &str =
     "https://huggingface.co/MediaTek-Research/Breeze2-VITS-onnx/resolve/main/breeze2-vits.onnx";
-
 pub(crate) const VOICE_FILE_BREEZE2_MODEL: &str = "breeze2-vits.onnx";
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -90,28 +80,17 @@ pub(crate) const VOICE_URL_COHERE_NANO_Q8: &str = "https://huggingface.co/handy-
 /// Local GGUF weight filename for Cohere Transcribe 2.0 Nano Q8_0.
 pub(crate) const VOICE_FILE_COHERE_NANO_Q8: &str = "cohere-transcribe-2.0-nano-Q8_0.gguf";
 pub(crate) const VOICE_URL_SENSEVOICE_SMALL: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17.tar.bz2";
-
 pub(crate) const VOICE_FILE_SENSEVOICE_SMALL: &str = "sensevoice-small.int8.onnx";
-
 pub(crate) const VOICE_URL_WHISPER_TINY: &str =
     "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin";
-
 pub(crate) const VOICE_FILE_WHISPER_TINY: &str = "ggml-tiny.bin";
-
 pub(crate) const VOICE_OPENAI_DEFAULT_VOICE: &str = "alloy";
-
 pub(crate) const VOICE_OPENAI_FORMAT_MP3: &str = "mp3";
-
 pub(crate) const VOICE_OPENAI_FORMAT_WAV: &str = "wav";
-
 pub(crate) const VOICE_JSON_FIELD_MODEL: &str = "model";
-
 pub(crate) const VOICE_JSON_FIELD_INPUT: &str = "input";
-
 pub(crate) const VOICE_JSON_FIELD_VOICE: &str = "voice";
-
 pub(crate) const VOICE_JSON_FIELD_SPEED: &str = "speed";
-
 pub(crate) const VOICE_JSON_FIELD_RESPONSE_FORMAT: &str = "response_format";
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -546,7 +525,6 @@ pub(crate) const ERR_VOICE_EMPTY_TEXT: &str = "text to synthesize must not be em
 #[cfg(target_arch = "wasm32")]
 pub(crate) const ERR_VOICE_WASM_UNSUPPORTED: &str =
     "local native voice synthesis and recording are unavailable on wasm32";
-
 pub(crate) const ERR_VOICE_MODEL_NOT_FOUND: &str = "voice model id not found in built-in catalog";
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -561,7 +539,6 @@ pub(crate) const ERR_VOICE_NOT_RECORDING: &str = "no active microphone recording
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const ERR_VOICE_API_KEY_MISSING: &str =
     "OpenAI-compatible voice backend requires a non-empty api_key";
-
 pub(crate) const ERR_VOICE_FFMPEG_MISSING: &str = "microphone capture requires `ffmpeg`, `sox`/`rec`, or `sherpa-onnx-microphone-offline` in ~/.euv-agent/bin/voice/, ~/.hermes/tools/, /opt/homebrew/bin, or PATH";
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -580,53 +557,31 @@ pub(crate) const ERR_VOICE_INVALID_WAV_HEADER: &str =
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const ERR_VOICE_PIPER_UNAVAILABLE: &str =
     "persistent piper streaming daemon unavailable for active TTS model";
-
 pub(crate) const VOICE_CALL_HINT_READY: &str =
     "Open-source local STT & TTS ready — speak naturally.";
-
 pub(crate) const VOICE_CALL_HINT_MISSING_MODELS: &str = "Download local open-source STT/TTS weights (~/.euv-agent/models/voice/) to enable offline voice call.";
-
 pub(crate) const VOICE_CALL_HINT_MUTED: &str = "Microphone muted.";
-
 pub(crate) const VOICE_CALL_HINT_TRANSCRIBING: &str = "Transcribing locally...";
-
 pub(crate) const VOICE_CALL_HINT_THINKING: &str = "Waiting for model response...";
-
 pub(crate) const VOICE_CALL_HINT_SPEAKING: &str = "Streaming open-source TTS aloud...";
-
 pub(crate) const VOICE_CALL_HINT_INTERRUPTED: &str = "Interrupted AI speech — listening.";
-
 pub(crate) const VOICE_CALL_HINT_BARGE_IN: &str = "Auto barge-in detected — listening.";
-
 pub(crate) const VOICE_VAD_DEFAULT_SAMPLE_RATE: u32 = 16_000;
-
 pub(crate) const VOICE_VAD_MIN_CJK_SENTENCE_CHARS: usize = 6;
-
 pub(crate) const VOICE_VAD_NOISE_FLOOR_INIT: f32 = 0.005;
-
 pub(crate) const VOICE_VAD_NOISE_FLOOR_ALPHA: f32 = 0.06;
-
 pub(crate) const VOICE_VAD_NOISE_FLOOR_MIN: f32 = 0.001;
-
 pub(crate) const VOICE_VAD_NOISE_FLOOR_MAX: f32 = 0.08;
-
 pub(crate) const VOICE_VAD_ONSET_FLOOR_MULT: f32 = 2.8;
-
 pub(crate) const VOICE_VAD_RELEASE_FLOOR_MULT: f32 = 1.8;
-
 pub(crate) const VOICE_VAD_BARGE_IN_FLOOR_MULT: f32 = 1.45;
-
 pub(crate) const VOICE_VAD_BARGE_IN_MIN_RMS: f32 = 0.065;
-
 pub(crate) const VOICE_VAD_CLICK_CREST_MIN: f32 = 7.5;
-
 pub(crate) const VOICE_VAD_CLICK_ZCR_MIN: f32 = 0.55;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VOICE_EARCON_AMPLITUDE: f32 = 0.18;
-
 pub(crate) const VOICE_URL_PREFIX_HTTPS: &str = "https://";
-
 pub(crate) const VOICE_URL_PREFIX_HTTP: &str = "http://";
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -861,7 +816,6 @@ pub(crate) const VOICE_TW_DIGITS: [char; 10] =
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VOICE_TW_DECIMAL_CHAR: char = '點';
-
 pub(crate) const AUDIO_ROUTE_BLUETOOTH_KEYWORDS: [&str; 10] = [
     "bluetooth",
     "airpods",
@@ -874,7 +828,6 @@ pub(crate) const AUDIO_ROUTE_BLUETOOTH_KEYWORDS: [&str; 10] = [
     "beats",
     "sony wh",
 ];
-
 pub(crate) const AUDIO_ROUTE_HEADPHONES_KEYWORDS: [&str; 9] = [
     "headphone",
     "headset",
@@ -886,7 +839,6 @@ pub(crate) const AUDIO_ROUTE_HEADPHONES_KEYWORDS: [&str; 9] = [
     "usb-c",
     "line out",
 ];
-
 pub(crate) const AUDIO_ROUTE_EARPIECE_KEYWORDS: [&str; 3] = ["earpiece", "receiver", "handset"];
 
 #[cfg(target_os = "macos")]
@@ -925,11 +877,8 @@ pub(crate) const VOICE_METER_SLICE_MS: u64 = 20;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VOICE_STEM_OS_TTS: &str = "os-tts";
-
 pub(crate) const VOICE_METER_SOURCE_SILENT: u8 = 0;
-
 pub(crate) const VOICE_METER_SOURCE_MIC: u8 = 1;
-
 pub(crate) const VOICE_METER_SOURCE_TTS: u8 = 2;
 
 #[cfg(not(target_arch = "wasm32"))]

@@ -468,7 +468,7 @@ impl SubagentTreeCoordinator {
             u64::try_from(clean_body.chars().count().saturating_add(3) / 4).unwrap_or(0);
         let mut usage: SessionUsageEvent = SessionUsageEvent::default();
         let _: &mut SessionUsageEvent = usage
-            .set_timestamp_epoch_secs(QrCodeMatrix::current_epoch_secs())
+            .set_timestamp_epoch_secs(AgentRuntimeEngine::current_epoch_secs())
             .set_thread_id(child_thread_id.to_string())
             .set_thread_title(author_lbl)
             .set_parent_thread_id(child.try_get_parent_thread_id().clone())

@@ -55,7 +55,7 @@ use std::{
     ptr::write_volatile,
     str::{Chars, Split, SplitWhitespace},
     sync::{
-        Arc,
+        Arc, OnceLock,
         atomic::{self, compiler_fence},
     },
     vec,

@@ -395,12 +395,12 @@ fn gui_and_cli_wire_history_builder_sanitization_and_catalog_parity() {
         Visible shared answer."
     );
     let session_clean: String = WireHistoryBuilder::sanitize_assistant_display(&polluted);
-    let gui_chat_clean: String = sanitize_chat_message_for_display(&polluted, false);
+    let gui_chat_clean: String = sanitize_chat_message_for_display(&polluted, false).into_owned();
     let gui_state_clean: String = strip_internal_wire_notices_from_text(&polluted);
     assert_eq!(gui_chat_clean, session_clean);
     assert_eq!(gui_state_clean, session_clean);
     assert_eq!(session_clean, "Visible shared answer.");
-    let streaming_clean: String = sanitize_chat_message_for_display(&polluted, true);
+    let streaming_clean: String = sanitize_chat_message_for_display(&polluted, true).into_owned();
     assert_eq!(streaming_clean, session_clean);
     let ws: PathBuf = make_app_temp_dir("parity-catalog-ws");
     let home: PathBuf = make_app_temp_dir("parity-catalog-home");
@@ -479,6 +479,108 @@ fn gui_and_cli_wire_history_builder_sanitization_and_catalog_parity() {
             .iter()
             .any(|item: &CommandCatalogItem| item.get_trigger() == "/threads")
     );
+    drop(gui_state);
+    ReactiveRuntime::reset();
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn sidebar_title_loopback_and_isolated_state_config_resolution_cover_all_branches() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    assert_eq!(
+        format_sidebar_thread_title(0, "  ↳ Root Session  ", Some("worker")),
+        "Root Session"
+    );
+    assert_eq!(
+        format_sidebar_thread_title(1, "Plain Child", None),
+        "Plain Child"
+    );
+    assert_eq!(
+        format_sidebar_thread_title(1, "Empty Agent", Some("  @@@  ")),
+        "Empty Agent"
+    );
+    assert_eq!(
+        format_sidebar_thread_title(1, "   ", Some("@worker")),
+        "@worker"
+    );
+    assert_eq!(
+        format_sidebar_thread_title(1, "@worker", Some("worker")),
+        "@worker"
+    );
+    assert_eq!(
+        format_sidebar_thread_title(1, "@Worker · Audit", Some("worker")),
+        "@Worker · Audit"
+    );
+    assert_eq!(
+        format_sidebar_thread_title(1, "@workers list", Some("worker")),
+        "@worker · @workers list"
+    );
+    assert_eq!(
+        format_sidebar_thread_title(1, "↳ Inspect Cargo.toml", Some("auditor")),
+        "@auditor · Inspect Cargo.toml"
+    );
+    assert!(is_loopback_endpoint_url("http://localhost:8787/v1"));
+    assert!(is_loopback_endpoint_url("https://127.0.0.1:8080/health"));
+    assert!(is_loopback_endpoint_url("http://[::1]:9000/api?x=1"));
+    assert!(is_loopback_endpoint_url("http://user@127.0.0.1:9999"));
+    assert!(is_loopback_endpoint_url("localhost:3000"));
+    assert!(!is_loopback_endpoint_url("https://192.168.1.5:8787/v1"));
+    assert!(!is_loopback_endpoint_url("https://api.example.com/v1"));
+    let ws: PathBuf = make_app_temp_dir("parity-iso-cfg-ws");
+    let home: PathBuf = make_app_temp_dir("parity-iso-cfg-home");
+    seed_sample_workspace(&ws);
+    ReactiveRuntime::reset();
+    let gui_state: AgentClientState = AgentClientState::initialize(
+        ws.clone(),
+        Some(home.clone()),
+        DevicePlatform::MacOs,
+        PermissionMode::AutoSafe,
+    );
+    let local_prof: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "local-iso-1".to_string(),
+        "Local Iso Model".to_string(),
+        ProviderWireApi::OpenAiChat,
+        "https://local.example.invalid/v1".to_string(),
+        "sk-iso-secret".to_string(),
+        "gpt-4.1-mini".to_string(),
+    );
+    let mut store: ModelConfigStore = gui_state.get_model_store().get_untracked();
+    store.upsert_profile(local_prof, true).unwrap();
+    let _: bool = gui_state.get_model_store().set(store);
+    let active_tid: String = gui_state.get_active_thread_id().get_untracked();
+    let local_cat: CategorizedModelCatalog = gui_state.categorized_model_catalog();
+    assert_eq!(local_cat.get_local_models().len(), 1);
+    assert!(local_cat.get_remote_models().is_empty());
+    assert!(local_cat.try_get_active_peer_id().is_none());
+    let iso_only_tid: String = "iso-only-thread-99".to_string();
+    let mut iso_entry: ThreadSessionIsolation = ThreadSessionIsolation::default();
+    let _: &mut ThreadSessionIsolation = iso_entry
+        .set_workspace_path(Some(ws.to_string_lossy().into_owned()))
+        .set_model_profile_id(Some("local-iso-1".to_string()))
+        .set_output_level(Some(ChatOutputLevel::FullProcess));
+    gui_state
+        .session_isolations
+        .borrow_mut()
+        .insert(iso_only_tid.clone(), iso_entry);
+    let resolved_iso: ResolvedSessionConfig =
+        gui_state.resolve_thread_effective_config(&iso_only_tid);
+    assert_eq!(resolved_iso.get_model_profile_id(), "local-iso-1");
+    assert_eq!(
+        resolved_iso.get_output_level(),
+        ChatOutputLevel::FullProcess
+    );
+    let resolved_prof: Option<ModelProviderProfile> =
+        gui_state.resolve_thread_model_profile(&active_tid);
+    assert_eq!(
+        resolved_prof
+            .as_ref()
+            .map(|p: &ModelProviderProfile| p.get_id().as_str()),
+        Some("local-iso-1")
+    );
+    let resolved_missing: ResolvedSessionConfig =
+        gui_state.resolve_thread_effective_config("nonexistent-thread-id");
+    assert!(!resolved_missing.get_workspace_path().is_empty());
     drop(gui_state);
     ReactiveRuntime::reset();
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);

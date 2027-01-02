@@ -369,7 +369,8 @@ pub(crate) fn exec_chat_mode_command(
             interval_secs,
             max_iterations,
         } => {
-            let next_tick: u64 = QrCodeMatrix::current_epoch_secs().saturating_add(interval_secs);
+            let next_tick: u64 =
+                AgentRuntimeEngine::current_epoch_secs().saturating_add(interval_secs);
             if let Some(thread) = controller.active_thread_mut() {
                 let _: &mut ConversationThread =
                     thread.set_chat_execution_mode(ChatExecutionMode::Loop {

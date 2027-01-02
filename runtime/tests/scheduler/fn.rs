@@ -88,9 +88,13 @@ fn make_armed_task(
         format!("run {id}"),
         interval_secs,
         true,
-    )
-    .with_long_run_policy(60, 2, 30, policy);
-    let _: &mut ScheduledAgentTask = task.set_next_run_epoch_secs(next_run_epoch_secs);
+    );
+    let _: &mut ScheduledAgentTask = task
+        .set_timeout_secs(60)
+        .set_max_retries(2)
+        .set_retry_backoff_secs(30)
+        .set_overlap_policy(policy)
+        .set_next_run_epoch_secs(next_run_epoch_secs);
     task
 }
 
@@ -209,9 +213,13 @@ fn queue_one_coalesces_three_missed_ticks_into_strictly_one_follow_up() {
 fn timeout_cancels_hung_task_and_schedules_exponential_backoff_retries_up_to_max_retries() {
     let engine: LongRunningScheduleEngine = LongRunningScheduleEngine::with_timeout_cap_ms(3, 120);
     let mut task: ScheduledAgentTask =
-        make_armed_task("t-hang", 300, 10_000, ScheduleOverlapPolicy::SkipIfRunning)
-            .with_long_run_policy(10, 2, 30, ScheduleOverlapPolicy::SkipIfRunning);
-    let _: &mut ScheduledAgentTask = task.set_next_run_epoch_secs(10_000);
+        make_armed_task("t-hang", 300, 10_000, ScheduleOverlapPolicy::SkipIfRunning);
+    let _: &mut ScheduledAgentTask = task
+        .set_timeout_secs(10)
+        .set_max_retries(2)
+        .set_retry_backoff_secs(30)
+        .set_overlap_policy(ScheduleOverlapPolicy::SkipIfRunning)
+        .set_next_run_epoch_secs(10_000);
     engine.sync_tasks(vec![task]);
     let observed_cancels: Arc<AtomicU64> = Arc::new(AtomicU64::new(0));
     let run_hung = |oc: Arc<AtomicU64>| {
@@ -375,7 +383,7 @@ fn drain_events_history_cap_checkpoints_panic_guard_and_idle_wakeup_none() {
                 } else {
                     format!("completed step {step}")
                 };
-                Ok(ScheduleRunOutput::with_checkpoint(
+                Ok(ScheduleRunOutput::new(
                     body,
                     format!("checkpoint-step-{step}"),
                 ))

@@ -60,26 +60,6 @@ pub(crate) fn extension_for_vision_mime(mime: &str) -> &'static str {
     }
 }
 
-/// Returns the current Unix epoch timestamp in seconds (or `0` on WebAssembly).
-///
-/// # Returns
-///
-/// - `u64` - Whole seconds elapsed since the Unix epoch.
-#[must_use]
-pub(crate) fn current_vision_epoch_secs() -> u64 {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|dur: Duration| dur.as_secs())
-            .unwrap_or(0)
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        0
-    }
-}
-
 /// Decodes a single RFC 4648 standard or URL-safe base64 character into its 6-bit value.
 ///
 /// # Arguments
@@ -1349,7 +1329,7 @@ pub(crate) fn capture_live_screen_frame() -> Result<LiveVisionFrame, String> {
             VISION_MIME_JPEG,
             bytes,
             preview,
-            current_vision_epoch_secs(),
+            current_runtime_epoch_secs(),
         )
     }
     #[cfg(all(not(target_arch = "wasm32"), target_os = "linux"))]
@@ -1457,7 +1437,7 @@ pub(crate) fn capture_live_screen_frame() -> Result<LiveVisionFrame, String> {
             VISION_MIME_JPEG,
             bytes,
             preview,
-            current_vision_epoch_secs(),
+            current_runtime_epoch_secs(),
         )
     }
     #[cfg(all(not(target_arch = "wasm32"), target_os = "windows"))]
@@ -1494,7 +1474,7 @@ pub(crate) fn capture_live_screen_frame() -> Result<LiveVisionFrame, String> {
             VISION_MIME_JPEG,
             bytes,
             preview,
-            current_vision_epoch_secs(),
+            current_runtime_epoch_secs(),
         )
     }
     #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
@@ -1659,7 +1639,7 @@ pub(crate) fn capture_live_camera_frame(facing: CameraFacing) -> Result<LiveVisi
             VISION_MIME_JPEG,
             bytes,
             preview,
-            current_vision_epoch_secs(),
+            current_runtime_epoch_secs(),
         )?;
         let _: &mut LiveVisionFrame = frame
             .set_mirrored(should_mirror)
@@ -1738,7 +1718,7 @@ pub(crate) fn capture_live_camera_frame(facing: CameraFacing) -> Result<LiveVisi
             VISION_MIME_JPEG,
             bytes,
             preview,
-            current_vision_epoch_secs(),
+            current_runtime_epoch_secs(),
         )?;
         let _: &mut LiveVisionFrame = frame
             .set_mirrored(should_mirror)
@@ -1799,7 +1779,7 @@ pub(crate) fn capture_live_camera_frame(facing: CameraFacing) -> Result<LiveVisi
             VISION_MIME_JPEG,
             bytes,
             preview,
-            current_vision_epoch_secs(),
+            current_runtime_epoch_secs(),
         )?;
         let _: &mut LiveVisionFrame = frame
             .set_mirrored(should_mirror)

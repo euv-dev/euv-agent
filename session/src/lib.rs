@@ -23,6 +23,7 @@ pub use {
 };
 
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, BTreeSet, VecDeque},
     fmt::{self, Debug, Formatter},
     mem::take,

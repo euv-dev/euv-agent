@@ -44,6 +44,21 @@ impl WireHistoryBuilder {
         strip_internal_wire_notices_impl(text)
     }
 
+    /// Borrow-preserving assistant display sanitizer avoiding heap allocations whenever `text` contains no sentinels or internal wire directives.
+    ///
+    /// # Arguments
+    ///
+    /// - `&'a str` - Raw stored or live-streaming assistant response Markdown.
+    /// - `bool` - `true` when sanitizing an in-flight streaming buffer.
+    ///
+    /// # Returns
+    ///
+    /// - `Cow<'a, str>` - Borrowed clean slice or owned sanitized display Markdown.
+    #[must_use]
+    pub fn sanitize_assistant_display_cow<'a>(text: &'a str, streaming: bool) -> Cow<'a, str> {
+        strip_internal_wire_notices_cow(text, streaming)
+    }
+
     /// Builds a strictly alternating outbound [`LlmChatMessage`] history attaching `wire_supplements` strictly on wire payloads and `trailing_attachments` on the trailing user message.
     ///
     /// # Arguments

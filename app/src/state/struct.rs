@@ -279,7 +279,7 @@ pub struct ActiveThreadRun {
 }
 
 /// Drained per-tick incremental streaming events for a single still-running thread before reactive UI propagation.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 #[derive(Debug)]
 pub(crate) struct LiveThreadTick {
     /// Owning conversation thread identifier.
@@ -299,6 +299,7 @@ pub(crate) struct LiveThreadTick {
     /// Newly mounted live [`DynamicUiBlock`] instances emitted during this poll cycle.
     pub(crate) newly_mounted_blocks: Vec<DynamicUiBlock>,
     /// Full accumulated reply Markdown snapshot populated only when checkpointing call events.
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) streaming_text_snap: Option<String>,
     /// Full accumulated live call records snapshot for this thread.
     pub(crate) live_calls_snap: Vec<AgentCallRecord>,
@@ -1467,6 +1468,9 @@ pub struct AgentClientState {
     /// Latest human-readable distributed signaling status or diagnostic message.
     #[get(type(copy))]
     pub(crate) signal_status_notice: Signal<String>,
+    /// Latest decoded distributed signaling server `/health` response updated asynchronously.
+    #[get(type(copy))]
+    pub(crate) signal_last_health: Signal<Option<SignalHealthResponse>>,
     /// Active distributed signaling network identifier (`net-...`).
     #[get(type(copy))]
     pub(crate) signal_network_id: Signal<String>,

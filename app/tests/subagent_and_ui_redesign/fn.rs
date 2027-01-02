@@ -643,7 +643,7 @@ fn tool_call_cards_and_calls_inspector_redesign_diff_json_waterfall_and_audit() 
             .get(&msg_id)
             .cloned()
             .unwrap_or_default(),
-        &avail_call_ids,
+        |cid: &str| avail_call_ids.contains(cid),
         true,
         true,
     );

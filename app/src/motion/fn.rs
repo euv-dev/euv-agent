@@ -46,12 +46,14 @@ pub(crate) fn attach_micro_transition(tree: &mut SceneTree, node: NodeId, reduce
     }
     tree.cancel_node_transitions(node);
     let transition: NodeTransition = {
-        let mut item_val: NodeTransition =
-            NodeTransition::for_node(node).with_duration(APP_MOTION_MICRO_SECS);
-        let _: &mut NodeTransition = item_val.set_easing(MOTION_EASE_DEFAULT);
+        let mut item_val: NodeTransition = NodeTransition::for_node(node);
+        let _: &mut NodeTransition = item_val
+            .set_duration(APP_MOTION_MICRO_SECS)
+            .set_easing(MOTION_EASE_DEFAULT)
+            .set_from_opacity(MOTION_MICRO_FROM_OPACITY)
+            .set_to_opacity(1.0);
         item_val
-    }
-    .with_opacity(MOTION_MICRO_FROM_OPACITY, 1.0);
+    };
     tree.start_transition(transition);
 }
 
@@ -81,16 +83,16 @@ pub(crate) fn animate_center_view_enter(
         tree.mark_dirty(container, DIRTY_PAINT);
     }
     let transition: NodeTransition = {
-        let mut item_val: NodeTransition =
-            NodeTransition::for_node(container).with_duration(MOTION_VIEW_SECS);
-        let _: &mut NodeTransition = item_val.set_easing(MOTION_EASE_DEFAULT);
+        let mut item_val: NodeTransition = NodeTransition::for_node(container);
+        let _: &mut NodeTransition = item_val
+            .set_duration(MOTION_VIEW_SECS)
+            .set_easing(MOTION_EASE_DEFAULT)
+            .set_from_opacity(MOTION_OVERLAY_FROM_OPACITY)
+            .set_to_opacity(1.0)
+            .set_from_ty(MOTION_VIEW_ENTER_Y_PX)
+            .set_to_ty(0.0);
         item_val
-    }
-    .with_opacity(MOTION_OVERLAY_FROM_OPACITY, 1.0)
-    .with_offset(
-        Point::new(0.0, MOTION_VIEW_ENTER_Y_PX),
-        Point::new(0.0, 0.0),
-    );
+    };
     tree.start_transition(transition);
 }
 
@@ -175,13 +177,16 @@ pub(crate) fn animate_tab_content_enter(
         tree.mark_dirty(container, DIRTY_PAINT);
     }
     let transition: NodeTransition = {
-        let mut item_val: NodeTransition =
-            NodeTransition::for_node(container).with_duration(MOTION_VIEW_SECS);
-        let _: &mut NodeTransition = item_val.set_easing(MOTION_EASE_DEFAULT);
+        let mut item_val: NodeTransition = NodeTransition::for_node(container);
+        let _: &mut NodeTransition = item_val
+            .set_duration(MOTION_VIEW_SECS)
+            .set_easing(MOTION_EASE_DEFAULT)
+            .set_from_opacity(MOTION_OVERLAY_FROM_OPACITY)
+            .set_to_opacity(1.0)
+            .set_from_ty(MOTION_REVEAL_Y_PX)
+            .set_to_ty(0.0);
         item_val
-    }
-    .with_opacity(MOTION_OVERLAY_FROM_OPACITY, 1.0)
-    .with_offset(Point::new(0.0, MOTION_REVEAL_Y_PX), Point::new(0.0, 0.0));
+    };
     tree.start_transition(transition);
 }
 
@@ -348,14 +353,20 @@ pub(crate) fn animate_modal_enter(
     };
     tree.start_transition(bg_fade);
     let dialog_enter: NodeTransition = {
-        let mut item_val: NodeTransition =
-            NodeTransition::for_node(dialog).with_duration(MOTION_MODAL_SECS);
-        let _: &mut NodeTransition = item_val.set_easing(MOTION_EASE_DEFAULT);
+        let mut item_val: NodeTransition = NodeTransition::for_node(dialog);
+        let _: &mut NodeTransition = item_val
+            .set_duration(MOTION_MODAL_SECS)
+            .set_easing(MOTION_EASE_DEFAULT)
+            .set_from_opacity(start_dlg_op)
+            .set_to_opacity(1.0)
+            .set_from_tx(dlg_tx)
+            .set_to_tx(0.0)
+            .set_from_ty(dlg_ty)
+            .set_to_ty(0.0)
+            .set_from_scale(dlg_sc)
+            .set_to_scale(1.0);
         item_val
-    }
-    .with_opacity(start_dlg_op, 1.0)
-    .with_offset(Point::new(dlg_tx, dlg_ty), Point::new(0.0, 0.0))
-    .with_scale(dlg_sc, 1.0);
+    };
     tree.start_transition(dialog_enter);
 }
 
@@ -397,16 +408,19 @@ pub(crate) fn animate_modal_exit(
     };
     tree.start_transition(bg_out);
     let dialog_out: NodeTransition = {
-        let mut item_val: NodeTransition =
-            NodeTransition::for_node(dialog).with_duration(MOTION_MODAL_EXIT_SECS);
-        let _: &mut NodeTransition = item_val.set_easing(MOTION_EASE_EXIT);
-        item_val = item_val.with_opacity(cur_dlg_op, 0.0);
-        item_val = item_val.with_offset(
-            Point::new(cur_tx, cur_ty),
-            Point::new(0.0, MOTION_MODAL_ENTER_Y_PX),
-        );
-        item_val = item_val.with_scale(cur_sc, MOTION_MODAL_FROM_SCALE);
-        let _: &mut NodeTransition = item_val.set_hide_on_complete(true);
+        let mut item_val: NodeTransition = NodeTransition::for_node(dialog);
+        let _: &mut NodeTransition = item_val
+            .set_duration(MOTION_MODAL_EXIT_SECS)
+            .set_easing(MOTION_EASE_EXIT)
+            .set_from_opacity(cur_dlg_op)
+            .set_to_opacity(0.0)
+            .set_from_tx(cur_tx)
+            .set_to_tx(0.0)
+            .set_from_ty(cur_ty)
+            .set_to_ty(MOTION_MODAL_ENTER_Y_PX)
+            .set_from_scale(cur_sc)
+            .set_to_scale(MOTION_MODAL_FROM_SCALE)
+            .set_hide_on_complete(true);
         item_val
     };
     tree.start_transition(dialog_out);
@@ -832,13 +846,16 @@ pub(crate) fn animate_fullscreen_sheet_enter(
         tree.mark_dirty(surface, dirty_all);
     }
     let sheet_enter: NodeTransition = {
-        let mut item_val: NodeTransition =
-            NodeTransition::for_node(surface).with_duration(APP_MOTION_MICRO_SECS);
-        let _: &mut NodeTransition = item_val.set_easing(MOTION_EASE_DEFAULT);
+        let mut item_val: NodeTransition = NodeTransition::for_node(surface);
+        let _: &mut NodeTransition = item_val
+            .set_duration(APP_MOTION_MICRO_SECS)
+            .set_easing(MOTION_EASE_DEFAULT)
+            .set_from_opacity(start_surface_op)
+            .set_to_opacity(1.0)
+            .set_from_ty(start_ty)
+            .set_to_ty(0.0);
         item_val
-    }
-    .with_opacity(start_surface_op, 1.0)
-    .with_offset(Point::new(0.0, start_ty), Point::new(0.0, 0.0));
+    };
     tree.start_transition(sheet_enter);
 }
 
@@ -881,15 +898,15 @@ pub(crate) fn animate_fullscreen_sheet_exit(
     };
     tree.start_transition(bg_out);
     let sheet_out: NodeTransition = {
-        let mut item_val: NodeTransition =
-            NodeTransition::for_node(surface).with_duration(APP_MOTION_MICRO_SECS);
-        let _: &mut NodeTransition = item_val.set_easing(MOTION_EASE_EXIT);
-        item_val = item_val.with_opacity(cur_surface_op, 0.0);
-        item_val = item_val.with_offset(
-            Point::new(0.0, cur_ty),
-            Point::new(0.0, MOTION_MODAL_ENTER_Y_PX),
-        );
-        let _: &mut NodeTransition = item_val.set_hide_on_complete(true);
+        let mut item_val: NodeTransition = NodeTransition::for_node(surface);
+        let _: &mut NodeTransition = item_val
+            .set_duration(APP_MOTION_MICRO_SECS)
+            .set_easing(MOTION_EASE_EXIT)
+            .set_from_opacity(cur_surface_op)
+            .set_to_opacity(0.0)
+            .set_from_ty(cur_ty)
+            .set_to_ty(MOTION_MODAL_ENTER_Y_PX)
+            .set_hide_on_complete(true);
         item_val
     };
     tree.start_transition(sheet_out);
@@ -926,13 +943,16 @@ pub(crate) fn animate_reveal_section(tree: &mut SceneTree, node: NodeId, reduced
         tree.mark_dirty(node, dirty_all);
     }
     let transition: NodeTransition = {
-        let mut item_val: NodeTransition =
-            NodeTransition::for_node(node).with_duration(MOTION_REVEAL_SECS);
-        let _: &mut NodeTransition = item_val.set_easing(MOTION_EASE_DEFAULT);
+        let mut item_val: NodeTransition = NodeTransition::for_node(node);
+        let _: &mut NodeTransition = item_val
+            .set_duration(MOTION_REVEAL_SECS)
+            .set_easing(MOTION_EASE_DEFAULT)
+            .set_from_opacity(MOTION_OVERLAY_FROM_OPACITY)
+            .set_to_opacity(1.0)
+            .set_from_ty(MOTION_REVEAL_Y_PX)
+            .set_to_ty(0.0);
         item_val
-    }
-    .with_opacity(MOTION_OVERLAY_FROM_OPACITY, 1.0)
-    .with_offset(Point::new(0.0, MOTION_REVEAL_Y_PX), Point::new(0.0, 0.0));
+    };
     tree.start_transition(transition);
 }
 
@@ -972,15 +992,17 @@ pub(crate) fn animate_reveal_exit(tree: &mut SceneTree, node: NodeId, reduced_mo
         tree.mark_dirty(node, DIRTY_PAINT);
     }
     let transition: NodeTransition = {
-        let mut item_val: NodeTransition =
-            NodeTransition::for_node(node).with_duration(MOTION_REVEAL_SECS);
-        let _: &mut NodeTransition = item_val.set_easing(MOTION_EASE_EXIT);
-        item_val = item_val.with_opacity(cur_op, 0.0);
-        item_val = item_val.with_offset(
-            Point::new(cur_tx, cur_ty),
-            Point::new(0.0, MOTION_REVEAL_Y_PX),
-        );
-        let _: &mut NodeTransition = item_val.set_hide_on_complete(true);
+        let mut item_val: NodeTransition = NodeTransition::for_node(node);
+        let _: &mut NodeTransition = item_val
+            .set_duration(MOTION_REVEAL_SECS)
+            .set_easing(MOTION_EASE_EXIT)
+            .set_from_opacity(cur_op)
+            .set_to_opacity(0.0)
+            .set_from_tx(cur_tx)
+            .set_to_tx(0.0)
+            .set_from_ty(cur_ty)
+            .set_to_ty(MOTION_REVEAL_Y_PX)
+            .set_hide_on_complete(true);
         item_val
     };
     tree.start_transition(transition);
@@ -1048,14 +1070,20 @@ pub(crate) fn animate_popover_enter(
         tree.mark_dirty(card, dirty_all);
     }
     let card_in: NodeTransition = {
-        let mut item_val: NodeTransition =
-            NodeTransition::for_node(card).with_duration(MOTION_POPOVER_SECS);
-        let _: &mut NodeTransition = item_val.set_easing(MOTION_EASE_ENTER);
+        let mut item_val: NodeTransition = NodeTransition::for_node(card);
+        let _: &mut NodeTransition = item_val
+            .set_duration(MOTION_POPOVER_SECS)
+            .set_easing(MOTION_EASE_ENTER)
+            .set_from_opacity(start_op)
+            .set_to_opacity(1.0)
+            .set_from_tx(start_tx)
+            .set_to_tx(0.0)
+            .set_from_ty(start_ty)
+            .set_to_ty(0.0)
+            .set_from_scale(start_sc)
+            .set_to_scale(1.0);
         item_val
-    }
-    .with_opacity(start_op, 1.0)
-    .with_offset(Point::new(start_tx, start_ty), Point::new(0.0, 0.0))
-    .with_scale(start_sc, 1.0);
+    };
     tree.start_transition(card_in);
 }
 
@@ -1105,16 +1133,19 @@ pub(crate) fn animate_popover_exit(
     };
     tree.start_transition(bg_hold);
     let card_out: NodeTransition = {
-        let mut item_val: NodeTransition =
-            NodeTransition::for_node(card).with_duration(MOTION_POPOVER_SECS);
-        let _: &mut NodeTransition = item_val.set_easing(MOTION_EASE_EXIT);
-        item_val = item_val.with_opacity(cur_op, 0.0);
-        item_val = item_val.with_offset(
-            Point::new(cur_tx, cur_ty),
-            Point::new(0.0, MOTION_POPOVER_OFFSET_Y_PX),
-        );
-        item_val = item_val.with_scale(clamped_sc, MOTION_POPOVER_FROM_SCALE);
-        let _: &mut NodeTransition = item_val.set_hide_on_complete(true);
+        let mut item_val: NodeTransition = NodeTransition::for_node(card);
+        let _: &mut NodeTransition = item_val
+            .set_duration(MOTION_POPOVER_SECS)
+            .set_easing(MOTION_EASE_EXIT)
+            .set_from_opacity(cur_op)
+            .set_to_opacity(0.0)
+            .set_from_tx(cur_tx)
+            .set_to_tx(0.0)
+            .set_from_ty(cur_ty)
+            .set_to_ty(MOTION_POPOVER_OFFSET_Y_PX)
+            .set_from_scale(clamped_sc)
+            .set_to_scale(MOTION_POPOVER_FROM_SCALE)
+            .set_hide_on_complete(true);
         item_val
     };
     tree.start_transition(card_out);
@@ -1174,14 +1205,20 @@ pub(crate) fn animate_floating_portal_popover(
         }
         tree.mark_dirty(portal, dirty_all);
         let pop_in: NodeTransition = {
-            let mut item_val: NodeTransition =
-                NodeTransition::for_node(portal).with_duration(MOTION_POPOVER_SECS);
-            let _: &mut NodeTransition = item_val.set_easing(MOTION_EASE_ENTER);
+            let mut item_val: NodeTransition = NodeTransition::for_node(portal);
+            let _: &mut NodeTransition = item_val
+                .set_duration(MOTION_POPOVER_SECS)
+                .set_easing(MOTION_EASE_ENTER)
+                .set_from_opacity(start_op)
+                .set_to_opacity(1.0)
+                .set_from_tx(start_tx)
+                .set_to_tx(0.0)
+                .set_from_ty(start_ty)
+                .set_to_ty(0.0)
+                .set_from_scale(start_sc)
+                .set_to_scale(1.0);
             item_val
-        }
-        .with_opacity(start_op, 1.0)
-        .with_offset(Point::new(start_tx, start_ty), Point::new(0.0, 0.0))
-        .with_scale(start_sc, 1.0);
+        };
         tree.start_transition(pop_in);
     } else {
         let was_visible: bool = is_node_displayed(tree, portal);
@@ -1211,13 +1248,19 @@ pub(crate) fn animate_floating_portal_popover(
             tree.mark_dirty(portal, DIRTY_PAINT);
         }
         let pop_out: NodeTransition = {
-            let mut item_val: NodeTransition =
-                NodeTransition::for_node(portal).with_duration(MOTION_POPOVER_SECS);
-            let _: &mut NodeTransition = item_val.set_easing(MOTION_EASE_EXIT);
-            item_val = item_val.with_opacity(cur_op, 0.0);
-            item_val = item_val.with_offset(Point::new(cur_tx, cur_ty), Point::new(0.0, offset_y));
-            item_val = item_val.with_scale(clamped_sc, MOTION_POPOVER_FROM_SCALE);
-            let _: &mut NodeTransition = item_val.set_hide_on_complete(true);
+            let mut item_val: NodeTransition = NodeTransition::for_node(portal);
+            let _: &mut NodeTransition = item_val
+                .set_duration(MOTION_POPOVER_SECS)
+                .set_easing(MOTION_EASE_EXIT)
+                .set_from_opacity(cur_op)
+                .set_to_opacity(0.0)
+                .set_from_tx(cur_tx)
+                .set_to_tx(0.0)
+                .set_from_ty(cur_ty)
+                .set_to_ty(offset_y)
+                .set_from_scale(clamped_sc)
+                .set_to_scale(MOTION_POPOVER_FROM_SCALE)
+                .set_hide_on_complete(true);
             item_val
         };
         tree.start_transition(pop_out);

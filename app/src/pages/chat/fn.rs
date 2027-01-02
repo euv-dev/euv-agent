@@ -16,22 +16,6 @@ fn current_scene_root_width(tree: &SceneTree) -> f32 {
         .unwrap_or(0.0)
 }
 
-/// Computes symmetric `(left_gutter, right_gutter)` horizontal insets (`0.0, 0.0`) so chat message bubbles, code blocks, and action bars utilize the full available width without side indentation.
-///
-/// # Arguments
-///
-/// - `f32` - Active scene root width in logical pixels (retained for responsive signature stability).
-/// - `bool` - `true` for right-aligned user messages, `false` for left-aligned assistant/system messages.
-///
-/// # Returns
-///
-/// - `(f32, f32)` - Zero horizontal `(left_gutter, right_gutter)` padding values in logical pixels.
-#[must_use]
-fn chat_message_horizontal_gutters(root_w: f32, is_user: bool) -> (f32, f32) {
-    let _: (f32, bool) = (root_w, is_user);
-    (CHAT_MSG_AVATAR_GUTTER_PX, CHAT_MSG_AVATAR_GUTTER_PX)
-}
-
 /// Enables interactive text selection and copy across a mounted chat message bubble and any embedded `EuvCodeBlock` code bodies while keeping headers, buttons, and line-number gutters non-selectable, reusing caller-owned scratch vectors to avoid per-node allocations.
 ///
 /// # Arguments
@@ -172,53 +156,6 @@ fn enable_selectable_text_in_bubble_subtree(tree: &mut SceneTree, root: NodeId) 
     );
 }
 
-/// Attaches a scoped reactive effect to a live-streaming `EuvChatMessage` so newly materialized Markdown blocks and fenced `EuvCodeBlock` bodies inherit `TextSelectMode::SelectAndCopy` as chunks stream in.
-///
-/// # Arguments
-///
-/// - `NodeId` - Mounted `EuvChatMessage` root handle.
-/// - `Signal<String>` - Live streaming Markdown content signal driving the message bubble.
-fn attach_live_bubble_selection_sync(msg_root: NodeId, content_sig: Signal<String>) {
-    let ctx: Context = Context::current();
-    let h_scene: SceneHandle = ctx.get_scene().clone();
-    let scratch_bufs: Rc<RefCell<(Vec<NodeId>, Vec<NodeId>)>> =
-        Rc::new(RefCell::new((Vec::with_capacity(32), Vec::new())));
-    let (sel_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
-        Effect::new(move || {
-            let _: usize = content_sig
-                .try_with_ref(|txt: &String| txt.len())
-                .unwrap_or(0);
-            h_scene.with_write(
-                |tree: &mut SceneTree| {
-                    if let Some(host_id) = tree.children_iter(msg_root).nth(1) {
-                        let bubble_id: NodeId =
-                            tree.children_iter(host_id).next().unwrap_or(host_id);
-                        if let Ok(mut guard) = scratch_bufs.try_borrow_mut() {
-                            let (stack, code_children): &mut (Vec<NodeId>, Vec<NodeId>) =
-                                &mut guard;
-                            enable_selectable_text_in_bubble_subtree_with_scratch(
-                                tree,
-                                bubble_id,
-                                stack,
-                                code_children,
-                            );
-                        } else {
-                            enable_selectable_text_in_bubble_subtree(tree, bubble_id);
-                        }
-                    }
-                },
-                (),
-            );
-        })
-    });
-    ctx.get_scene().with_write(
-        |tree: &mut SceneTree| {
-            tree.attach_scope(msg_root, sel_scope);
-        },
-        (),
-    );
-}
-
 /// Wraps the bubble child of a mounted `EuvChatMessage` inside a full-width alignment container with zero side indentation so both left (assistant/system) and right (user) bubbles maximize horizontal width.
 ///
 /// # Arguments
@@ -241,14 +178,12 @@ fn align_chat_message_bubble_with_author(msg_root: NodeId, role: ChatRole) {
         return;
     };
     let is_ultra_narrow: bool = root_w > 0.0 && root_w < CHAT_MSG_ULTRA_NARROW_VIEWPORT_PX;
-    let (left_gutter, right_gutter): (f32, f32) = chat_message_horizontal_gutters(root_w, is_user);
     let host_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Width::Max(Length::Percent(100.0))
         Width::Min(Length::Number(0.0))
         Flex::Direction(FlexDirection::Column)
         Flex::AlignItems(if is_user { AlignItems::End } else { AlignItems::Start })
-        Space::Padding(Edges::new(0.0, right_gutter, 0.0, left_gutter))
         Flex::Shrink(FlexFactor::None)
         Paint::Background(COLOR_TRANSPARENT)
     };
@@ -765,74 +700,6 @@ pub(crate) fn chat_scroll_can_advance_down_with_threshold(
     max_scroll_y > margin && (max_scroll_y - scroll_y).max(0.0) > margin
 }
 
-/// Returns `true` when any node in `roots` contains a currently visible fullscreen `NodeKind::Portal` (`z_index >= Z_INDEX_FULLSCREEN`).
-///
-/// # Arguments
-///
-/// - `&SceneTree` - Active retained scene tree.
-/// - `&[NodeId]` - Candidate ancestor subtree root handles.
-///
-/// # Returns
-///
-/// - `bool` - `true` when at least one active visible fullscreen portal is nested beneath `roots`.
-#[must_use]
-fn tree_has_visible_fullscreen_portal_in_subtrees(tree: &SceneTree, roots: &[NodeId]) -> bool {
-    if roots.is_empty() {
-        return false;
-    }
-    for &portal_id in tree.portal_nodes().iter() {
-        let Some(pnode) = tree.get_node(portal_id) else {
-            continue;
-        };
-        let pstyle: &Style = pnode.style_ref();
-        if pstyle.get_layout().get_display() == Display::None
-            || pstyle.get_paint().get_opacity() <= 0.0
-            || pstyle.get_layout().get_z_index() < Z_INDEX_FULLSCREEN
-            || !tree.has_children(portal_id)
-        {
-            continue;
-        }
-        let mut cursor: Option<NodeId> = Some(portal_id);
-        while let Some(cur_id) = cursor {
-            if roots.contains(&cur_id) {
-                return true;
-            }
-            cursor = tree.get_node(cur_id).and_then(SceneNode::parent_id);
-        }
-    }
-    false
-}
-
-/// Reparents any outgoing child of `host` that currently owns an active visible fullscreen portal into `parking_host` so `replace_children_safe` or hiding `host` never closes the user's fullscreen viewer.
-///
-/// # Arguments
-///
-/// - `&SceneHandle` - Active scene handle.
-/// - `NodeId` - Source container whose children are about to be replaced or hidden.
-/// - `NodeId` - Always-visible zero-size parking container retaining live fullscreen owners until dismissed.
-/// - `&[NodeId]` - Replacement children that will remain mounted under `host`.
-fn park_fullscreen_subtrees_from_host(
-    scene: &SceneHandle,
-    host: NodeId,
-    parking_host: NodeId,
-    keep_children: &[NodeId],
-) {
-    scene.with_write(
-        |tree: &mut SceneTree| {
-            let outgoing: Vec<NodeId> = tree
-                .children_iter(host)
-                .filter(|cid: &NodeId| !keep_children.contains(cid))
-                .collect();
-            for child_id in outgoing.into_iter() {
-                if tree_has_visible_fullscreen_portal_in_subtrees(tree, &[child_id]) {
-                    tree.append_child(parking_host, child_id);
-                }
-            }
-        },
-        (),
-    );
-}
-
 /// Schedules a coalesced post-layout check to sync measured top chrome heights and clear stale jump-to-latest state.
 ///
 /// # Arguments
@@ -1003,7 +870,7 @@ fn flush_pending_call_burst(
 ///
 /// - `&str` - Stable message or live-stream prefix used to construct burst group identifiers.
 /// - `&[ChatTimelineSegment]` - Chronological timeline segments to partition.
-/// - `&BTreeSet<String>` - Set of resolvable call record identifiers present for this turn.
+/// - `F` - Predicate returning `true` when a call record identifier is resolvable for this turn.
 /// - `bool` - Whether tool call cards are enabled by the active `ChatOutputLevel`.
 /// - `bool` - Whether reasoning cards are enabled by the active `ChatOutputLevel`.
 ///
@@ -1011,22 +878,25 @@ fn flush_pending_call_burst(
 ///
 /// - `Vec<ChatTimelineRenderUnit>` - Ordered sequence of non-call segments, isolated single calls, and collapsed call bursts.
 #[must_use]
-pub(crate) fn group_timeline_call_bursts(
+pub(crate) fn group_timeline_call_bursts<F>(
     group_prefix: &str,
     timeline: &[ChatTimelineSegment],
-    available_call_ids: &BTreeSet<String>,
+    has_call_id: F,
     show_calls: bool,
     show_reasoning: bool,
-) -> Vec<ChatTimelineRenderUnit> {
+) -> Vec<ChatTimelineRenderUnit>
+where
+    F: Fn(&str) -> bool,
+{
     let mut out: Vec<ChatTimelineRenderUnit> = Vec::with_capacity(timeline.len());
-    let mut seen_calls: BTreeSet<&str> = BTreeSet::new();
+    let mut seen_calls: HashSet<&str> = HashSet::new();
     let mut pending_calls: Vec<String> = Vec::new();
     let mut pending_start_idx: usize = 0;
     for (seg_idx, seg) in timeline.iter().enumerate() {
         match seg {
             ChatTimelineSegment::Call { call_id } => {
                 if show_calls
-                    && available_call_ids.contains(call_id.as_str())
+                    && has_call_id(call_id.as_str())
                     && seen_calls.insert(call_id.as_str())
                 {
                     if pending_calls.is_empty() {
@@ -1355,25 +1225,27 @@ fn strip_gui_vision_notice_prefixes(text: &str) -> String {
     WireHistoryBuilder::sanitize_assistant_display(&kept.join("\n"))
 }
 
-/// Sanitizes persisted or live-streaming chat message content for display via [`WireHistoryBuilder::sanitize_assistant_display`] so internal wire notices, system reminders, Swarm/Goal/Loop prompts, and subagent dispatch fences never render visibly in chat bubbles.
+/// Borrow-preserving chat display sanitizer combining [`WireHistoryBuilder::sanitize_assistant_display_cow`] with GUI live-vision notice stripping while avoiding heap allocations on clean text.
 ///
 /// # Arguments
 ///
-/// - `&str` - Raw stored or live-streaming chat Markdown text.
+/// - `&'a str` - Raw stored or live-streaming chat Markdown text.
 /// - `bool` - `true` when sanitizing an in-flight streaming buffer.
 ///
 /// # Returns
 ///
-/// - `String` - Clean display-ready Markdown free of internal agent protocol artifacts.
+/// - `Cow<'a, str>` - Borrowed clean slice or owned sanitized display Markdown.
 #[must_use]
-pub(crate) fn sanitize_chat_message_for_display(raw: &str, streaming: bool) -> String {
-    let base_clean: String = if streaming {
-        let no_sentinels: String = SwarmBoardEngine::strip_sentinel_markers_streaming(raw);
-        WireHistoryBuilder::sanitize_assistant_display(no_sentinels.as_str())
-    } else {
-        WireHistoryBuilder::sanitize_assistant_display(raw)
-    };
-    strip_gui_vision_notice_prefixes(base_clean.as_str())
+pub(crate) fn sanitize_chat_message_for_display<'a>(raw: &'a str, streaming: bool) -> Cow<'a, str> {
+    let base_clean: Cow<'a, str> =
+        WireHistoryBuilder::sanitize_assistant_display_cow(raw, streaming);
+    let base_str: &str = base_clean.as_ref();
+    if !base_str.contains(CHAT_SANITIZE_SCREEN_PREFIX)
+        && !base_str.contains(CHAT_SANITIZE_CAMERA_PREFIX)
+    {
+        return base_clean;
+    }
+    Cow::Owned(strip_gui_vision_notice_prefixes(base_str))
 }
 
 /// Maps an [`AgentCallStatus`] to its canonical semantic [`EuvTone`].
@@ -5240,7 +5112,7 @@ fn mount_structured_call_inspector(
                 &owned_record.display_target(),
                 CHAT_CALL_HEADER_DETAIL_MAX_CHARS,
             );
-            let meta_caption: String = if owned_record.get_timestamp().trim().is_empty() {
+            let raw_meta_caption: String = if owned_record.get_timestamp().trim().is_empty() {
                 format!(
                     "{cat_display}{CHAT_CALL_TARGET_SEP}{}{CHAT_CALL_TARGET_SEP}{compact_target}",
                     owned_record.get_source_label()
@@ -5252,6 +5124,10 @@ fn mount_structured_call_inspector(
                     owned_record.get_timestamp()
                 )
             };
+            let meta_caption: String = collapse_single_line_summary(
+                &raw_meta_caption,
+                CHAT_CALL_HEADER_DETAIL_MAX_CHARS.saturating_mul(2),
+            );
             let meta_style: Style = style! {
                 Width::Size(Length::Percent(100.0))
                 Width::Min(Length::Number(0.0))
@@ -6101,7 +5977,7 @@ fn mount_call_record_branch(
         Text::Weight(FontWeight::SemiBold)
         Text::Color(pal.get_foreground())
         Flex::Grow(if has_detail { FlexFactor::None } else { FlexFactor::One })
-        Flex::Shrink(FlexFactor::One)
+        Flex::Shrink(if has_detail { FlexFactor::Number(0.001) } else { FlexFactor::One })
         Width::Min(Length::Number(0.0))
         Width::Max(if has_detail {
             Length::Percent(CHAT_CALL_VERB_MAX_WIDTH_PCT)
@@ -6117,7 +5993,7 @@ fn mount_call_record_branch(
         Text::Size(Length::Number(11.5))
         Text::Color(pal.get_muted_foreground())
         Flex::Grow(FlexFactor::One)
-        Flex::Shrink(FlexFactor::One)
+        Flex::Shrink(FlexFactor::Number(10.0))
         Width::Min(Length::Number(0.0))
         Layout::Overflow(Overflow::Hidden)
         Text::Overflow(TextOverflow::Ellipsis)
@@ -7289,11 +7165,6 @@ fn mount_chat_message_action_bar(
     } else {
         None
     };
-    let bar_root_w: f32 = Context::current()
-        .get_scene()
-        .with_read(current_scene_root_width, 0.0);
-    let (bar_left_gutter, bar_right_gutter): (f32, f32) =
-        chat_message_horizontal_gutters(bar_root_w, is_user);
     let init_bar_opacity: Opacity = if init_active {
         Opacity::Opaque
     } else {
@@ -7311,7 +7182,6 @@ fn mount_chat_message_action_bar(
         Flex::AlignItems(AlignItems::Center)
         Flex::JustifyContent(if is_user { JustifyContent::End } else { JustifyContent::Start })
         Space::Gap(Length::Number(4.0))
-        Space::Padding(Edges::new(0.0, bar_right_gutter, 0.0, bar_left_gutter))
         Flex::Shrink(FlexFactor::None)
         Paint::Opacity(init_bar_opacity)
         Interact::PointerEvents(init_bar_pe)
@@ -7524,8 +7394,8 @@ fn mount_primary_chat_message_bubble(
     state: &AgentClientState,
     tokens: ThemeTokens,
 ) -> NodeId {
-    let clean_markdown: String = sanitize_chat_message_for_display(markdown, false);
-    let content_sig: Signal<String> = Signal::new(clean_markdown.clone());
+    let clean_markdown: Cow<'_, str> = sanitize_chat_message_for_display(markdown, false);
+    let content_sig: Signal<String> = Signal::new(clean_markdown.as_ref().to_string());
     let is_streaming_sig: Signal<bool> = Signal::new(msg.get_is_streaming());
     let usage_str: String = if show_msg_tokens {
         msg.get_token_usage().clone()
@@ -7562,6 +7432,7 @@ fn mount_primary_chat_message_bubble(
                 tool_calls: msg.get_tool_calls().clone()
                 token_usage: usage_str
                 code_blocks_collapsed_by_default: true
+                text_select: TextSelectMode::SelectAndCopy
                 full_width_bubble: msg.get_role() != ChatRole::User
                 style: msg_item_style
                 citations: citations_sig
@@ -7583,6 +7454,7 @@ fn mount_primary_chat_message_bubble(
                 tool_calls: msg.get_tool_calls().clone()
                 token_usage: usage_str
                 code_blocks_collapsed_by_default: true
+                text_select: TextSelectMode::SelectAndCopy
                 full_width_bubble: msg.get_role() != ChatRole::User
                 style: msg_item_style
                 on_copy: on_copy_msg
@@ -7592,15 +7464,15 @@ fn mount_primary_chat_message_bubble(
     };
     align_chat_message_bubble_with_author(mounted_msg, msg.get_role());
     let has_message_text: bool =
-        !clean_markdown.trim().is_empty() || !msg.get_content().trim().is_empty();
+        !clean_markdown.as_ref().trim().is_empty() || !msg.get_content().trim().is_empty();
     let hide_empty_user_body: bool =
         msg.get_role() == ChatRole::User && !has_message_text && !msg.get_attachments().is_empty();
-    let token_label: String = resolve_message_token_usage_label(msg, clean_markdown.as_str());
+    let token_label: String = resolve_message_token_usage_label(msg, clean_markdown.as_ref());
     let action_bar_opt: Option<NodeId> = if has_message_text || !token_label.is_empty() {
         let raw_spoken_payload: String = if msg.get_content().trim().is_empty() {
-            clean_markdown.clone()
+            clean_markdown.into_owned()
         } else {
-            sanitize_chat_message_for_display(msg.get_content().as_str(), false)
+            sanitize_chat_message_for_display(msg.get_content().as_str(), false).into_owned()
         };
         let allow_regenerate: bool = state.is_message_regenerable_in_active_thread(msg);
         Some(mount_chat_message_action_bar(
@@ -7719,20 +7591,51 @@ fn last_closed_openui_fence_end(markdown: &str) -> Option<usize> {
     if in_ui_fence { None } else { last_close_end }
 }
 
-/// Computes a fast deterministic 64-bit hash over UTF-8 bytes for OpenUI prefix-cache validation.
+/// Computes a fast constant-time sampled 64-bit fingerprint over UTF-8 bytes for streaming prefix-cache validation (hashes every byte for slices `<= 128` bytes and 5 distributed windows for larger buffers).
 ///
 /// # Arguments
 ///
-/// - `&str` - Slice to fingerprint.
+/// - `&[u8]` - Byte slice to fingerprint.
 ///
 /// # Returns
 ///
-/// - `u64` - 64-bit hash value.
+/// - `u64` - Deterministic 64-bit fingerprint.
 #[must_use]
-fn hash_streaming_prefix(text: &str) -> u64 {
+fn sampled_prefix_fingerprint(bytes: &[u8]) -> u64 {
     let mut hasher: DefaultHasher = DefaultHasher::new();
-    text.as_bytes().hash(&mut hasher);
+    let len: usize = bytes.len();
+    len.hash(&mut hasher);
+    if len <= 128 {
+        bytes.hash(&mut hasher);
+    } else {
+        let q1: usize = len / 4;
+        let mid: usize = len / 2;
+        let q3: usize = (len * 3) / 4;
+        bytes[..32].hash(&mut hasher);
+        bytes[q1..q1 + 16].hash(&mut hasher);
+        bytes[mid..mid + 32].hash(&mut hasher);
+        bytes[q3..q3 + 16].hash(&mut hasher);
+        bytes[len - 32..].hash(&mut hasher);
+    }
     hasher.finish()
+}
+
+/// Returns the byte offset immediately after the final `'\n'` byte in `text`, or `0` when no newline is present.
+///
+/// # Arguments
+///
+/// - `&str` - Source UTF-8 text.
+///
+/// # Returns
+///
+/// - `usize` - Safe UTF-8 byte boundary right after the last complete line.
+#[must_use]
+fn last_newline_end(text: &str) -> usize {
+    text.as_bytes()
+        .iter()
+        .rposition(|&b: &u8| b == b'\n')
+        .map(|idx: usize| idx + 1)
+        .unwrap_or(0)
 }
 
 /// Splits a live streaming assistant Markdown buffer into clean prose (with fenced `openui`/`euv-ui` blocks stripped) and progressively parsed native [`DynamicUiBlock`] entries.
@@ -7746,13 +7649,13 @@ fn hash_streaming_prefix(text: &str) -> u64 {
 /// - `(String, Vec<DynamicUiBlock>)` - Clean prose Markdown and compiled progressive dynamic UI blocks.
 #[must_use]
 pub(crate) fn split_streaming_markdown_and_openui(raw: &str) -> (String, Vec<DynamicUiBlock>) {
-    let clean_raw: String = sanitize_chat_message_for_display(raw, true);
-    if !markdown_contains_openui_fence(clean_raw.as_str()) {
-        return (clean_raw, Vec::new());
+    let clean_raw: Cow<'_, str> = sanitize_chat_message_for_display(raw, true);
+    if !markdown_contains_openui_fence(clean_raw.as_ref()) {
+        return (clean_raw.into_owned(), Vec::new());
     }
-    let parsed: ParsedAiResponse = DynamicUiBlock::parse_ai_response_segments(clean_raw.as_str());
+    let parsed: ParsedAiResponse = DynamicUiBlock::parse_ai_response_segments(clean_raw.as_ref());
     if parsed.get_ui_block_count() == 0 && !parsed.get_has_pending_ui_stream() {
-        return (clean_raw, Vec::new());
+        return (clean_raw.into_owned(), Vec::new());
     }
     let mut prose_parts: Vec<String> = Vec::new();
     let mut blocks: Vec<DynamicUiBlock> = Vec::new();
@@ -7774,12 +7677,12 @@ pub(crate) fn split_streaming_markdown_and_openui(raw: &str) -> (String, Vec<Dyn
     (prose_parts.join("\n\n"), blocks)
 }
 
-/// Splits a live streaming assistant Markdown buffer into clean prose and native [`DynamicUiBlock`] entries while reusing previously compiled completed OpenUI blocks on trailing prose tokens.
+/// Splits a live streaming assistant Markdown buffer into clean prose and native [`DynamicUiBlock`] entries while reusing previously scanned fence-free prefixes and completed OpenUI blocks in O(delta) time.
 ///
 /// # Arguments
 ///
 /// - `&str` - Raw streaming Markdown content.
-/// - `&mut StreamingOpenUiParseCache` - Per-host memoized closed OpenUI prefix cache.
+/// - `&mut StreamingOpenUiParseCache` - Per-host memoized incremental scan and closed OpenUI prefix cache.
 ///
 /// # Returns
 ///
@@ -7789,36 +7692,101 @@ pub(crate) fn split_streaming_markdown_and_openui_cached(
     raw: &str,
     cache: &mut StreamingOpenUiParseCache,
 ) -> (String, Vec<DynamicUiBlock>) {
-    let clean_raw: String = sanitize_chat_message_for_display(raw, true);
-    if !markdown_contains_openui_fence(clean_raw.as_str()) {
-        if cache.get_has_closed_ui() {
-            *cache = StreamingOpenUiParseCache::default();
-        }
-        return (clean_raw, Vec::new());
-    }
-    if cache.get_has_closed_ui() {
-        let prefix_len: usize = cache.get_closed_prefix_len();
-        if clean_raw.len() >= prefix_len
-            && clean_raw.is_char_boundary(prefix_len)
-            && hash_streaming_prefix(&clean_raw[..prefix_len]) == cache.get_closed_prefix_hash()
-            && !clean_raw[prefix_len..].contains("```")
-        {
-            let tail_trimmed: &str = clean_raw[prefix_len..].trim();
-            let prefix_prose: &str = cache.get_closed_prefix_prose().as_str();
-            let prose: String = if prefix_prose.is_empty() {
-                tail_trimmed.to_string()
-            } else if tail_trimmed.is_empty() {
-                prefix_prose.to_string()
+    let clean_raw: Cow<'_, str> = sanitize_chat_message_for_display(raw, true);
+    let clean_str: &str = clean_raw.as_ref();
+    let clean_bytes: &[u8] = clean_str.as_bytes();
+    if !cache.get_has_closed_ui() {
+        let prev_end: usize = cache.get_scanned_line_end();
+        let can_reuse_clean_prefix: bool = prev_end > 0
+            && clean_bytes.len() >= prev_end
+            && clean_str.is_char_boundary(prev_end)
+            && sampled_prefix_fingerprint(&clean_bytes[..prev_end])
+                == cache.get_scanned_prefix_hash();
+        let scan_slice: &str = if can_reuse_clean_prefix {
+            &clean_str[prev_end..]
+        } else {
+            clean_str
+        };
+        if !markdown_contains_openui_fence(scan_slice) {
+            let next_end: usize = last_newline_end(clean_str);
+            let next_hash: u64 = if next_end > 0 {
+                sampled_prefix_fingerprint(&clean_bytes[..next_end])
             } else {
-                format!("{prefix_prose}\n\n{tail_trimmed}")
+                0
             };
-            return (prose, cache.get_closed_blocks().clone());
+            let _: &mut StreamingOpenUiParseCache = cache
+                .set_scanned_line_end(next_end)
+                .set_scanned_prefix_hash(next_hash);
+            return (clean_raw.into_owned(), Vec::new());
+        }
+    } else {
+        let prefix_len: usize = cache.get_closed_prefix_len();
+        if clean_bytes.len() >= prefix_len
+            && clean_str.is_char_boundary(prefix_len)
+            && sampled_prefix_fingerprint(&clean_bytes[..prefix_len])
+                == cache.get_closed_prefix_hash()
+        {
+            let tail_start: usize = cache.get_closed_tail_line_end().max(prefix_len);
+            let can_reuse_tail: bool = tail_start > prefix_len
+                && clean_bytes.len() >= tail_start
+                && clean_str.is_char_boundary(tail_start)
+                && sampled_prefix_fingerprint(&clean_bytes[prefix_len..tail_start])
+                    == cache.get_scanned_prefix_hash();
+            let scan_from: usize = if can_reuse_tail {
+                tail_start
+            } else {
+                prefix_len
+            };
+            if !clean_str[scan_from..].contains("```") {
+                let next_tail_end: usize = last_newline_end(clean_str).max(prefix_len);
+                let next_tail_hash: u64 = if next_tail_end > prefix_len {
+                    sampled_prefix_fingerprint(&clean_bytes[prefix_len..next_tail_end])
+                } else {
+                    0
+                };
+                let _: &mut StreamingOpenUiParseCache = cache
+                    .set_closed_tail_line_end(next_tail_end)
+                    .set_scanned_prefix_hash(next_tail_hash);
+                let tail_trimmed: &str = clean_str[prefix_len..].trim();
+                let prefix_prose: &str = cache.get_closed_prefix_prose().as_str();
+                let prose: String = if prefix_prose.is_empty() {
+                    tail_trimmed.to_string()
+                } else if tail_trimmed.is_empty() {
+                    prefix_prose.to_string()
+                } else {
+                    format!("{prefix_prose}\n\n{tail_trimmed}")
+                };
+                return (prose, cache.get_closed_blocks().clone());
+            }
+        } else if !markdown_contains_openui_fence(clean_str) {
+            let next_end: usize = last_newline_end(clean_str);
+            let next_hash: u64 = if next_end > 0 {
+                sampled_prefix_fingerprint(&clean_bytes[..next_end])
+            } else {
+                0
+            };
+            let mut next_cache: StreamingOpenUiParseCache = StreamingOpenUiParseCache::default();
+            let _: &mut StreamingOpenUiParseCache = next_cache
+                .set_scanned_line_end(next_end)
+                .set_scanned_prefix_hash(next_hash);
+            *cache = next_cache;
+            return (clean_raw.into_owned(), Vec::new());
         }
     }
-    let parsed: ParsedAiResponse = DynamicUiBlock::parse_ai_response_segments(clean_raw.as_str());
+    let parsed: ParsedAiResponse = DynamicUiBlock::parse_ai_response_segments(clean_str);
     if parsed.get_ui_block_count() == 0 && !parsed.get_has_pending_ui_stream() {
-        *cache = StreamingOpenUiParseCache::default();
-        return (clean_raw, Vec::new());
+        let next_end: usize = last_newline_end(clean_str);
+        let next_hash: u64 = if next_end > 0 {
+            sampled_prefix_fingerprint(&clean_bytes[..next_end])
+        } else {
+            0
+        };
+        let mut next_cache: StreamingOpenUiParseCache = StreamingOpenUiParseCache::default();
+        let _: &mut StreamingOpenUiParseCache = next_cache
+            .set_scanned_line_end(next_end)
+            .set_scanned_prefix_hash(next_hash);
+        *cache = next_cache;
+        return (clean_raw.into_owned(), Vec::new());
     }
     let mut prose_parts: Vec<String> = Vec::new();
     let mut blocks: Vec<DynamicUiBlock> = Vec::new();
@@ -7838,19 +7806,31 @@ pub(crate) fn split_streaming_markdown_and_openui_cached(
         }
     }
     if !parsed.get_has_pending_ui_stream()
-        && let Some(close_end) = last_closed_openui_fence_end(clean_raw.as_str())
+        && let Some(close_end) = last_closed_openui_fence_end(clean_str)
     {
-        let prefix_slice: &str = &clean_raw[..close_end];
+        let prefix_slice: &str = &clean_str[..close_end];
         let (prefix_prose, prefix_blocks): (String, Vec<DynamicUiBlock>) =
-            if close_end == clean_raw.len() {
+            if close_end == clean_str.len() {
                 (prose_parts.join("\n\n"), blocks.clone())
             } else {
                 split_streaming_markdown_and_openui(prefix_slice)
             };
+        let tail_end: usize = if !clean_str[close_end..].contains("```") {
+            last_newline_end(clean_str).max(close_end)
+        } else {
+            close_end
+        };
+        let tail_hash: u64 = if tail_end > close_end {
+            sampled_prefix_fingerprint(&clean_bytes[close_end..tail_end])
+        } else {
+            0
+        };
         let mut next_cache: StreamingOpenUiParseCache = StreamingOpenUiParseCache::default();
         let _: &mut StreamingOpenUiParseCache = next_cache
             .set_closed_prefix_len(close_end)
-            .set_closed_prefix_hash(hash_streaming_prefix(prefix_slice))
+            .set_closed_prefix_hash(sampled_prefix_fingerprint(prefix_slice.as_bytes()))
+            .set_closed_tail_line_end(tail_end)
+            .set_scanned_prefix_hash(tail_hash)
             .set_has_closed_ui(true)
             .set_closed_prefix_prose(prefix_prose)
             .set_closed_blocks(prefix_blocks);
@@ -7866,7 +7846,6 @@ pub(crate) fn split_streaming_markdown_and_openui_cached(
 /// # Arguments
 ///
 /// - `Signal<String>` - Raw streaming Markdown text signal.
-/// - `bool` - `true` when the host is mounted directly below an `EuvChatMessage` and needs avatar-column horizontal gutters.
 /// - `Option<NodeId>` - Optional top-level fullscreen parking host that preserves active fullscreen portals when streaming OpenUI children rebuild.
 /// - `&AgentClientState` - Shared reactive client state.
 /// - `ThemeTokens` - Active live design tokens.
@@ -7877,7 +7856,6 @@ pub(crate) fn split_streaming_markdown_and_openui_cached(
 #[must_use]
 fn mount_streaming_openui_host(
     raw_sig: Signal<String>,
-    apply_avatar_gutter: bool,
     fs_parking_host: Option<NodeId>,
     state: &AgentClientState,
     tokens: ThemeTokens,
@@ -7888,21 +7866,10 @@ fn mount_streaming_openui_host(
     let init_has_blocks: bool = !init_blocks.is_empty();
     let prose_sig: Signal<String> = Signal::new(init_prose);
     let blocks_sig: Signal<Vec<DynamicUiBlock>> = Signal::new(init_blocks);
-    let host_pad: Edges = if apply_avatar_gutter {
-        let root_w: f32 = Context::current()
-            .get_scene()
-            .with_read(current_scene_root_width, 0.0);
-        let (left_gutter, right_gutter): (f32, f32) =
-            chat_message_horizontal_gutters(root_w, false);
-        Edges::new(0.0, right_gutter, 0.0, left_gutter)
-    } else {
-        Edges::default()
-    };
     let host_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Column)
         Space::Gap(Length::Number(SPACE_SM))
-        Space::Padding(host_pad)
         Flex::Shrink(FlexFactor::None)
         if init_has_blocks { Layout::Display(Display::Flex) } else { Layout::Display(Display::None) }
     };
@@ -7946,7 +7913,7 @@ fn mount_streaming_openui_host(
                 if let Ok(mut cache) = mounted_cache_bind.try_borrow_mut() {
                     cache.clear();
                 }
-                scene_vis.replace_children_safe(host_node, Vec::new());
+                scene_vis.replace_children_safe(host_node, &[]);
                 scene_vis.with_write(
                     |tree: &mut SceneTree| {
                         if let Some(node) = tree.get_node_mut(host_node) {
@@ -7995,7 +7962,7 @@ fn mount_streaming_openui_host(
             if let Some(park_host) = fs_parking_host {
                 park_fullscreen_subtrees_from_host(&scene_vis, host_node, park_host, &nodes);
             }
-            scene_vis.replace_children_safe(host_node, nodes);
+            scene_vis.replace_children_safe(host_node, &nodes);
             scene_vis.with_write(
                 |tree: &mut SceneTree| {
                     if let Some(node) = tree.get_node_mut(host_node) {
@@ -8043,7 +8010,7 @@ fn mount_timeline_continuation_bubble_reactive(
     let geo: ThemeGeometry = tokens.get_geometry();
     let card_surf: SurfaceColors = pal.surface(SurfaceRole::Card);
     let (prose_sig, openui_host): (Signal<String>, NodeId) =
-        mount_streaming_openui_host(content_sig, false, fs_parking_host, state, tokens);
+        mount_streaming_openui_host(content_sig, fs_parking_host, state, tokens);
     let st_copy: AgentClientState = state.clone();
     let md_node: NodeId = view! {
         EuvStreamingMarkdown {
@@ -8051,6 +8018,7 @@ fn mount_timeline_continuation_bubble_reactive(
             is_streaming: streaming_sig
             tokens: tokens
             code_blocks_collapsed_by_default: true
+            text_select: TextSelectMode::SelectAndCopy
             on_copy: move |raw: &str| {
                 let copy_loc: AppLocale = st_copy.active_locale_untracked();
                 handle_chat_copy_snippet(&st_copy, raw, t(copy_loc, I18N_KEY_CHAT_LOG_COPIED_MD));
@@ -8061,13 +8029,14 @@ fn mount_timeline_continuation_bubble_reactive(
         .get_scene()
         .with_read(current_scene_root_width, 0.0);
     let is_ultra_narrow: bool = root_w > 0.0 && root_w < CHAT_MSG_ULTRA_NARROW_VIEWPORT_PX;
-    let (left_gutter, right_gutter): (f32, f32) = chat_message_horizontal_gutters(root_w, false);
     let bubble_pad: Edges = if is_ultra_narrow {
         Edges::new(10.0, 10.0, 10.0, 10.0)
     } else {
         Edges::new(11.0, 15.0, 11.0, 15.0)
     };
-    let init_has_prose: bool = !prose_sig.get_untracked().trim().is_empty();
+    let init_has_prose: bool = prose_sig
+        .try_with_ref_untracked(|txt: &String| !txt.trim().is_empty())
+        .unwrap_or(false);
     let bubble_style: Style = style! {
         Layout::Display(if init_has_prose { Display::Flex } else { Display::None })
         Width::Size(Length::Percent(100.0))
@@ -8088,7 +8057,6 @@ fn mount_timeline_continuation_bubble_reactive(
         Flex::Direction(FlexDirection::Column)
         Flex::AlignItems(AlignItems::Start)
         Space::Gap(Length::Number(SPACE_SM))
-        Space::Padding(Edges::new(0.0, right_gutter, 0.0, left_gutter))
         Flex::Shrink(FlexFactor::None)
         Paint::Background(COLOR_TRANSPARENT)
     };
@@ -8105,13 +8073,14 @@ fn mount_timeline_continuation_bubble_reactive(
         }
     };
     let prose_scene: SceneHandle = Context::current().get_scene().clone();
-    let cont_scratch: Rc<RefCell<(Vec<NodeId>, Vec<NodeId>)>> =
-        Rc::new(RefCell::new((Vec::with_capacity(32), Vec::new())));
+    let has_prose_memo: Memo<bool> = Memo::new(move || {
+        prose_sig
+            .try_with_ref(|txt: &String| !txt.trim().is_empty())
+            .unwrap_or(false)
+    });
     let (prose_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         Effect::new(move || {
-            let has_prose: bool = prose_sig
-                .try_with_ref(|txt: &String| !txt.trim().is_empty())
-                .unwrap_or(false);
+            let has_prose: bool = has_prose_memo.get();
             let want_disp: Display = if has_prose {
                 Display::Flex
             } else {
@@ -8126,17 +8095,6 @@ fn mount_timeline_continuation_bubble_reactive(
                             node.get_mut_style().get_mut_layout().set_display(want_disp);
                         tree.mark_dirty(bubble_node, DIRTY_LAYOUT | DIRTY_PAINT);
                     }
-                    if let Ok(mut guard) = cont_scratch.try_borrow_mut() {
-                        let (stack, code_children): &mut (Vec<NodeId>, Vec<NodeId>) = &mut guard;
-                        enable_selectable_text_in_bubble_subtree_with_scratch(
-                            tree,
-                            bubble_node,
-                            stack,
-                            code_children,
-                        );
-                    } else {
-                        enable_selectable_text_in_bubble_subtree(tree, bubble_node);
-                    }
                 },
                 (),
             );
@@ -8144,7 +8102,6 @@ fn mount_timeline_continuation_bubble_reactive(
     });
     Context::current().get_scene().with_write(
         |tree: &mut SceneTree| {
-            enable_selectable_text_in_bubble_subtree(tree, bubble_node);
             tree.attach_scope(wrapper, prose_scope);
         },
         (),
@@ -8171,7 +8128,7 @@ fn mount_timeline_continuation_bubble(
     state: &AgentClientState,
     tokens: ThemeTokens,
 ) -> NodeId {
-    let clean_md: String = SwarmBoardEngine::strip_sentinel_markers(markdown);
+    let clean_md: String = SwarmBoardEngine::strip_sentinel_markers_cow(markdown).into_owned();
     let content_sig: Signal<String> = Signal::new(clean_md);
     let streaming_sig: Signal<bool> = Signal::new(is_streaming);
     mount_timeline_continuation_bubble_reactive(content_sig, streaming_sig, None, state, tokens)
@@ -13559,6 +13516,247 @@ fn compute_streaming_slot_structure(
     keys
 }
 
+/// Mounts the complete visual node list (reasoning, tool calls, primary bubble, continuations, and dynamic UI blocks) for one persisted chat message.
+///
+/// # Arguments
+///
+/// - `&ChatMessageData` - Persisted chat message payload.
+/// - `PersistedMessageExtras<'_>` - Optional `(blocks, reasoning, timeline)` attachments.
+/// - `(&[&AgentCallRecord], &HashMap<&str, &AgentCallRecord>)` - Message-scoped calls and thread-wide O(1) call index.
+/// - `(&BTreeSet<String>, Signal<BTreeSet<String>>)` - Untracked expanded reasoning snapshot and toggle signal.
+/// - `(bool, bool, bool, bool)` - Display flags `(show_reasoning, show_calls, show_msg_tokens, is_compact)`.
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `ThemeTokens` - Active live design tokens.
+///
+/// # Returns
+///
+/// - `Vec<NodeId>` - Mounted scene nodes for this persisted message turn.
+#[must_use]
+fn mount_persisted_chat_message_nodes(
+    msg: &ChatMessageData,
+    extras: PersistedMessageExtras<'_>,
+    calls: (&[&AgentCallRecord], &HashMap<&str, &AgentCallRecord>),
+    expanded_reasonings: (&BTreeSet<String>, Signal<BTreeSet<String>>),
+    flags: (bool, bool, bool, bool),
+    state: &AgentClientState,
+    live_tok: ThemeTokens,
+) -> Vec<NodeId> {
+    let (blocks_opt, reasoning_opt, timeline_opt): PersistedMessageExtras<'_> = extras;
+    let (msg_calls, call_index): (&[&AgentCallRecord], &HashMap<&str, &AgentCallRecord>) = calls;
+    let (expanded_reasonings_init, expanded_reasonings_sig): (
+        &BTreeSet<String>,
+        Signal<BTreeSet<String>>,
+    ) = expanded_reasonings;
+    let (show_reasoning, show_calls, show_msg_tokens, is_compact): (bool, bool, bool, bool) = flags;
+    let mut built: Vec<NodeId> = Vec::new();
+    if let Some(timeline) = timeline_opt
+        && !timeline.is_empty()
+    {
+        let first_text_idx: Option<usize> = timeline.iter().position(|seg: &ChatTimelineSegment| {
+            matches!(seg, ChatTimelineSegment::Text { markdown } if !markdown.trim().is_empty())
+        });
+        let render_units: Vec<ChatTimelineRenderUnit> = group_timeline_call_bursts(
+            msg.get_id(),
+            timeline,
+            |cid: &str| call_index.contains_key(cid),
+            show_calls,
+            show_reasoning,
+        );
+        let mut rendered_call_ids: HashSet<&str> = HashSet::new();
+        let mut rendered_block_indices: HashSet<usize> = HashSet::new();
+        for unit in render_units.into_iter() {
+            match unit {
+                ChatTimelineRenderUnit::Segment(seg_idx) => {
+                    let Some(seg) = timeline.get(seg_idx) else {
+                        continue;
+                    };
+                    match seg {
+                        ChatTimelineSegment::Reasoning { text } => {
+                            if show_reasoning && !text.trim().is_empty() {
+                                let toggle_key: String = format!("{}:r:{seg_idx}", msg.get_id());
+                                let is_r_exp: bool = expanded_reasonings_init.contains(&toggle_key);
+                                built.push(mount_reasoning_card(
+                                    Signal::new(text.clone()),
+                                    false,
+                                    is_r_exp,
+                                    Some((toggle_key, expanded_reasonings_sig)),
+                                    state,
+                                    live_tok,
+                                    None,
+                                ));
+                            }
+                        }
+                        ChatTimelineSegment::Text { markdown } => {
+                            if !markdown.trim().is_empty() {
+                                if Some(seg_idx) == first_text_idx {
+                                    built.push(mount_primary_chat_message_bubble(
+                                        msg,
+                                        markdown,
+                                        show_msg_tokens,
+                                        is_compact,
+                                        state,
+                                        live_tok,
+                                    ));
+                                } else {
+                                    built.push(mount_timeline_continuation_bubble(
+                                        markdown, false, state, live_tok,
+                                    ));
+                                }
+                            }
+                        }
+                        ChatTimelineSegment::DynamicBlock { block_index } => {
+                            if let Some(list) = blocks_opt
+                                && let Some(block) = list.get(*block_index)
+                                && rendered_block_indices.insert(*block_index)
+                                && !matches!(block, DynamicUiBlock::ApprovalGate { .. })
+                            {
+                                built.push(view! {
+                                    DynamicUiBlockView {
+                                        block: block.clone()
+                                        state: state.clone()
+                                        tokens: live_tok
+                                    }
+                                });
+                            }
+                        }
+                        ChatTimelineSegment::Call { .. } => {}
+                    }
+                }
+                ChatTimelineRenderUnit::SingleCall(call_id) => {
+                    if let Some(rec) = call_index.get(call_id.as_str()).copied()
+                        && rendered_call_ids.insert(rec.get_id().as_str())
+                    {
+                        built.push(mount_call_record_card(rec, state, live_tok));
+                    }
+                }
+                ChatTimelineRenderUnit::CallBurst { group_id, call_ids } => {
+                    let mut burst_recs: Vec<&AgentCallRecord> = Vec::with_capacity(call_ids.len());
+                    for cid in call_ids.iter() {
+                        if let Some(rec) = call_index.get(cid.as_str()).copied()
+                            && rendered_call_ids.insert(rec.get_id().as_str())
+                        {
+                            burst_recs.push(rec);
+                        }
+                    }
+                    if burst_recs.len() >= 2 {
+                        built.push(mount_call_burst_drawer(
+                            &group_id,
+                            &burst_recs,
+                            false,
+                            state,
+                            live_tok,
+                        ));
+                    } else if let Some(rec) = burst_recs.into_iter().next() {
+                        built.push(mount_call_record_card(rec, state, live_tok));
+                    }
+                }
+            }
+        }
+        if show_calls && !msg_calls.is_empty() {
+            let mut trailing_ids: Vec<String> = Vec::new();
+            for rec in msg_calls {
+                if rendered_call_ids.insert(rec.get_id().as_str()) {
+                    trailing_ids.push(rec.get_id().clone());
+                }
+            }
+            if let Some(tail_unit) = group_trailing_call_burst(msg.get_id(), trailing_ids) {
+                match tail_unit {
+                    ChatTimelineRenderUnit::SingleCall(cid) => {
+                        if let Some(rec) = call_index.get(cid.as_str()).copied() {
+                            built.push(mount_call_record_card(rec, state, live_tok));
+                        }
+                    }
+                    ChatTimelineRenderUnit::CallBurst { group_id, call_ids } => {
+                        let mut burst_recs: Vec<&AgentCallRecord> =
+                            Vec::with_capacity(call_ids.len());
+                        for cid in call_ids.iter() {
+                            if let Some(rec) = call_index.get(cid.as_str()).copied() {
+                                burst_recs.push(rec);
+                            }
+                        }
+                        built.push(mount_call_burst_drawer(
+                            &group_id,
+                            &burst_recs,
+                            false,
+                            state,
+                            live_tok,
+                        ));
+                    }
+                    ChatTimelineRenderUnit::Segment(_) => {}
+                }
+            }
+        }
+        if let Some(inline_blocks) = blocks_opt {
+            for (blk_idx, block) in inline_blocks.iter().enumerate() {
+                if rendered_block_indices.insert(blk_idx)
+                    && !matches!(block, DynamicUiBlock::ApprovalGate { .. })
+                {
+                    built.push(view! {
+                        DynamicUiBlockView {
+                            block: block.clone()
+                            state: state.clone()
+                            tokens: live_tok
+                        }
+                    });
+                }
+            }
+        }
+        return built;
+    }
+    if show_reasoning
+        && let Some(reasoning_text) = reasoning_opt
+        && !reasoning_text.trim().is_empty()
+    {
+        let is_r_exp: bool = expanded_reasonings_init.contains(msg.get_id());
+        let mid_toggle: String = msg.get_id().clone();
+        built.push(mount_reasoning_card(
+            Signal::new(reasoning_text.clone()),
+            false,
+            is_r_exp,
+            Some((mid_toggle, expanded_reasonings_sig)),
+            state,
+            live_tok,
+            None,
+        ));
+    }
+    if show_calls {
+        if msg_calls.len() >= 2 {
+            let group_id: String = format!("{}:burst:legacy", msg.get_id());
+            built.push(mount_call_burst_drawer(
+                &group_id, msg_calls, false, state, live_tok,
+            ));
+        } else if let Some(&rec) = msg_calls.first() {
+            built.push(mount_call_record_card(rec, state, live_tok));
+        }
+    }
+    let should_mount_bubble: bool =
+        msg.get_role() != ChatRole::Assistant || !msg.get_content().trim().is_empty();
+    if should_mount_bubble {
+        built.push(mount_primary_chat_message_bubble(
+            msg,
+            msg.get_content(),
+            show_msg_tokens,
+            is_compact,
+            state,
+            live_tok,
+        ));
+    }
+    if let Some(inline_blocks) = blocks_opt {
+        for block in inline_blocks.iter() {
+            if !matches!(block, DynamicUiBlock::ApprovalGate { .. }) {
+                built.push(view! {
+                    DynamicUiBlockView {
+                        block: block.clone()
+                        state: state.clone()
+                        tokens: live_tok
+                    }
+                });
+            }
+        }
+    }
+    built
+}
+
 /// Renders the primary Chat panel backing [`ChatPanel`].
 ///
 /// # Arguments
@@ -13621,19 +13819,23 @@ pub(crate) fn render_chat_panel(
         &raw_telemetry_sig.get_untracked(),
         init_prefs.get_telemetry(),
     ));
-    let persisted_calls_memo: Memo<Vec<AgentCallRecord>> = Memo::new(move || {
-        call_records_sig
-            .get()
-            .into_iter()
-            .filter(|rec: &AgentCallRecord| !rec.get_message_id().is_empty())
-            .collect()
+    let persisted_calls_memo: Memo<Rc<Vec<AgentCallRecord>>> = Memo::new(move || {
+        call_records_sig.with_ref(|recs: &Vec<AgentCallRecord>| {
+            Rc::new(
+                recs.iter()
+                    .filter(|rec: &&AgentCallRecord| !rec.get_message_id().is_empty())
+                    .cloned()
+                    .collect(),
+            )
+        })
     });
     let stream_display_memo: Memo<(ChatOutputLevel, bool)> = Memo::new(move || {
-        let p: UserPreferences = prefs_sig.get();
-        let lvl: ChatOutputLevel = p.get_output_level();
-        let show_tok: bool =
-            lvl.shows_message_tokens() && p.get_telemetry().get_show_message_tokens();
-        (lvl, show_tok)
+        prefs_sig.with_ref(|p: &UserPreferences| {
+            let lvl: ChatOutputLevel = p.get_output_level();
+            let show_tok: bool =
+                lvl.shows_message_tokens() && p.get_telemetry().get_show_message_tokens();
+            (lvl, show_tok)
+        })
     });
     let fs_parking_style: Style = style! {
         Layout::Position(Position::Absolute)
@@ -13653,21 +13855,8 @@ pub(crate) fn render_chat_panel(
     let st_stream: AgentClientState = state.clone();
     let build_message_stream = move || -> Vec<NodeId> {
         let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
-        let messages: Vec<ChatMessageData> = messages_sig.get();
-        let blocks_map: BTreeMap<String, Vec<DynamicUiBlock>> = msg_blocks_sig.get();
-        let reasonings_map: BTreeMap<String, String> = msg_reasonings_sig.get();
-        let timelines_map: BTreeMap<String, Vec<ChatTimelineSegment>> = msg_timelines_sig.get();
-        let all_calls: Vec<AgentCallRecord> = persisted_calls_memo.get();
-        let call_index: BTreeMap<&str, &AgentCallRecord> = all_calls
-            .iter()
-            .map(|rec: &AgentCallRecord| (rec.get_id().as_str(), rec))
-            .collect();
-        let avail_call_ids: BTreeSet<String> = call_index
-            .keys()
-            .map(|call_id: &&str| (*call_id).to_string())
-            .collect();
-        let expanded_reasonings_init: BTreeSet<String> = expanded_reasonings_sig.get_untracked();
-        if messages.is_empty() && !streaming_sig.get() {
+        let is_empty_msgs: bool = messages_sig.with_ref(Vec::is_empty);
+        if is_empty_msgs && !streaming_sig.get() {
             if let Ok(mut cache) = msg_subtree_cache.try_borrow_mut() {
                 cache.clear();
             }
@@ -13689,6 +13878,16 @@ pub(crate) fn render_chat_panel(
             );
             mark_chat_nodes_theme_owned(&[welcome_node]);
             return vec![welcome_node];
+        }
+        let messages: Vec<ChatMessageData> = messages_sig.get();
+        let blocks_map: BTreeMap<String, Vec<DynamicUiBlock>> = msg_blocks_sig.get();
+        let reasonings_map: BTreeMap<String, String> = msg_reasonings_sig.get();
+        let timelines_map: BTreeMap<String, Vec<ChatTimelineSegment>> = msg_timelines_sig.get();
+        let all_calls: Rc<Vec<AgentCallRecord>> = persisted_calls_memo.get();
+        let mut call_index: HashMap<&str, &AgentCallRecord> =
+            HashMap::with_capacity(all_calls.len());
+        for rec in all_calls.iter() {
+            let _: Option<&AgentCallRecord> = call_index.insert(rec.get_id().as_str(), rec);
         }
         let (output_level, show_msg_tokens): (ChatOutputLevel, bool) = stream_display_memo.get();
         let show_reasoning: bool = output_level.shows_reasoning();
@@ -13736,6 +13935,7 @@ pub(crate) fn render_chat_panel(
             .unwrap_or_default();
         let mut next_cache: HashMap<String, (u64, Vec<NodeId>)> =
             HashMap::with_capacity(visible_slice.len());
+        let expanded_reasonings_init: BTreeSet<String> = expanded_reasonings_sig.get_untracked();
         for msg in visible_slice.iter() {
             let msg_calls: &[&AgentCallRecord] = calls_by_msg
                 .get(msg.get_id().as_str())
@@ -13774,236 +13974,19 @@ pub(crate) fn render_chat_panel(
             }
             let (msg_scope, msg_nodes): (Scope, Vec<NodeId>) = ReactiveRuntime::untracked(|| {
                 Scope::run(|_: Scope| {
-                    let mut built: Vec<NodeId> = Vec::new();
-                    if let Some(timeline) = timelines_map.get(msg.get_id())
-                        && !timeline.is_empty()
-                    {
-                        let inline_blocks_opt: Option<&Vec<DynamicUiBlock>> =
-                            blocks_map.get(msg.get_id());
-                        let first_text_idx: Option<usize> = timeline.iter().position(|seg: &ChatTimelineSegment| {
-                        matches!(seg, ChatTimelineSegment::Text { markdown } if !markdown.trim().is_empty())
-                    });
-                        let render_units: Vec<ChatTimelineRenderUnit> = group_timeline_call_bursts(
-                            msg.get_id(),
-                            timeline,
-                            &avail_call_ids,
-                            show_calls,
-                            show_reasoning,
-                        );
-                        let mut rendered_call_ids: BTreeSet<&str> = BTreeSet::new();
-                        let mut rendered_block_indices: BTreeSet<usize> = BTreeSet::new();
-                        for unit in render_units.into_iter() {
-                            match unit {
-                                ChatTimelineRenderUnit::Segment(seg_idx) => {
-                                    let Some(seg) = timeline.get(seg_idx) else {
-                                        continue;
-                                    };
-                                    match seg {
-                                        ChatTimelineSegment::Reasoning { text } => {
-                                            if show_reasoning && !text.trim().is_empty() {
-                                                let toggle_key: String =
-                                                    format!("{}:r:{seg_idx}", msg.get_id());
-                                                let is_r_exp: bool =
-                                                    expanded_reasonings_init.contains(&toggle_key);
-                                                built.push(mount_reasoning_card(
-                                                    Signal::new(text.clone()),
-                                                    false,
-                                                    is_r_exp,
-                                                    Some((toggle_key, expanded_reasonings_sig)),
-                                                    &st_stream,
-                                                    live_tok,
-                                                    None,
-                                                ));
-                                            }
-                                        }
-                                        ChatTimelineSegment::Text { markdown } => {
-                                            if !markdown.trim().is_empty() {
-                                                if Some(seg_idx) == first_text_idx {
-                                                    built.push(mount_primary_chat_message_bubble(
-                                                        msg,
-                                                        markdown,
-                                                        show_msg_tokens,
-                                                        is_compact,
-                                                        &st_stream,
-                                                        live_tok,
-                                                    ));
-                                                } else {
-                                                    built.push(mount_timeline_continuation_bubble(
-                                                        markdown, false, &st_stream, live_tok,
-                                                    ));
-                                                }
-                                            }
-                                        }
-                                        ChatTimelineSegment::DynamicBlock { block_index } => {
-                                            if let Some(list) = inline_blocks_opt
-                                                && let Some(block) = list.get(*block_index)
-                                                && rendered_block_indices.insert(*block_index)
-                                                && !matches!(
-                                                    block,
-                                                    DynamicUiBlock::ApprovalGate { .. }
-                                                )
-                                            {
-                                                built.push(view! {
-                                                    DynamicUiBlockView {
-                                                        block: block.clone()
-                                                        state: st_stream.clone()
-                                                        tokens: live_tok
-                                                    }
-                                                });
-                                            }
-                                        }
-                                        ChatTimelineSegment::Call { .. } => {}
-                                    }
-                                }
-                                ChatTimelineRenderUnit::SingleCall(call_id) => {
-                                    if let Some(rec) = call_index.get(call_id.as_str()).copied()
-                                        && rendered_call_ids.insert(rec.get_id().as_str())
-                                    {
-                                        built.push(mount_call_record_card(
-                                            rec, &st_stream, live_tok,
-                                        ));
-                                    }
-                                }
-                                ChatTimelineRenderUnit::CallBurst { group_id, call_ids } => {
-                                    let mut burst_recs: Vec<&AgentCallRecord> =
-                                        Vec::with_capacity(call_ids.len());
-                                    for cid in call_ids.iter() {
-                                        if let Some(rec) = call_index.get(cid.as_str()).copied()
-                                            && rendered_call_ids.insert(rec.get_id().as_str())
-                                        {
-                                            burst_recs.push(rec);
-                                        }
-                                    }
-                                    if burst_recs.len() >= 2 {
-                                        built.push(mount_call_burst_drawer(
-                                            &group_id,
-                                            &burst_recs,
-                                            false,
-                                            &st_stream,
-                                            live_tok,
-                                        ));
-                                    } else if let Some(rec) = burst_recs.into_iter().next() {
-                                        built.push(mount_call_record_card(
-                                            rec, &st_stream, live_tok,
-                                        ));
-                                    }
-                                }
-                            }
-                        }
-                        if show_calls {
-                            let mut trailing_ids: Vec<String> = Vec::new();
-                            for rec in all_calls.iter() {
-                                if rec.get_message_id() == msg.get_id()
-                                    && rendered_call_ids.insert(rec.get_id().as_str())
-                                {
-                                    trailing_ids.push(rec.get_id().clone());
-                                }
-                            }
-                            if let Some(tail_unit) =
-                                group_trailing_call_burst(msg.get_id(), trailing_ids)
-                            {
-                                match tail_unit {
-                                    ChatTimelineRenderUnit::SingleCall(cid) => {
-                                        if let Some(rec) = call_index.get(cid.as_str()).copied() {
-                                            built.push(mount_call_record_card(
-                                                rec, &st_stream, live_tok,
-                                            ));
-                                        }
-                                    }
-                                    ChatTimelineRenderUnit::CallBurst { group_id, call_ids } => {
-                                        let mut burst_recs: Vec<&AgentCallRecord> =
-                                            Vec::with_capacity(call_ids.len());
-                                        for cid in call_ids.iter() {
-                                            if let Some(rec) = call_index.get(cid.as_str()).copied()
-                                            {
-                                                burst_recs.push(rec);
-                                            }
-                                        }
-                                        built.push(mount_call_burst_drawer(
-                                            &group_id,
-                                            &burst_recs,
-                                            false,
-                                            &st_stream,
-                                            live_tok,
-                                        ));
-                                    }
-                                    ChatTimelineRenderUnit::Segment(_) => {}
-                                }
-                            }
-                        }
-                        if let Some(inline_blocks) = inline_blocks_opt {
-                            for (blk_idx, block) in inline_blocks.iter().enumerate() {
-                                if rendered_block_indices.insert(blk_idx)
-                                    && !matches!(block, DynamicUiBlock::ApprovalGate { .. })
-                                {
-                                    built.push(view! {
-                                        DynamicUiBlockView {
-                                            block: block.clone()
-                                            state: st_stream.clone()
-                                            tokens: live_tok
-                                        }
-                                    });
-                                }
-                            }
-                        }
-                        return built;
-                    }
-                    if show_reasoning
-                        && let Some(reasoning_text) = reasonings_map.get(msg.get_id())
-                        && !reasoning_text.trim().is_empty()
-                    {
-                        let is_r_exp: bool = expanded_reasonings_init.contains(msg.get_id());
-                        let mid_toggle: String = msg.get_id().clone();
-                        built.push(mount_reasoning_card(
-                            Signal::new(reasoning_text.clone()),
-                            false,
-                            is_r_exp,
-                            Some((mid_toggle, expanded_reasonings_sig)),
-                            &st_stream,
-                            live_tok,
-                            None,
-                        ));
-                    }
-                    if show_calls {
-                        let msg_recs: Vec<&AgentCallRecord> = all_calls
-                            .iter()
-                            .filter(|rec: &&AgentCallRecord| rec.get_message_id() == msg.get_id())
-                            .collect();
-                        if msg_recs.len() >= 2 {
-                            let group_id: String = format!("{}:burst:legacy", msg.get_id());
-                            built.push(mount_call_burst_drawer(
-                                &group_id, &msg_recs, false, &st_stream, live_tok,
-                            ));
-                        } else if let Some(rec) = msg_recs.into_iter().next() {
-                            built.push(mount_call_record_card(rec, &st_stream, live_tok));
-                        }
-                    }
-                    let should_mount_bubble: bool = msg.get_role() != ChatRole::Assistant
-                        || !msg.get_content().trim().is_empty();
-                    if should_mount_bubble {
-                        built.push(mount_primary_chat_message_bubble(
-                            msg,
-                            msg.get_content(),
-                            show_msg_tokens,
-                            is_compact,
-                            &st_stream,
-                            live_tok,
-                        ));
-                    }
-                    if let Some(inline_blocks) = blocks_map.get(msg.get_id()) {
-                        for block in inline_blocks.iter() {
-                            if !matches!(block, DynamicUiBlock::ApprovalGate { .. }) {
-                                built.push(view! {
-                                    DynamicUiBlockView {
-                                        block: block.clone()
-                                        state: st_stream.clone()
-                                        tokens: live_tok
-                                    }
-                                });
-                            }
-                        }
-                    }
-                    built
+                    mount_persisted_chat_message_nodes(
+                        msg,
+                        (
+                            blocks_map.get(msg.get_id()),
+                            reasonings_map.get(msg.get_id()),
+                            timelines_map.get(msg.get_id()),
+                        ),
+                        (msg_calls, &call_index),
+                        (&expanded_reasonings_init, expanded_reasonings_sig),
+                        (show_reasoning, show_calls, show_msg_tokens, is_compact),
+                        &st_stream,
+                        live_tok,
+                    )
                 })
             });
             if let Some(&first_node) = msg_nodes.first() {
@@ -14421,7 +14404,7 @@ pub(crate) fn render_chat_panel(
                 fs_parking_host,
                 &next_children,
             );
-            sc_msgs_host.replace_children_safe(messages_host, next_children);
+            sc_msgs_host.replace_children_safe(messages_host, &next_children);
         })
     });
     Context::current().get_scene().with_write(
@@ -14631,36 +14614,38 @@ pub(crate) fn render_chat_panel(
         let streaming_timeline: Vec<ChatTimelineSegment> = stream_timeline_sig.get_untracked();
         let all_calls: Vec<AgentCallRecord> = call_records_sig.get_untracked();
         let mut live_calls: Vec<&AgentCallRecord> = Vec::with_capacity(streaming_calls.len() + 4);
-        let mut seen_call_ids: BTreeSet<&str> = BTreeSet::new();
+        let mut live_call_index: HashMap<&str, &AgentCallRecord> =
+            HashMap::with_capacity(streaming_calls.len() + 4);
         for rec in streaming_calls.iter() {
-            if seen_call_ids.insert(rec.get_id().as_str()) {
+            let cid: &str = rec.get_id().as_str();
+            if live_call_index.insert(cid, rec).is_none() {
                 live_calls.push(rec);
             }
         }
         for rec in all_calls.iter() {
-            if rec.get_message_id().is_empty() && seen_call_ids.insert(rec.get_id().as_str()) {
-                live_calls.push(rec);
+            if rec.get_message_id().is_empty() {
+                let cid: &str = rec.get_id().as_str();
+                if live_call_index.insert(cid, rec).is_none() {
+                    live_calls.push(rec);
+                }
             }
         }
         if !streaming_timeline.is_empty() {
-            let first_text_idx: Option<usize> = streaming_timeline.iter().position(|seg: &ChatTimelineSegment| {
-                matches!(seg, ChatTimelineSegment::Text { markdown } if !markdown.trim().is_empty())
-            });
-            let avail_live_ids: BTreeSet<String> = live_calls
+            let first_text_idx: Option<usize> = streaming_timeline
                 .iter()
-                .copied()
-                .map(|r: &AgentCallRecord| r.get_id().clone())
-                .collect();
+                .position(|seg: &ChatTimelineSegment| {
+                    matches!(seg, ChatTimelineSegment::Text { markdown } if !markdown.trim().is_empty())
+                });
             let live_units: Vec<ChatTimelineRenderUnit> = group_timeline_call_bursts(
                 CHAT_LIVE_BURST_PREFIX,
                 &streaming_timeline,
-                &avail_live_ids,
+                |cid: &str| live_call_index.contains_key(cid),
                 show_calls,
                 show_reasoning,
             );
             let mut nodes: Vec<NodeId> = Vec::with_capacity(streaming_timeline.len() + 2);
-            let mut rendered_call_ids: BTreeSet<&str> = BTreeSet::new();
-            let mut rendered_block_indices: BTreeSet<usize> = BTreeSet::new();
+            let mut rendered_call_ids: HashSet<&str> = HashSet::new();
+            let mut rendered_block_indices: HashSet<usize> = HashSet::new();
             let total_segs: usize = streaming_timeline.len();
             for unit in live_units.into_iter() {
                 match unit {
@@ -14717,7 +14702,6 @@ pub(crate) fn render_chat_panel(
                                         let (prose_sig, openui_host): (Signal<String>, NodeId) =
                                             mount_streaming_openui_host(
                                                 seg_content_sig,
-                                                true,
                                                 Some(fs_parking_host),
                                                 &st_live_copy,
                                                 live_tok,
@@ -14736,6 +14720,7 @@ pub(crate) fn render_chat_panel(
                                                 author: author.clone()
                                                 timestamp: t(live_loc, I18N_KEY_CHAT_STREAMING_LIVE)
                                                 code_blocks_collapsed_by_default: true
+                                                text_select: TextSelectMode::SelectAndCopy
                                                 full_width_bubble: true
                                                 style: live_item_style
                                                 on_copy: move |raw: &str| {
@@ -14753,7 +14738,6 @@ pub(crate) fn render_chat_panel(
                                             live_msg,
                                             ChatRole::Assistant,
                                         );
-                                        attach_live_bubble_selection_sync(live_msg, prose_sig);
                                         nodes.push(live_msg);
                                         nodes.push(openui_host);
                                     } else {
@@ -14785,10 +14769,7 @@ pub(crate) fn render_chat_panel(
                         }
                     }
                     ChatTimelineRenderUnit::SingleCall(call_id) => {
-                        if let Some(rec) = live_calls
-                            .iter()
-                            .copied()
-                            .find(|r: &&AgentCallRecord| r.get_id().as_str() == call_id.as_str())
+                        if let Some(rec) = live_call_index.get(call_id.as_str()).copied()
                             && rendered_call_ids.insert(rec.get_id().as_str())
                         {
                             nodes.push(mount_call_record_card(rec, &st_live_copy, live_tok));
@@ -14798,10 +14779,7 @@ pub(crate) fn render_chat_panel(
                         let mut burst_recs: Vec<&AgentCallRecord> =
                             Vec::with_capacity(call_ids.len());
                         for cid in call_ids.iter() {
-                            if let Some(rec) = live_calls
-                                .iter()
-                                .copied()
-                                .find(|r: &&AgentCallRecord| r.get_id().as_str() == cid.as_str())
+                            if let Some(rec) = live_call_index.get(cid.as_str()).copied()
                                 && rendered_call_ids.insert(rec.get_id().as_str())
                             {
                                 burst_recs.push(rec);
@@ -14833,11 +14811,7 @@ pub(crate) fn render_chat_panel(
                 {
                     match tail_unit {
                         ChatTimelineRenderUnit::SingleCall(cid) => {
-                            if let Some(rec) = live_calls
-                                .iter()
-                                .copied()
-                                .find(|r: &&AgentCallRecord| r.get_id().as_str() == cid.as_str())
-                            {
+                            if let Some(rec) = live_call_index.get(cid.as_str()).copied() {
                                 nodes.push(mount_call_record_card(rec, &st_live_copy, live_tok));
                             }
                         }
@@ -14845,11 +14819,7 @@ pub(crate) fn render_chat_panel(
                             let mut burst_recs: Vec<&AgentCallRecord> =
                                 Vec::with_capacity(call_ids.len());
                             for cid in call_ids.iter() {
-                                if let Some(rec) =
-                                    live_calls.iter().copied().find(|r: &&AgentCallRecord| {
-                                        r.get_id().as_str() == cid.as_str()
-                                    })
-                                {
+                                if let Some(rec) = live_call_index.get(cid.as_str()).copied() {
                                     burst_recs.push(rec);
                                 }
                             }
@@ -14886,8 +14856,10 @@ pub(crate) fn render_chat_panel(
         }
         let mut nodes: Vec<NodeId> =
             Vec::with_capacity(2 + live_calls.len() + streaming_dyn_blocks.len());
-        let has_reasoning: bool =
-            show_reasoning && !stream_reasoning_sig.get_untracked().trim().is_empty();
+        let has_reasoning: bool = show_reasoning
+            && stream_reasoning_sig
+                .try_with_ref_untracked(|txt: &String| !txt.trim().is_empty())
+                .unwrap_or(false);
         if has_reasoning {
             nodes.push(mount_reasoning_card(
                 stream_reasoning_sig,
@@ -14928,21 +14900,38 @@ pub(crate) fn render_chat_panel(
             }
         }
         let rendered_any_calls: bool = show_calls && !live_calls.is_empty();
-        let has_stream_text: bool =
-            !sanitize_chat_message_for_display(stream_content_sig.get_untracked().as_str(), true)
-                .trim()
-                .is_empty();
-        if has_stream_text {
-            let clean_stream_sig: Signal<String> = Signal::new(sanitize_chat_message_for_display(
-                stream_content_sig.get_untracked().as_str(),
-                true,
-            ));
+        let init_clean_opt: Option<String> = stream_content_sig
+            .try_with_ref_untracked(|raw: &String| {
+                let clean: Cow<'_, str> = sanitize_chat_message_for_display(raw.as_str(), true);
+                if clean.as_ref().trim().is_empty() {
+                    None
+                } else {
+                    Some(clean.into_owned())
+                }
+            })
+            .flatten();
+        if let Some(init_clean) = init_clean_opt {
+            let clean_stream_sig: Signal<String> = Signal::new(init_clean);
             let (clean_stream_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
                 Effect::new(move || {
-                    let next_clean: String = stream_content_sig.with_ref(|raw: &String| {
-                        sanitize_chat_message_for_display(raw.as_str(), true)
-                    });
-                    let _: bool = clean_stream_sig.set_if_changed(next_clean);
+                    let next_clean_opt: Option<String> =
+                        stream_content_sig.with_ref(|raw: &String| {
+                            let next_clean: Cow<'_, str> =
+                                sanitize_chat_message_for_display(raw.as_str(), true);
+                            let unchanged: bool = clean_stream_sig
+                                .try_with_ref_untracked(|cur: &String| {
+                                    cur.as_str() == next_clean.as_ref()
+                                })
+                                .unwrap_or(false);
+                            if unchanged {
+                                None
+                            } else {
+                                Some(next_clean.into_owned())
+                            }
+                        });
+                    if let Some(next_clean) = next_clean_opt {
+                        let _: bool = clean_stream_sig.set(next_clean);
+                    }
                 })
             });
             let st_copy: AgentClientState = st_live_copy.clone();
@@ -14959,6 +14948,7 @@ pub(crate) fn render_chat_panel(
                     author: author
                     timestamp: t(live_loc, I18N_KEY_CHAT_STREAMING_LIVE)
                     code_blocks_collapsed_by_default: true
+                    text_select: TextSelectMode::SelectAndCopy
                     full_width_bubble: true
                     style: live_item_style
                     on_copy: move |raw: &str| {
@@ -14972,7 +14962,6 @@ pub(crate) fn render_chat_panel(
                 }
             };
             align_chat_message_bubble_with_author(live_msg, ChatRole::Assistant);
-            attach_live_bubble_selection_sync(live_msg, clean_stream_sig);
             Context::current().get_scene().with_write(
                 |tree: &mut SceneTree| {
                     tree.attach_scope(live_msg, clean_stream_scope);
@@ -15014,7 +15003,7 @@ pub(crate) fn render_chat_panel(
                 fs_parking_host,
                 &next_children,
             );
-            sc_stream_host.replace_children_safe(streaming_host, next_children);
+            sc_stream_host.replace_children_safe(streaming_host, &next_children);
         })
     });
     let stream_vis_scene: SceneHandle = Context::current().get_scene().clone();
@@ -17242,7 +17231,7 @@ pub(crate) fn render_chat_panel(
         Flex::Shrink(FlexFactor::None)
     };
     let init_stream_right_pad: f32 = if is_compact {
-        init_lane_pad
+        init_lane_pad.max(COMPACT_SCROLLBAR_GUTTER_PX)
     } else {
         init_lane_pad.max(DESKTOP_SCROLLBAR_GUTTER_PX)
     };
@@ -17775,7 +17764,7 @@ pub(crate) fn render_chat_panel(
         });
         let _: Effect = Effect::new(move || {
             if !fs_global_active_sig.get() {
-                handle_fs_park_cleanup.replace_children_safe(fs_parking_host, Vec::new());
+                handle_fs_park_cleanup.replace_children_safe(fs_parking_host, &[]);
             }
         });
         let _: Effect = Effect::new(move || {
@@ -18596,7 +18585,7 @@ pub(crate) fn render_chat_panel(
                 safe.get_bottom().max(0.0),
             );
             let next_right_pad: f32 = if is_compact {
-                lane_pad
+                lane_pad.max(COMPACT_SCROLLBAR_GUTTER_PX)
             } else {
                 lane_pad.max(DESKTOP_SCROLLBAR_GUTTER_PX)
             };
@@ -19288,14 +19277,20 @@ fn animate_top_inspector_popover(
             tree.mark_dirty(inspector_popover_host, dirty_all);
         }
         let pop_in: NodeTransition = {
-            let mut item_val: NodeTransition =
-                NodeTransition::for_node(inspector_popover_host).with_duration(MOTION_POPOVER_SECS);
-            let _: &mut NodeTransition = item_val.set_easing(MOTION_EASE_ENTER);
+            let mut item_val: NodeTransition = NodeTransition::for_node(inspector_popover_host);
+            let _: &mut NodeTransition = item_val
+                .set_duration(MOTION_POPOVER_SECS)
+                .set_easing(MOTION_EASE_ENTER)
+                .set_from_opacity(start_op)
+                .set_to_opacity(1.0)
+                .set_from_tx(start_tx)
+                .set_to_tx(0.0)
+                .set_from_ty(start_ty)
+                .set_to_ty(0.0)
+                .set_from_scale(start_sc)
+                .set_to_scale(1.0);
             item_val
-        }
-        .with_opacity(start_op, 1.0)
-        .with_offset(Point::new(start_tx, start_ty), Point::new(0.0, 0.0))
-        .with_scale(start_sc, 1.0);
+        };
         tree.start_transition(pop_in);
     } else {
         let was_open: bool = tree
@@ -19348,16 +19343,19 @@ fn animate_top_inspector_popover(
             tree.mark_dirty(inspector_popover_host, DIRTY_PAINT);
         }
         let pop_out: NodeTransition = {
-            let mut item_val: NodeTransition =
-                NodeTransition::for_node(inspector_popover_host).with_duration(MOTION_POPOVER_SECS);
-            let _: &mut NodeTransition = item_val.set_easing(MOTION_EASE_EXIT);
-            item_val = item_val.with_opacity(cur_op, 0.0);
-            item_val = item_val.with_offset(
-                Point::new(cur_tx, cur_ty),
-                Point::new(0.0, MOTION_POPOVER_OFFSET_Y_PX),
-            );
-            item_val = item_val.with_scale(cur_sc, MOTION_POPOVER_FROM_SCALE);
-            let _: &mut NodeTransition = item_val.set_hide_on_complete(true);
+            let mut item_val: NodeTransition = NodeTransition::for_node(inspector_popover_host);
+            let _: &mut NodeTransition = item_val
+                .set_duration(MOTION_POPOVER_SECS)
+                .set_easing(MOTION_EASE_EXIT)
+                .set_from_opacity(cur_op)
+                .set_to_opacity(0.0)
+                .set_from_tx(cur_tx)
+                .set_to_tx(0.0)
+                .set_from_ty(cur_ty)
+                .set_to_ty(MOTION_POPOVER_OFFSET_Y_PX)
+                .set_from_scale(cur_sc)
+                .set_to_scale(MOTION_POPOVER_FROM_SCALE)
+                .set_hide_on_complete(true);
             item_val
         };
         tree.start_transition(pop_out);

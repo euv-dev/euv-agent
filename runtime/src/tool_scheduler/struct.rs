@@ -11,6 +11,42 @@ pub struct ParallelPluginDispatcherHandle {
     pub(crate) dispatcher: Option<SharedPluginDispatcher>,
 }
 
+/// Internal queue and live thread counter for [`DagWorkerPool`].
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) struct DagWorkerPoolState {
+    /// Pending worker tasks awaiting pickup by persistent pool threads.
+    pub(crate) queue: VecDeque<DagPoolJob>,
+    /// Number of persistent OS threads spawned so far (capped by `max_workers`).
+    pub(crate) spawned: usize,
+    /// Number of persistent worker threads currently idle waiting on the condvar.
+    pub(crate) idle: usize,
+}
+
+/// Process-wide persistent bounded worker thread pool eliminating per-turn OS thread creation in [`execute_tool_plan_dag`].
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) struct DagWorkerPool {
+    /// Shared queue mutex and wakeup condvar.
+    pub(crate) shared: Arc<(Mutex<DagWorkerPoolState>, Condvar)>,
+    /// Maximum persistent worker threads permitted.
+    pub(crate) max_workers: usize,
+}
+
+/// Stack-allocated completion barrier ensuring all scoped pool workers finish before borrowed references are dropped.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) struct DagScopeBarrier {
+    /// Remaining active worker jobs in the current scoped batch.
+    pub(crate) pending: Mutex<usize>,
+    /// Notification condvar signaled when `pending` reaches zero.
+    pub(crate) done: Condvar,
+}
+
+/// RAII drop guard that unconditionally blocks until every scoped job on [`DagWorkerPool`] completes.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) struct DagScopeBarrierGuard<'a> {
+    /// Borrowed completion barrier anchored on the caller's stack.
+    pub(crate) barrier: &'a DagScopeBarrier,
+}
+
 /// Shared mutable state coordinating the zero-spin dynamic ready-queue DAG worker pool.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) struct DagSchedulerState<T> {
@@ -20,8 +56,8 @@ pub(crate) struct DagSchedulerState<T> {
     pub(crate) worker_ready: VecDeque<usize>,
     /// FIFO ready queue of coordinator-thread-only node indices.
     pub(crate) main_ready: VecDeque<usize>,
-    /// Active in-flight count per logical MCP server name.
-    pub(crate) mcp_inflight: HashMap<String, usize>,
+    /// Active in-flight count indexed by interned `u16` MCP server identifier.
+    pub(crate) mcp_inflight: Vec<usize>,
     /// Currently executing node count across worker and coordinator threads.
     pub(crate) active_inflight: usize,
     /// Peak simultaneous in-flight count observed across the batch.

@@ -6,6 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
+  actions: read
   contents: read
   pages: write
   id-token: write
@@ -18,11 +19,12 @@ env:
   CARGO_INCREMENTAL: '0'
 
 jobs:
-  build:
+  deploy:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
-    outputs:
-      workspace_version: ${{ steps.web_bundle.outputs.workspace-version }}
+    timeout-minutes: 45
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url || steps.deployment_retry.outputs.page_url }}
     steps:
       - name: Checkout euv-agent
         uses: actions/checkout@v4
@@ -70,39 +72,45 @@ jobs:
           name: github-pages-${{ github.run_attempt }}
           path: euv-agent/dist/web
 
-      - name: Upload Pages verification manifest
-        uses: actions/upload-artifact@v4
-        with:
-          name: pages-manifest-${{ github.run_attempt }}
-          path: euv-agent/dist/web/euv-release.json
-          retention-days: 1
-          overwrite: true
-          if-no-files-found: error
+      - name: Wait for GitHub Pages artifact index visibility
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PAGES_ARTIFACT_NAME: github-pages-${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3 4 5 6; do
+            if gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?name=${PAGES_ARTIFACT_NAME}&per_page=10" \
+              --jq '.artifacts | map(select(.expired | not)) | length' 2>/dev/null | grep -Eq '^[1-9][0-9]*$'; then
+              echo "${PAGES_ARTIFACT_NAME} artifact indexed (attempt ${attempt}/6)"
+              exit 0
+            fi
+            echo "Waiting for ${PAGES_ARTIFACT_NAME} artifact index visibility (attempt ${attempt}/6)..."
+            sleep 5
+          done
+          echo "Proceeding to deploy-pages after poll window elapsed"
 
-  deploy:
-    needs: build
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
       - name: Deploy to GitHub Pages
         id: deployment
+        continue-on-error: true
         uses: actions/deploy-pages@v4
         with:
           artifact_name: github-pages-${{ github.run_attempt }}
 
-      - name: Download Pages verification manifest
-        uses: actions/download-artifact@v4
+      - name: Wait before retrying GitHub Pages deploy
+        if: steps.deployment.outcome == 'failure'
+        run: sleep 15
+
+      - name: Retry deploy to GitHub Pages
+        id: deployment_retry
+        if: steps.deployment.outcome == 'failure'
+        uses: actions/deploy-pages@v4
         with:
-          name: pages-manifest-${{ github.run_attempt }}
-          path: pages-manifest
+          artifact_name: github-pages-${{ github.run_attempt }}
 
       - name: Verify live GitHub Pages deployment
         env:
-          PAGE_URL: ${{ steps.deployment.outputs.page_url }}
-          EXPECTED_VERSION: ${{ needs.build.outputs.workspace_version }}
+          PAGE_URL: ${{ steps.deployment.outputs.page_url || steps.deployment_retry.outputs.page_url }}
+          EXPECTED_VERSION: ${{ steps.web_bundle.outputs.workspace-version }}
           GITHUB_REPOSITORY: ${{ github.repository }}
         run: |
           set -euo pipefail
@@ -119,7 +127,7 @@ jobs:
           fallback_url = f'https://{owner}.github.io/{name}/'
           base = (os.environ.get('PAGE_URL') or fallback_url).rstrip('/')
           expected_version = os.environ['EXPECTED_VERSION']
-          local_manifest = json.loads(Path('pages-manifest/euv-release.json').read_text(encoding='utf-8'))
+          local_manifest = json.loads(Path('euv-agent/dist/web/euv-release.json').read_text(encoding='utf-8'))
           assert local_manifest['version'] == expected_version, (
               f"Local manifest version mismatch: {local_manifest['version']} != {expected_version}"
           )

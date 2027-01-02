@@ -57,7 +57,6 @@ use std::str::Split;
 #[cfg(not(target_arch = "wasm32"))]
 use std::{
     any::Any,
-    collections::HashSet,
     env,
     ffi::OsString,
     fs::{DirEntry, File},
@@ -75,7 +74,7 @@ use std::{
     borrow::Cow,
     cell::{Cell, Ref, RefCell, RefMut},
     cmp,
-    collections::{BTreeMap, BTreeSet, HashMap, hash_map::DefaultHasher},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet, hash_map::DefaultHasher},
     f32::consts::{PI, TAU},
     ffi::OsStr,
     fmt::{self, Debug},

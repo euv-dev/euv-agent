@@ -5453,6 +5453,158 @@ pub(crate) fn mount_workspace_header(
     (header_wrap, overflow_popover)
 }
 
+/// Mounts one keep-alive center-stage plugin view wrapped in a full-height flex slot container.
+///
+/// # Arguments
+///
+/// - `&str` - Active plugin view identifier to mount.
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `ThemeTokens` - Active live design tokens.
+/// - `bool` - Whether compact viewport layout is active.
+/// - `f32` - Active logical viewport height in pixels.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted keep-alive plugin slot column handle.
+#[must_use]
+fn mount_center_stage_plugin_slot(
+    active_vid: &str,
+    state: &AgentClientState,
+    cur_tok: ThemeTokens,
+    is_compact: bool,
+    vp_height: f32,
+) -> NodeId {
+    let child: NodeId = view! {
+        PluginView {
+            view_id: active_vid
+            state: state.clone()
+            tokens: cur_tok
+            is_compact: is_compact
+            vp_height: vp_height
+        }
+    };
+    let slot_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Height::Size(Length::Percent(100.0))
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Height::Min(Length::Number(0.0))
+        Flex::Direction(FlexDirection::Column)
+        Layout::Overflow(Overflow::Hidden)
+    };
+    view! {
+        column {
+            style: slot_style
+            { child }
+        }
+    }
+}
+
+/// Mounts one keep-alive mobile workspace pane (history drawer, chat stage, or wrapped plugin view) with reactive header top-padding.
+///
+/// # Arguments
+///
+/// - `MobileWorkspacePane` - Target mobile pane variant.
+/// - `&str` - Active plugin view identifier for chat/tools panes.
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `ThemeTokens` - Active live design tokens.
+/// - `(WorkspaceViewportMode, f32, PlatformKind)` - Layout tuple `(vp_mode, vp_h, host_platform)`.
+/// - `(Signal<Size>, Signal<SafeAreaInsets>, Signal<bool>)` - Reactive `(viewport, safe_area, keyboard_visible)` signals.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted keep-alive mobile pane root node handle.
+#[must_use]
+fn mount_mobile_workspace_pane_view(
+    pane: MobileWorkspacePane,
+    cur_vid: &str,
+    state: &AgentClientState,
+    cur_tok: ThemeTokens,
+    layout: (WorkspaceViewportMode, f32, PlatformKind),
+    signals: (Signal<Size>, Signal<SafeAreaInsets>, Signal<bool>),
+) -> NodeId {
+    let (vp_mode, vp_h, host_platform): (WorkspaceViewportMode, f32, PlatformKind) = layout;
+    let (vp_sig, safe_area_sig, kb_vis_sig): (Signal<Size>, Signal<SafeAreaInsets>, Signal<bool>) =
+        signals;
+    let cur_vp: Size = vp_sig.get_untracked();
+    let cur_safe: SafeAreaInsets = safe_area_sig.get_untracked();
+    let (init_mob_hdr_h, _, _, _): (f32, Edges, f32, f32) =
+        compute_workspace_header_geometry_for_platform(
+            cur_vp,
+            cur_safe,
+            vp_mode,
+            false,
+            host_platform,
+        );
+    match pane {
+        MobileWorkspacePane::History => {
+            let hist_wrap_style: Style = style! {
+                Width::Size(Length::Percent(100.0))
+                Height::Size(Length::Percent(100.0))
+                Flex::Grow(FlexFactor::One)
+                Flex::Shrink(FlexFactor::One)
+                Height::Min(Length::Number(0.0))
+                Space::Padding(Edges::new(init_mob_hdr_h, 0.0, 0.0, 0.0))
+                Flex::Direction(FlexDirection::Column)
+                Layout::Overflow(Overflow::Hidden)
+            };
+            let inner: NodeId = view! {
+                HistoryPane {
+                    state: state.clone()
+                    tokens: cur_tok
+                }
+            };
+            let hist_wrap: NodeId = view! {
+                column {
+                    style: hist_wrap_style
+                    { inner }
+                }
+            };
+            attach_reactive_mobile_top_padding(hist_wrap, state, vp_sig, safe_area_sig, kb_vis_sig);
+            hist_wrap
+        }
+        MobileWorkspacePane::Chat | MobileWorkspacePane::Tools => {
+            let inner: NodeId = view! {
+                PluginView {
+                    view_id: cur_vid
+                    state: state.clone()
+                    tokens: cur_tok
+                    is_compact: true
+                    vp_height: vp_h
+                }
+            };
+            if cur_vid == VIEW_ID_CORE_CHAT {
+                inner
+            } else {
+                let non_chat_style: Style = style! {
+                    Width::Size(Length::Percent(100.0))
+                    Height::Size(Length::Percent(100.0))
+                    Flex::Grow(FlexFactor::One)
+                    Flex::Shrink(FlexFactor::One)
+                    Height::Min(Length::Number(0.0))
+                    Space::Padding(Edges::new(init_mob_hdr_h, 0.0, 0.0, 0.0))
+                    Flex::Direction(FlexDirection::Column)
+                    Layout::Overflow(Overflow::Hidden)
+                };
+                let non_chat_wrap: NodeId = view! {
+                    column {
+                        style: non_chat_style
+                        { inner }
+                    }
+                };
+                attach_reactive_mobile_top_padding(
+                    non_chat_wrap,
+                    state,
+                    vp_sig,
+                    safe_area_sig,
+                    kb_vis_sig,
+                );
+                non_chat_wrap
+            }
+        }
+    }
+}
+
 /// Mounts the unified Center Stage combining Chat, Code Viewer/Editor, Terminal/YOLO, Swarm, and Progressive Rules inside one page.
 ///
 /// # Arguments
@@ -5481,32 +5633,133 @@ pub(crate) fn mount_center_stage(
     let ctx: Context = Context::current();
     let ctx_center: Context = ctx.clone();
     let stage_scene: SceneHandle = ctx.get_scene().clone();
+    let body_host_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Height::Min(Length::Number(0.0))
+        Flex::Direction(FlexDirection::Column)
+        Layout::Overflow(Overflow::Hidden)
+    };
+    let body_host: NodeId = view! {
+        column {
+            style: body_host_style
+        }
+    };
+    let mounted_views: Rc<RefCell<HashMap<String, NodeId>>> = Rc::new(RefCell::new(HashMap::new()));
     let prev_vid: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
-    let build_center_body = move || -> Vec<NodeId> {
-        let active_vid: String = active_vid_sig.get();
-        let live_tok: ThemeTokens = if active_vid == VIEW_ID_CORE_CHAT {
-            UiThemeState::live_tokens_untracked(init_tok)
-        } else {
-            stage_locale_sig.track();
-            UiThemeState::use_live_tokens(init_tok)
-        };
-        let child: NodeId = view! {
-            PluginView {
-                view_id: active_vid.as_str()
-                state: st_body.clone()
-                tokens: live_tok
-                is_compact: is_compact
-                vp_height: vp_height
+    let last_locale: Rc<Cell<AppLocale>> = Rc::new(Cell::new(stage_locale_sig.get_untracked()));
+    let last_theme_key: Rc<Cell<ThemeKey>> = Rc::new(Cell::new(init_tok.key()));
+    let body_scene: SceneHandle = stage_scene.clone();
+    let (center_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        Effect::new(move || {
+            let active_vid: String = active_vid_sig.get();
+            let cur_loc: AppLocale = stage_locale_sig.get();
+            let cur_tok: ThemeTokens = UiThemeState::use_live_tokens(init_tok);
+            let locale_changed: bool = last_locale.replace(cur_loc) != cur_loc;
+            let theme_changed: bool = last_theme_key.replace(cur_tok.key()) != cur_tok.key();
+            if locale_changed || theme_changed {
+                let stale_ids: Vec<NodeId> = mounted_views
+                    .try_borrow_mut()
+                    .map(|mut map: RefMut<'_, HashMap<String, NodeId>>| {
+                        if locale_changed {
+                            let removed: Vec<NodeId> = map.values().copied().collect();
+                            map.clear();
+                            removed
+                        } else {
+                            let mut removed: Vec<NodeId> = Vec::new();
+                            map.retain(|vid: &String, nid: &mut NodeId| {
+                                if vid.as_str() == VIEW_ID_CORE_CHAT {
+                                    true
+                                } else {
+                                    removed.push(*nid);
+                                    false
+                                }
+                            });
+                            removed
+                        }
+                    })
+                    .unwrap_or_default();
+                for old_nid in stale_ids.iter().copied() {
+                    body_scene.remove_and_dispose_child(body_host, old_nid);
+                }
             }
-        };
-        let prev_opt: Option<String> = prev_vid
-            .try_borrow_mut()
-            .ok()
-            .and_then(|mut slot: RefMut<'_, Option<String>>| slot.replace(active_vid.clone()));
-        let view_switched: bool = prev_opt
-            .as_deref()
-            .is_some_and(|old_vid: &str| old_vid != active_vid.as_str());
-        if view_switched {
+            let cached_nid: Option<NodeId> = mounted_views
+                .try_borrow()
+                .ok()
+                .and_then(|map: Ref<'_, HashMap<String, NodeId>>| map.get(&active_vid).copied())
+                .filter(|nid: &NodeId| {
+                    body_scene.with_read(|tree: &SceneTree| tree.get_node(*nid).is_some(), false)
+                });
+            let mut mounted_new: bool = false;
+            let active_wrapper: NodeId = if let Some(existing) = cached_nid {
+                existing
+            } else {
+                mounted_new = true;
+                let (view_scope, wrapper): (Scope, NodeId) = ReactiveRuntime::untracked(|| {
+                    Scope::run(|_: Scope| {
+                        Context::with(ctx_center.clone(), || {
+                            mount_center_stage_plugin_slot(
+                                active_vid.as_str(),
+                                &st_body,
+                                cur_tok,
+                                is_compact,
+                                vp_height,
+                            )
+                        })
+                    })
+                });
+                body_scene.with_write(
+                    |tree: &mut SceneTree| {
+                        tree.attach_scope(wrapper, view_scope);
+                        tree.append_child(body_host, wrapper);
+                        let dirty_sub: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                        tree.mark_dirty(body_host, dirty_sub | DIRTY_PAINT);
+                    },
+                    (),
+                );
+                if active_vid.as_str() != VIEW_ID_CORE_CHAT {
+                    let evicted_ids: Vec<NodeId> = mounted_views
+                        .try_borrow_mut()
+                        .map(|mut map: RefMut<'_, HashMap<String, NodeId>>| {
+                            let mut removed: Vec<NodeId> = Vec::new();
+                            map.retain(|vid: &String, nid: &mut NodeId| {
+                                if vid.as_str() == VIEW_ID_CORE_CHAT
+                                    || vid.as_str() == active_vid.as_str()
+                                {
+                                    true
+                                } else {
+                                    removed.push(*nid);
+                                    false
+                                }
+                            });
+                            removed
+                        })
+                        .unwrap_or_default();
+                    for old_nid in evicted_ids.iter().copied() {
+                        body_scene.remove_and_dispose_child(body_host, old_nid);
+                    }
+                }
+                if let Ok(mut map) = mounted_views.try_borrow_mut() {
+                    let _: Option<NodeId> = map.insert(active_vid.clone(), wrapper);
+                }
+                wrapper
+            };
+            let prev_opt: Option<String> = prev_vid
+                .try_borrow_mut()
+                .ok()
+                .and_then(|mut slot: RefMut<'_, Option<String>>| slot.replace(active_vid.clone()));
+            let view_switched: bool = prev_opt
+                .as_deref()
+                .is_some_and(|old_vid: &str| old_vid != active_vid.as_str());
+            let all_slots: Vec<(String, NodeId)> = mounted_views
+                .try_borrow()
+                .map(|map: Ref<'_, HashMap<String, NodeId>>| {
+                    map.iter()
+                        .map(|(k, v): (&String, &NodeId)| (k.clone(), *v))
+                        .collect()
+                })
+                .unwrap_or_default();
             let reduced: bool = is_app_reduced_motion(&st_body);
             let is_mobile_platform: bool = st_body.active_device_platform().is_mobile();
             let slide_dir: f32 = if prev_opt.as_deref() == Some(VIEW_ID_CORE_CHAT) {
@@ -5517,19 +5770,53 @@ pub(crate) fn mount_center_stage(
                 1.0
             };
             let vp_w: f32 = ctx_center.get_viewport_size().get_untracked().get_width();
-            stage_scene.with_write(
+            body_scene.with_write(
                 |tree: &mut SceneTree| {
-                    if is_mobile_platform {
-                        animate_mobile_page_slide_enter(tree, child, slide_dir, vp_w, reduced);
-                    } else {
-                        animate_center_view_enter(tree, child, reduced);
+                    let mut display_changed: bool = mounted_new;
+                    for (vid, nid) in all_slots.iter() {
+                        if let Some(node) = tree.get_node_mut(*nid) {
+                            let want: Display = if vid.as_str() == active_vid.as_str() {
+                                Display::Flex
+                            } else {
+                                Display::None
+                            };
+                            if node.get_style().get_layout().get_display() != want {
+                                let _: &mut LayoutStyle =
+                                    node.get_mut_style().get_mut_layout().set_display(want);
+                                let dirty_sub: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                                tree.mark_dirty(*nid, dirty_sub | DIRTY_PAINT);
+                                display_changed = true;
+                            }
+                        }
+                    }
+                    if display_changed {
+                        let dirty_sub: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                        tree.mark_dirty(body_host, dirty_sub | DIRTY_PAINT);
+                    }
+                    if view_switched {
+                        if is_mobile_platform {
+                            animate_mobile_page_slide_enter(
+                                tree,
+                                active_wrapper,
+                                slide_dir,
+                                vp_w,
+                                reduced,
+                            );
+                        } else {
+                            animate_center_view_enter(tree, active_wrapper, reduced);
+                        }
                     }
                 },
                 (),
             );
-        }
-        vec![child]
-    };
+        })
+    });
+    stage_scene.with_write(
+        |tree: &mut SceneTree| {
+            tree.attach_scope(body_host, center_scope);
+        },
+        (),
+    );
     let export_notice_sig: Signal<String> = state.get_export_notice();
     let export_notice_target_sig: Signal<String> = state.get_export_notice_target();
     let st_export_notice: AgentClientState = state.clone();
@@ -5659,20 +5946,6 @@ pub(crate) fn mount_center_stage(
             bind_children: build_export_notice
         }
     };
-    let body_host_style: Style = style! {
-        Width::Size(Length::Percent(100.0))
-        Flex::Grow(FlexFactor::One)
-        Flex::Shrink(FlexFactor::One)
-        Height::Min(Length::Number(0.0))
-        Flex::Direction(FlexDirection::Column)
-        Layout::Overflow(Overflow::Hidden)
-    };
-    let body_host: NodeId = view! {
-        column {
-            style: body_host_style
-            bind_children: build_center_body
-        }
-    };
     let safe_stage_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
     let vp_stage_sig: Signal<Size> = ctx.get_viewport_size();
     let stage_chrome_sig: Signal<bool> = state.get_chrome_hidden();
@@ -5778,74 +6051,6 @@ pub(crate) fn mount_center_stage(
     stage_node
 }
 
-/// Returns `true` when any node in `roots` contains a currently visible fullscreen `NodeKind::Portal` (`z_index >= Z_INDEX_FULLSCREEN`).
-///
-/// # Arguments
-///
-/// - `&SceneTree` - Active retained scene tree.
-/// - `&[NodeId]` - Candidate ancestor subtree root handles.
-///
-/// # Returns
-///
-/// - `bool` - `true` when at least one active visible fullscreen portal is nested beneath `roots`.
-#[must_use]
-fn shell_subtrees_have_visible_fullscreen_portal(tree: &SceneTree, roots: &[NodeId]) -> bool {
-    if roots.is_empty() {
-        return false;
-    }
-    for &portal_id in tree.portal_nodes().iter() {
-        let Some(pnode) = tree.get_node(portal_id) else {
-            continue;
-        };
-        let pstyle: &Style = pnode.style_ref();
-        if pstyle.get_layout().get_display() == Display::None
-            || pstyle.get_paint().get_opacity() <= 0.0
-            || pstyle.get_layout().get_z_index() < Z_INDEX_FULLSCREEN
-            || !tree.has_children(portal_id)
-        {
-            continue;
-        }
-        let mut cursor: Option<NodeId> = Some(portal_id);
-        while let Some(cur_id) = cursor {
-            if roots.contains(&cur_id) {
-                return true;
-            }
-            cursor = tree.get_node(cur_id).and_then(SceneNode::parent_id);
-        }
-    }
-    false
-}
-
-/// Reparents any outgoing child of `host` that currently owns an active visible fullscreen portal into `parking_host` so rebuilding the export preview never closes fullscreen.
-///
-/// # Arguments
-///
-/// - `&SceneHandle` - Active scene handle.
-/// - `NodeId` - Source container whose children are about to be replaced.
-/// - `NodeId` - Always-visible zero-size parking container retaining live fullscreen owners until dismissed.
-/// - `&[NodeId]` - Replacement children that will remain mounted under `host`.
-fn park_shell_fullscreen_subtrees_from_host(
-    scene: &SceneHandle,
-    host: NodeId,
-    parking_host: NodeId,
-    keep_children: &[NodeId],
-) {
-    scene.with_write(
-        |tree: &mut SceneTree| {
-            let outgoing: Vec<NodeId> = tree
-                .children_iter(host)
-                .filter(|cid: &NodeId| !keep_children.contains(cid))
-                .collect();
-            for child_id in outgoing.into_iter() {
-                if shell_subtrees_have_visible_fullscreen_portal(tree, &[child_id]) {
-                    tree.append_child(parking_host, child_id);
-                }
-            }
-        },
-        (),
-    );
-}
-
 /// Mounts the responsive Export Conversation modal body with format selector (Markdown / JSON), live privacy redaction summary, scrollable redacted preview, Copy, Save to File, and Share actions.
 ///
 /// # Arguments
@@ -5882,12 +6087,16 @@ fn mount_export_modal_body(state: &AgentClientState, tokens: ThemeTokens) -> Nod
     };
     let msgs_sig: Signal<Vec<ChatMessageData>> = state.get_chat_messages();
     let active_tid_sig: Signal<String> = state.get_active_thread_id();
+    let export_open_sig: Signal<bool> = state.get_export_modal_open();
     let st_preview: AgentClientState = state.clone();
     let build_export_content = move || -> Vec<NodeId> {
+        if !export_open_sig.get() {
+            return Vec::new();
+        }
         let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let lp: ThemePalette = live_tok.get_palette();
         let lg: ThemeGeometry = live_tok.get_geometry();
-        let _msgs_len: usize = msgs_sig.get().len();
+        let _msgs_len: usize = msgs_sig.with_ref(Vec::len);
         let _tid: String = active_tid_sig.get();
         let cur_loc: AppLocale = st_preview.active_locale_untracked();
         let format: ExportFormat = if fmt_idx.get() == 1 {
@@ -6107,19 +6316,19 @@ fn mount_export_modal_body(state: &AgentClientState, tokens: ThemeTokens) -> Nod
     let (export_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         let _: Effect = Effect::new(move || {
             if !fs_active_sig.get() {
-                sc_park_cleanup.replace_children_safe(fs_parking_host, Vec::new());
+                sc_park_cleanup.replace_children_safe(fs_parking_host, &[]);
             }
         });
         Effect::new(move || {
             let next_children: Vec<NodeId> =
                 Context::with(ctx_export.clone(), &build_export_content);
-            park_shell_fullscreen_subtrees_from_host(
+            park_fullscreen_subtrees_from_host(
                 &sc_export,
                 content_host,
                 fs_parking_host,
                 &next_children,
             );
-            sc_export.replace_children_safe(content_host, next_children);
+            sc_export.replace_children_safe(content_host, &next_children);
         })
     });
     Context::current().get_scene().with_write(
@@ -6488,9 +6697,10 @@ fn dispatch_unified_system_back(
                             0.0,
                             ThemeTokens::motion_duration(MOTION_STANDARD_SECS),
                             true,
-                        )
-                        .with_delay(APP_DOUBLE_BACK_TOAST_HOLD_SECS);
-                        let _: &mut NodeTransition = item_val.set_easing(MOTION_EASE_EXIT);
+                        );
+                        let _: &mut NodeTransition = item_val
+                            .set_delay(APP_DOUBLE_BACK_TOAST_HOLD_SECS)
+                            .set_easing(MOTION_EASE_EXIT);
                         item_val
                     });
                 }
@@ -7429,7 +7639,7 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
                     Effect::new(move || {
                         let exp_on: bool = explorer_enabled_sig.get();
                         let show_left: bool = left_open_sig.get();
-                        let has_preview: bool = preview_sig.get().is_some();
+                        let has_preview: bool = preview_sig.with_ref(Option::is_some);
                         let show_code: bool = code_open_sig.get() && (exp_on || has_preview);
                         let vp_now: Size = vp_sig.get();
                         let safe_now: SafeAreaInsets = safe_area_sig.get();
@@ -7555,7 +7765,7 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
                 );
                 let (tab_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
                     Effect::new(move || {
-                        let has_preview: bool = preview_sig.get().is_some();
+                        let has_preview: bool = preview_sig.with_ref(Option::is_some);
                         let show_code: bool =
                             code_open_sig.get() && (explorer_enabled_sig.get() || has_preview);
                         let vp_now: Size = vp_sig.get();
@@ -7596,152 +7806,10 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
                 let vp_h: f32 = vp.get_height();
                 let st_m: AgentClientState = st_shell.clone();
                 let active_vid_m: Signal<String> = st_shell.get_active_plugin_view_id();
+                let mob_loc_sig: Signal<AppLocale> = st_shell.get_active_locale();
                 let mob_host_platform: PlatformKind = Context::current().get_platform();
-                let mob_scene: SceneHandle = Context::current().get_scene().clone();
-                let prev_mob_key: Rc<RefCell<Option<(MobileWorkspacePane, String)>>> =
-                    Rc::new(RefCell::new(None));
-                let build_mobile_body = move || -> Vec<NodeId> {
-                    let pane: MobileWorkspacePane = mobile_pane_sig.get();
-                    let cur_vp: Size = vp_sig.get_untracked();
-                    let cur_safe: SafeAreaInsets = safe_area_sig.get_untracked();
-                    let (init_mob_hdr_h, _, _, _): (f32, Edges, f32, f32) =
-                        compute_workspace_header_geometry_for_platform(
-                            cur_vp,
-                            cur_safe,
-                            vp_mode,
-                            false,
-                            mob_host_platform,
-                        );
-                    let (cur_vid, child): (String, NodeId) = match pane {
-                        MobileWorkspacePane::History => {
-                            let cur_tok: ThemeTokens =
-                                UiThemeState::live_tokens_untracked(live_tok);
-                            let hist_wrap_style: Style = style! {
-                                Width::Size(Length::Percent(100.0))
-                                Height::Size(Length::Percent(100.0))
-                                Flex::Grow(FlexFactor::One)
-                                Flex::Shrink(FlexFactor::One)
-                                Height::Min(Length::Number(0.0))
-                                Space::Padding(Edges::new(init_mob_hdr_h, 0.0, 0.0, 0.0))
-                                Flex::Direction(FlexDirection::Column)
-                                Layout::Overflow(Overflow::Hidden)
-                            };
-                            let inner: NodeId = view! {
-                                HistoryPane {
-                                    state: st_m.clone()
-                                    tokens: cur_tok
-                                }
-                            };
-                            let hist_wrap: NodeId = view! {
-                                column {
-                                    style: hist_wrap_style
-                                    { inner }
-                                }
-                            };
-                            attach_reactive_mobile_top_padding(
-                                hist_wrap,
-                                &st_m,
-                                vp_sig,
-                                safe_area_sig,
-                                kb_vis_sig,
-                            );
-                            (String::new(), hist_wrap)
-                        }
-                        MobileWorkspacePane::Chat | MobileWorkspacePane::Tools => {
-                            let vid: String = active_vid_m.get();
-                            if vid.as_str() != VIEW_ID_CORE_CHAT {
-                                st_m.get_active_locale().track();
-                            }
-                            let cur_tok: ThemeTokens = if vid == VIEW_ID_BUILTIN_TERMINAL {
-                                UiThemeState::use_live_tokens(live_tok)
-                            } else {
-                                UiThemeState::live_tokens_untracked(live_tok)
-                            };
-                            let inner: NodeId = view! {
-                                PluginView {
-                                    view_id: vid.as_str()
-                                    state: st_m.clone()
-                                    tokens: cur_tok
-                                    is_compact: true
-                                    vp_height: vp_h
-                                }
-                            };
-                            let wrapped: NodeId = if vid.as_str() == VIEW_ID_CORE_CHAT {
-                                inner
-                            } else {
-                                let non_chat_style: Style = style! {
-                                    Width::Size(Length::Percent(100.0))
-                                    Height::Size(Length::Percent(100.0))
-                                    Flex::Grow(FlexFactor::One)
-                                    Flex::Shrink(FlexFactor::One)
-                                    Height::Min(Length::Number(0.0))
-                                    Space::Padding(Edges::new(init_mob_hdr_h, 0.0, 0.0, 0.0))
-                                    Flex::Direction(FlexDirection::Column)
-                                    Layout::Overflow(Overflow::Hidden)
-                                };
-                                let non_chat_wrap: NodeId = view! {
-                                    column {
-                                        style: non_chat_style
-                                        { inner }
-                                    }
-                                };
-                                attach_reactive_mobile_top_padding(
-                                    non_chat_wrap,
-                                    &st_m,
-                                    vp_sig,
-                                    safe_area_sig,
-                                    kb_vis_sig,
-                                );
-                                non_chat_wrap
-                            };
-                            (vid, wrapped)
-                        }
-                    };
-                    let cur_key: (MobileWorkspacePane, String) = (pane, cur_vid);
-                    let prev_opt: Option<(MobileWorkspacePane, String)> =
-                        prev_mob_key.try_borrow_mut().ok().and_then(
-                            |mut slot: RefMut<'_, Option<(MobileWorkspacePane, String)>>| {
-                                slot.replace(cur_key.clone())
-                            },
-                        );
-                    if let Some(prev_key) = prev_opt
-                        && prev_key != cur_key
-                    {
-                        let rank: fn(&(MobileWorkspacePane, String)) -> u8 =
-                            |(p, v): &(MobileWorkspacePane, String)| -> u8 {
-                                match p {
-                                    MobileWorkspacePane::History => 0,
-                                    MobileWorkspacePane::Chat
-                                        if v.as_str() == VIEW_ID_CORE_CHAT =>
-                                    {
-                                        1
-                                    }
-                                    _ => 2,
-                                }
-                            };
-                        let slide_dir: f32 = if rank(&cur_key) < rank(&prev_key) {
-                            -1.0
-                        } else {
-                            1.0
-                        };
-                        let reduced: bool = is_app_reduced_motion(&st_m);
-                        let is_mobile_platform: bool = st_m.active_device_platform().is_mobile();
-                        let vp_w: f32 = vp_sig.get_untracked().get_width();
-                        mob_scene.with_write(
-                            |tree: &mut SceneTree| {
-                                if is_mobile_platform {
-                                    animate_mobile_page_slide_enter(
-                                        tree, child, slide_dir, vp_w, reduced,
-                                    );
-                                } else {
-                                    animate_center_view_enter(tree, child, reduced);
-                                }
-                            },
-                            (),
-                        );
-                    }
-                    vec![child]
-                };
+                let ctx_mob: Context = Context::current();
+                let mob_scene: SceneHandle = ctx_mob.get_scene().clone();
                 let mobile_body_style: Style = style! {
                     Width::Size(Length::Percent(100.0))
                     Flex::Grow(FlexFactor::One)
@@ -7754,9 +7822,246 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
                 let mobile_body: NodeId = view! {
                     column {
                         style: mobile_body_style
-                        bind_children: build_mobile_body
                     }
                 };
+                let mounted_mob_views: Rc<RefCell<HashMap<(MobileWorkspacePane, String), NodeId>>> =
+                    Rc::new(RefCell::new(HashMap::new()));
+                let prev_mob_key: Rc<RefCell<Option<(MobileWorkspacePane, String)>>> =
+                    Rc::new(RefCell::new(None));
+                let last_mob_loc: Rc<Cell<AppLocale>> =
+                    Rc::new(Cell::new(mob_loc_sig.get_untracked()));
+                let last_mob_theme: Rc<Cell<ThemeKey>> = Rc::new(Cell::new(live_tok.key()));
+                let mob_scene_eff: SceneHandle = mob_scene.clone();
+                let (mob_body_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+                    Effect::new(move || {
+                        let pane: MobileWorkspacePane = mobile_pane_sig.get();
+                        let cur_loc: AppLocale = mob_loc_sig.get();
+                        let cur_tok: ThemeTokens = UiThemeState::use_live_tokens(live_tok);
+                        let loc_changed: bool = last_mob_loc.replace(cur_loc) != cur_loc;
+                        let theme_changed: bool =
+                            last_mob_theme.replace(cur_tok.key()) != cur_tok.key();
+                        if loc_changed || theme_changed {
+                            let stale_ids: Vec<NodeId> = mounted_mob_views
+                                .try_borrow_mut()
+                                .map(
+                                    |mut map: RefMut<
+                                        '_,
+                                        HashMap<(MobileWorkspacePane, String), NodeId>,
+                                    >| {
+                                        if loc_changed {
+                                            let removed: Vec<NodeId> =
+                                                map.values().copied().collect();
+                                            map.clear();
+                                            removed
+                                        } else {
+                                            let mut removed: Vec<NodeId> = Vec::new();
+                                            map.retain(
+                                                |k: &(MobileWorkspacePane, String),
+                                                 nid: &mut NodeId| {
+                                                    if k.1.as_str() == VIEW_ID_CORE_CHAT {
+                                                        true
+                                                    } else {
+                                                        removed.push(*nid);
+                                                        false
+                                                    }
+                                                },
+                                            );
+                                            removed
+                                        }
+                                    },
+                                )
+                                .unwrap_or_default();
+                            for old_nid in stale_ids.iter().copied() {
+                                mob_scene_eff.remove_and_dispose_child(mobile_body, old_nid);
+                            }
+                        }
+                        let cur_vid: String = match pane {
+                            MobileWorkspacePane::History => String::new(),
+                            MobileWorkspacePane::Chat | MobileWorkspacePane::Tools => {
+                                active_vid_m.get()
+                            }
+                        };
+                        let cur_key: (MobileWorkspacePane, String) = (pane, cur_vid.clone());
+                        let cached_nid: Option<NodeId> = mounted_mob_views
+                            .try_borrow()
+                            .ok()
+                            .and_then(
+                                |map: Ref<'_, HashMap<(MobileWorkspacePane, String), NodeId>>| {
+                                    map.get(&cur_key).copied()
+                                },
+                            )
+                            .filter(|nid: &NodeId| {
+                                mob_scene_eff.with_read(
+                                    |tree: &SceneTree| tree.get_node(*nid).is_some(),
+                                    false,
+                                )
+                            });
+                        let mut mob_mounted_new: bool = false;
+                        let active_child: NodeId = if let Some(existing) = cached_nid {
+                            existing
+                        } else {
+                            mob_mounted_new = true;
+                            let (mob_view_scope, mounted_child): (Scope, NodeId) =
+                                ReactiveRuntime::untracked(|| {
+                                    Scope::run(|_: Scope| {
+                                        Context::with(ctx_mob.clone(), || {
+                                            mount_mobile_workspace_pane_view(
+                                                pane,
+                                                cur_vid.as_str(),
+                                                &st_m,
+                                                cur_tok,
+                                                (vp_mode, vp_h, mob_host_platform),
+                                                (vp_sig, safe_area_sig, kb_vis_sig),
+                                            )
+                                        })
+                                    })
+                                });
+                            mob_scene_eff.with_write(
+                                |tree: &mut SceneTree| {
+                                    tree.attach_scope(mounted_child, mob_view_scope);
+                                    tree.append_child(mobile_body, mounted_child);
+                                    let dirty_sub: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                                    tree.mark_dirty(mobile_body, dirty_sub | DIRTY_PAINT);
+                                },
+                                (),
+                            );
+                            if !(cur_key.0 == MobileWorkspacePane::Chat
+                                && cur_key.1.as_str() == VIEW_ID_CORE_CHAT)
+                            {
+                                let evicted_ids: Vec<NodeId> = mounted_mob_views
+                                    .try_borrow_mut()
+                                    .map(
+                                        |mut map: RefMut<
+                                            '_,
+                                            HashMap<(MobileWorkspacePane, String), NodeId>,
+                                        >| {
+                                            let mut removed: Vec<NodeId> = Vec::new();
+                                            map.retain(
+                                                |k: &(MobileWorkspacePane, String),
+                                                 nid: &mut NodeId| {
+                                                    let keep_chat: bool = k.0
+                                                        == MobileWorkspacePane::Chat
+                                                        && k.1.as_str() == VIEW_ID_CORE_CHAT;
+                                                    if keep_chat || *k == cur_key {
+                                                        true
+                                                    } else {
+                                                        removed.push(*nid);
+                                                        false
+                                                    }
+                                                },
+                                            );
+                                            removed
+                                        },
+                                    )
+                                    .unwrap_or_default();
+                                for old_nid in evicted_ids.iter().copied() {
+                                    mob_scene_eff.remove_and_dispose_child(mobile_body, old_nid);
+                                }
+                            }
+                            if let Ok(mut map) = mounted_mob_views.try_borrow_mut() {
+                                let _: Option<NodeId> = map.insert(cur_key.clone(), mounted_child);
+                            }
+                            mounted_child
+                        };
+                        let prev_opt: Option<(MobileWorkspacePane, String)> =
+                            prev_mob_key.try_borrow_mut().ok().and_then(
+                                |mut slot: RefMut<'_, Option<(MobileWorkspacePane, String)>>| {
+                                    slot.replace(cur_key.clone())
+                                },
+                            );
+                        let all_mob_slots: Vec<((MobileWorkspacePane, String), NodeId)> =
+                            mounted_mob_views
+                                .try_borrow()
+                                .map(
+                                    |map: Ref<
+                                        '_,
+                                        HashMap<(MobileWorkspacePane, String), NodeId>,
+                                    >| {
+                                        map.iter()
+                                            .map(
+                                                |(k, v): (
+                                                    &(MobileWorkspacePane, String),
+                                                    &NodeId,
+                                                )| {
+                                                    (k.clone(), *v)
+                                                },
+                                            )
+                                            .collect()
+                                    },
+                                )
+                                .unwrap_or_default();
+                        let switched_prev: Option<(MobileWorkspacePane, String)> =
+                            prev_opt.filter(|p: &(MobileWorkspacePane, String)| p != &cur_key);
+                        let reduced: bool = is_app_reduced_motion(&st_m);
+                        let is_mobile_platform: bool = st_m.active_device_platform().is_mobile();
+                        let vp_w: f32 = vp_sig.get_untracked().get_width();
+                        mob_scene_eff.with_write(
+                            |tree: &mut SceneTree| {
+                                let mut mob_disp_changed: bool = mob_mounted_new;
+                                for (k, nid) in all_mob_slots.iter() {
+                                    if let Some(node) = tree.get_node_mut(*nid) {
+                                        let want: Display = if k == &cur_key {
+                                            Display::Flex
+                                        } else {
+                                            Display::None
+                                        };
+                                        if node.get_style().get_layout().get_display() != want {
+                                            let _: &mut LayoutStyle = node
+                                                .get_mut_style()
+                                                .get_mut_layout()
+                                                .set_display(want);
+                                            let dirty_sub: u16 =
+                                                DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                                            tree.mark_dirty(*nid, dirty_sub | DIRTY_PAINT);
+                                            mob_disp_changed = true;
+                                        }
+                                    }
+                                }
+                                if mob_disp_changed {
+                                    let dirty_sub: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                                    tree.mark_dirty(mobile_body, dirty_sub | DIRTY_PAINT);
+                                }
+                                if let Some(prev_key) = switched_prev {
+                                    let rank: fn(&(MobileWorkspacePane, String)) -> u8 =
+                                        |(p, v): &(MobileWorkspacePane, String)| -> u8 {
+                                            match p {
+                                                MobileWorkspacePane::History => 0,
+                                                MobileWorkspacePane::Chat
+                                                    if v.as_str() == VIEW_ID_CORE_CHAT =>
+                                                {
+                                                    1
+                                                }
+                                                _ => 2,
+                                            }
+                                        };
+                                    let slide_dir: f32 = if rank(&cur_key) < rank(&prev_key) {
+                                        -1.0
+                                    } else {
+                                        1.0
+                                    };
+                                    if is_mobile_platform {
+                                        animate_mobile_page_slide_enter(
+                                            tree,
+                                            active_child,
+                                            slide_dir,
+                                            vp_w,
+                                            reduced,
+                                        );
+                                    } else {
+                                        animate_center_view_enter(tree, active_child, reduced);
+                                    }
+                                }
+                            },
+                            (),
+                        );
+                    })
+                });
+                mob_scene.with_write(
+                    |tree: &mut SceneTree| {
+                        tree.attach_scope(mobile_body, mob_body_scope);
+                    },
+                    (),
+                );
                 attach_stage_safe_insets(mobile_body, vp_sig, safe_area_sig);
                 let mut cur_ctx: Context = Context::current();
                 attach_edge_swipe_open_gestures(&mut cur_ctx, mobile_body, &st_shell, vp_sig);

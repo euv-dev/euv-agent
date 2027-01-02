@@ -217,6 +217,23 @@ pub enum VoiceAsyncEvent {
         /// Sorted discovered tool names or transport/protocol error diagnostic.
         outcome: Result<Vec<String>, String>,
     },
+    /// Background distributed signaling server `/health` probe completed.
+    SignalHealthChecked {
+        /// Normalized signaling server base URL that was probed.
+        server_url: String,
+        /// Decoded health response or HTTP/transport error diagnostic.
+        outcome: Result<SignalHealthResponse, String>,
+    },
+    /// Background remote `.agents` skill download and installation completed.
+    #[cfg(not(target_arch = "wasm32"))]
+    SkillInstallFinished {
+        /// Remote `SKILL.md` URL requested.
+        url: String,
+        /// Target managed `.agents` install scope.
+        scope: SkillInstallScope,
+        /// Installation outcome or error diagnostic.
+        outcome: Result<SkillFetchOutcome, String>,
+    },
 }
 
 /// Typed outcome returned by the unified single-scanner QR protocol dispatcher (`handle_scanned_qr_payload`).

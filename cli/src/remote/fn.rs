@@ -152,7 +152,7 @@ pub(crate) fn resolve_host_bind_and_token(
                 {
                     format!(
                         "{GENERATED_HOST_TOKEN_PREFIX}{}",
-                        QrCodeMatrix::current_epoch_secs()
+                        AgentRuntimeEngine::current_epoch_secs()
                     )
                 }
             } else {

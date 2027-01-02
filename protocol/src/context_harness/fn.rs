@@ -14,8 +14,33 @@ pub(crate) fn estimate_harness_tokens(text: &str) -> u64 {
     if text.is_empty() {
         return 0;
     }
-    let chars: usize = text.chars().count();
+    let chars: usize = if text.is_ascii() {
+        text.len()
+    } else {
+        text.chars().count()
+    };
     ((chars.saturating_add(HARNESS_CHARS_PER_TOKEN - 1)) / HARNESS_CHARS_PER_TOKEN).max(1) as u64
+}
+
+/// Estimates token footprint for a single borrowed [`LlmChatMessage`] without cloning.
+///
+/// # Arguments
+///
+/// - `&LlmChatMessage` - Single message to measure.
+///
+/// # Returns
+///
+/// - `u64` - Estimated token footprint across content, reasoning, and tool call JSON arguments.
+#[must_use]
+pub(crate) fn estimate_harness_message_tokens(msg: &LlmChatMessage) -> u64 {
+    let mut total: u64 = 4;
+    total = total.saturating_add(estimate_harness_tokens(msg.get_content()));
+    total = total.saturating_add(estimate_harness_tokens(msg.get_reasoning_content()));
+    for call in msg.get_tool_calls().iter() {
+        total = total.saturating_add(estimate_harness_tokens(call.get_name()));
+        total = total.saturating_add(estimate_harness_tokens(call.get_arguments_json()));
+    }
+    total
 }
 
 /// Estimates total token footprint across a slice of protocol [`LlmChatMessage`] turns.
@@ -31,13 +56,25 @@ pub(crate) fn estimate_harness_tokens(text: &str) -> u64 {
 pub(crate) fn estimate_harness_messages_tokens(messages: &[LlmChatMessage]) -> u64 {
     let mut total: u64 = 0;
     for msg in messages.iter() {
-        total = total.saturating_add(4);
-        total = total.saturating_add(estimate_harness_tokens(msg.get_content()));
-        total = total.saturating_add(estimate_harness_tokens(msg.get_reasoning_content()));
-        for call in msg.get_tool_calls().iter() {
-            total = total.saturating_add(estimate_harness_tokens(call.get_name()));
-            total = total.saturating_add(estimate_harness_tokens(call.get_arguments_json()));
-        }
+        total = total.saturating_add(estimate_harness_message_tokens(msg));
+    }
+    total
+}
+
+/// Estimates total token footprint directly across borrowed [`ProjectedSurfaceMessage`] entries without cloning [`LlmChatMessage`] payloads.
+///
+/// # Arguments
+///
+/// - `&[ProjectedSurfaceMessage]` - Projected surface messages to measure.
+///
+/// # Returns
+///
+/// - `u64` - Sum of estimated tokens across all projected messages.
+#[must_use]
+pub(crate) fn estimate_harness_surface_tokens(surface: &[ProjectedSurfaceMessage]) -> u64 {
+    let mut total: u64 = 0;
+    for item in surface.iter() {
+        total = total.saturating_add(estimate_harness_message_tokens(item.get_message()));
     }
     total
 }

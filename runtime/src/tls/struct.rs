@@ -1,3 +1,3 @@
-/// Zero-sized `ring`-backed cryptographic provider implementing rustls random and key loading traits.
-#[derive(Debug)]
-pub(crate) struct RingTlsProvider;
+/// Ring-backed random source and private-key loader for explicit rustls [`CryptoProvider`] assembly.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub(crate) struct RingCryptoProvider;

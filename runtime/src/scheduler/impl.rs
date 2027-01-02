@@ -15,21 +15,6 @@ impl ScheduleRunOutput {
     pub fn from_text(output_preview: String) -> Self {
         Self::new(output_preview, String::new())
     }
-
-    /// Creates a [`ScheduleRunOutput`] carrying both an output preview and a persisted checkpoint summary.
-    ///
-    /// # Arguments
-    ///
-    /// - `String` - Output preview text.
-    /// - `String` - Updated checkpoint summary for subsequent runs.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Constructed output payload with checkpoint.
-    #[must_use]
-    pub fn with_checkpoint(output_preview: String, checkpoint_summary: String) -> Self {
-        Self::new(output_preview, checkpoint_summary)
-    }
 }
 
 /// Progress reporting methods for [`ScheduleProgressSink`].

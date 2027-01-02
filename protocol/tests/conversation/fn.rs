@@ -85,4 +85,34 @@ fn conversation_thread_truncates_oversized_call_payloads_on_utf8_boundary() {
     );
     assert!(truncated.ends_with("..."));
     assert!(truncated.len() <= CONVERSATION_PERSISTED_CALL_TEXT_MAX_BYTES + 3);
+    let mut big_call: AgentCallRecord = AgentCallRecord::new(
+        "call-big-1".to_string(),
+        AgentCallCategory::ToolCall,
+        "builtin".to_string(),
+        "run_command".to_string(),
+        big_payload.clone(),
+        AgentCallStatus::Succeeded,
+    );
+    let _: &mut AgentCallRecord = big_call.set_output_text(big_payload);
+    let mut thread: ConversationThread = ConversationThread::new(
+        "thread-big".to_string(),
+        "Big Call".to_string(),
+        "2026-12-30 10:10".to_string(),
+        Vec::new(),
+        Vec::new(),
+    );
+    let _: &mut ConversationThread = thread.set_call_records(vec![big_call]);
+    let bundle: PersistedConversationBundle = PersistedConversationBundle::new(
+        CONVERSATION_BUNDLE_VERSION,
+        "thread-big".to_string(),
+        vec![thread],
+    );
+    let encoded: String = bundle.to_json_string().expect("encode oversized bundle");
+    let decoded: PersistedConversationBundle =
+        PersistedConversationBundle::from_json_str(&encoded, "2026-12-30 10:11")
+            .expect("decode oversized bundle");
+    assert_eq!(decoded.get_threads().len(), 1);
+    let saved_call: &AgentCallRecord = &decoded.get_threads()[0].get_call_records()[0];
+    assert!(saved_call.get_arguments_json().ends_with("..."));
+    assert!(saved_call.get_output_text().ends_with("..."));
 }

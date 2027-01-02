@@ -1,5 +1,73 @@
 use super::*;
 
+/// Borrowed fast-path delta payload for OpenAI Chat SSE token frames avoiding full `serde_json::Value` tree allocation.
+#[derive(Deserialize)]
+pub(crate) struct OpenAiChatDeltaFast<'a> {
+    #[serde(default, borrow)]
+    pub(crate) content: Option<Cow<'a, str>>,
+    #[serde(default, borrow)]
+    pub(crate) reasoning_content: Option<Cow<'a, str>>,
+    #[serde(default, borrow)]
+    pub(crate) reasoning: Option<Cow<'a, str>>,
+    #[serde(default)]
+    pub(crate) tool_calls: Option<Value>,
+}
+
+/// Borrowed fast-path choice entry for OpenAI Chat SSE token frames.
+#[derive(Deserialize)]
+pub(crate) struct OpenAiChatChoiceFast<'a> {
+    #[serde(default, borrow)]
+    pub(crate) delta: Option<OpenAiChatDeltaFast<'a>>,
+    #[serde(default)]
+    pub(crate) message: Option<Value>,
+    #[serde(default, borrow)]
+    pub(crate) finish_reason: Option<Cow<'a, str>>,
+}
+
+/// Borrowed fast-path OpenAI Chat SSE envelope falling back to `Value` only on `usage`, `message`, or `tool_calls`.
+#[derive(Deserialize)]
+pub(crate) struct OpenAiChatSseFast<'a> {
+    #[serde(default, borrow)]
+    pub(crate) choices: Option<Vec<OpenAiChatChoiceFast<'a>>>,
+    #[serde(default)]
+    pub(crate) usage: Option<Value>,
+}
+
+/// Borrowed fast-path OpenAI Responses SSE delta envelope for text and reasoning chunks.
+#[derive(Deserialize)]
+pub(crate) struct OpenAiResponsesSseFast<'a> {
+    #[serde(default, rename = "type", borrow)]
+    pub(crate) ev_type: Option<Cow<'a, str>>,
+    #[serde(default, borrow)]
+    pub(crate) delta: Option<Cow<'a, str>>,
+}
+
+/// Borrowed fast-path Anthropic `content_block_delta` inner payload.
+#[derive(Deserialize)]
+pub(crate) struct AnthropicDeltaFast<'a> {
+    #[serde(default, rename = "type", borrow)]
+    pub(crate) delta_type: Option<Cow<'a, str>>,
+    #[serde(default, borrow)]
+    pub(crate) text: Option<Cow<'a, str>>,
+    #[serde(default, borrow)]
+    pub(crate) thinking: Option<Cow<'a, str>>,
+    #[serde(default, borrow)]
+    pub(crate) partial_json: Option<Cow<'a, str>>,
+    #[serde(default, borrow)]
+    pub(crate) signature: Option<Cow<'a, str>>,
+}
+
+/// Borrowed fast-path Anthropic SSE event envelope for high-frequency `content_block_delta` chunks.
+#[derive(Deserialize)]
+pub(crate) struct AnthropicSseFast<'a> {
+    #[serde(default, rename = "type", borrow)]
+    pub(crate) ev_type: Option<Cow<'a, str>>,
+    #[serde(default)]
+    pub(crate) index: Option<u64>,
+    #[serde(default, borrow)]
+    pub(crate) delta: Option<AnthropicDeltaFast<'a>>,
+}
+
 /// Tracks repeated failing `(tool_name, canonical_args)` calls within an agent turn to break doom loops.
 #[derive(Clone, Data, Debug, Default, Eq, PartialEq)]
 pub struct ToolCallLoopGuard {

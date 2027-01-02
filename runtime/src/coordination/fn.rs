@@ -425,23 +425,125 @@ fn schema_tool_name(schema: &Value) -> &str {
         .unwrap_or("")
 }
 
-/// Estimates prompt tokens consumed by a slice of JSON tool schemas.
+/// Counts the exact UTF-8 character length of a JSON-encoded string literal (including outer quotes and escape expansions) without heap allocation.
 ///
 /// # Arguments
 ///
-/// - `&[Value]` - Tool schema definitions.
+/// - `&str` - Raw unescaped string value.
 ///
 /// # Returns
 ///
-/// - `u64` - Estimated token footprint of the serialized schemas.
+/// - `usize` - Character count of the JSON-encoded string literal.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+fn count_json_string_chars(s: &str) -> usize {
+    let mut chars: usize = 2;
+    for ch in s.chars() {
+        let code: u32 = ch as u32;
+        if ch == '"'
+            || ch == '\\'
+            || ch == '\n'
+            || ch == '\r'
+            || ch == '\t'
+            || code == 0x08
+            || code == 0x0C
+        {
+            chars = chars.saturating_add(2);
+        } else if code < 0x20 {
+            chars = chars.saturating_add(6);
+        } else {
+            chars = chars.saturating_add(1);
+        }
+    }
+    chars
+}
+
+/// Counts decimal digits of an unsigned 64-bit integer without heap allocation.
+///
+/// # Arguments
+///
+/// - `u64` - Unsigned integer value.
+///
+/// # Returns
+///
+/// - `usize` - Decimal digit count (`>= 1`).
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+fn count_u64_digits(mut n: u64) -> usize {
+    let mut digits: usize = 1;
+    while n >= 10 {
+        n /= 10;
+        digits += 1;
+    }
+    digits
+}
+
+/// Recursively counts the serialized JSON character length of `val` without allocating intermediate JSON strings.
+///
+/// # Arguments
+///
+/// - `&Value` - Borrowed JSON value tree.
+///
+/// # Returns
+///
+/// - `usize` - Compact JSON character length matching `serde_json::to_string`.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+fn count_json_value_chars(val: &Value) -> usize {
+    match val {
+        Value::Null => 4,
+        Value::Bool(true) => 4,
+        Value::Bool(false) => 5,
+        Value::Number(num) => {
+            if let Some(u) = num.as_u64() {
+                count_u64_digits(u)
+            } else if let Some(i) = num.as_i64() {
+                count_u64_digits(i.unsigned_abs()).saturating_add(1)
+            } else {
+                to_string(num).map_or(8, |s: String| s.len())
+            }
+        }
+        Value::String(s) => count_json_string_chars(s),
+        Value::Array(items) => {
+            let mut total: usize = 2;
+            for (idx, item) in items.iter().enumerate() {
+                if idx > 0 {
+                    total = total.saturating_add(1);
+                }
+                total = total.saturating_add(count_json_value_chars(item));
+            }
+            total
+        }
+        Value::Object(map) => {
+            let mut total: usize = 2;
+            for (idx, (k, v)) in map.iter().enumerate() {
+                if idx > 0 {
+                    total = total.saturating_add(1);
+                }
+                total = total.saturating_add(count_json_string_chars(k));
+                total = total.saturating_add(1);
+                total = total.saturating_add(count_json_value_chars(v));
+            }
+            total
+        }
+    }
+}
+
+/// Body of the `estimate_tool_schemas_tokens` free function.
+///
+/// # Arguments
+///
+/// - `&[Value]` - Shared reference to a `[Value]`.
+///
+/// # Returns
+///
+/// - `u64` - A `u64` value.
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
 pub(crate) fn estimate_tool_schemas_tokens(schemas: &[Value]) -> u64 {
     let mut total_chars: usize = 0;
     for schema in schemas.iter() {
-        if let Ok(raw) = to_string(schema) {
-            total_chars = total_chars.saturating_add(raw.chars().count());
-        }
+        total_chars = total_chars.saturating_add(count_json_value_chars(schema));
     }
     if total_chars == 0 {
         0

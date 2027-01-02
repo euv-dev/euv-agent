@@ -282,7 +282,6 @@ fn signal_mesh_client_control_qr_dispatch_and_hot_update_url_matching() {
             message: None,
         })
         .unwrap();
-    health_server.join().unwrap();
     assert_eq!(
         health_res.get("ok").and_then(|v: &Value| v.as_bool()),
         Some(true)
@@ -290,7 +289,34 @@ fn signal_mesh_client_control_qr_dispatch_and_hot_update_url_matching() {
     assert_eq!(
         health_res
             .get("result")
-            .and_then(|r: &Value| r.get("active_networks"))
+            .and_then(|r: &Value| r.get("probing"))
+            .and_then(|v: &Value| v.as_bool()),
+        Some(true)
+    );
+    health_server.join().unwrap();
+    for _ in 0..80 {
+        let _: bool = state.poll_voice_events();
+        if state.get_signal_last_health().get_untracked().is_some() {
+            break;
+        }
+        sleep(Duration::from_millis(15));
+    }
+    let probed_health: SignalHealthResponse = state
+        .get_signal_last_health()
+        .get_untracked()
+        .expect("async signal health probe should populate signal_last_health");
+    assert_eq!(probed_health.get_active_networks(), 2);
+    assert!(
+        state
+            .get_signal_status_notice()
+            .get_untracked()
+            .contains("Signaling healthy:")
+    );
+    let sig_snap: Value = state.signal_status_json();
+    assert_eq!(
+        sig_snap
+            .get("last_health")
+            .and_then(|h: &Value| h.get("active_networks"))
             .and_then(|n: &Value| n.as_u64()),
         Some(2)
     );
@@ -1921,41 +1947,102 @@ fn desktop_chat_clears_scrollbar_gutter_and_renders_full_width_assistant_bubble(
         Vec::new(),
     );
     let _: FrameStats = settle_app_animations(&mut app);
-    let mut found_stream_inner_right_pad: Option<f32> = None;
-    let mut max_assistant_text_w: f32 = 0.0;
-    app.get_context().get_scene().with_read(
-        |tree: &SceneTree| {
-            let mut stack: Vec<NodeId> = vec![tree.get_root()];
-            while let Some(id) = stack.pop() {
-                let Some(node) = tree.get_node(id) else {
-                    continue;
-                };
-                if matches!(node.get_kind(), NodeKind::ScrollView)
-                    && node.get_layout_box().get_bounds().get_width() > 500.0
-                    && let Some(first_child) = tree.children_iter(id).next()
-                    && let Some(inner) = tree.get_node(first_child)
-                {
-                    let pad: Edges = inner.style_ref().get_layout().get_padding();
-                    let cur: f32 = found_stream_inner_right_pad.unwrap_or(0.0);
-                    found_stream_inner_right_pad = Some(cur.max(pad.get_right()));
+    fn measure_chat_gutter(target_app: &App, min_scroll_w: f32) -> [f32; 5] {
+        let mut found_stream_inner_right_pad: f32 = 0.0;
+        let mut scroll_right: f32 = 0.0;
+        let mut me_avatar_right: f32 = 0.0;
+        let mut user_bubble_right: f32 = 0.0;
+        let mut max_assistant_text_w: f32 = 0.0;
+        target_app.get_context().get_scene().with_read(
+            |tree: &SceneTree| {
+                let mut stack: Vec<NodeId> = vec![tree.get_root()];
+                while let Some(id) = stack.pop() {
+                    let Some(node) = tree.get_node(id) else {
+                        continue;
+                    };
+                    let b: Rect = node.get_layout_box().get_bounds();
+                    if matches!(node.get_kind(), NodeKind::ScrollView)
+                        && b.get_width() >= min_scroll_w
+                        && let Some(first_child) = tree.children_iter(id).next()
+                        && let Some(inner) = tree.get_node(first_child)
+                    {
+                        let pad: Edges = inner.style_ref().get_layout().get_padding();
+                        if pad.get_right() >= found_stream_inner_right_pad {
+                            found_stream_inner_right_pad = pad.get_right();
+                            scroll_right = b.get_x() + b.get_width();
+                        }
+                    }
+                    if let NodeKind::Text(txt) = node.get_kind() {
+                        if txt.trim() == "ME"
+                            && let Some(parent_id) = node.parent_id()
+                            && let Some(parent_node) = tree.get_node(parent_id)
+                        {
+                            let pb: Rect = parent_node.get_layout_box().get_bounds();
+                            me_avatar_right = me_avatar_right.max(pb.get_x() + pb.get_width());
+                        }
+                        if txt.trim() == "你好" {
+                            let mut cur: Option<NodeId> = node.parent_id();
+                            while let Some(anc_id) = cur {
+                                if let Some(anc) = tree.get_node(anc_id) {
+                                    let has_bg: bool = anc
+                                        .style_ref()
+                                        .get_paint()
+                                        .background_color()
+                                        .is_some_and(|c: Color| c.get_alpha() > 0);
+                                    let ab: Rect = anc.get_layout_box().get_bounds();
+                                    if has_bg && ab.get_width() > 20.0 && ab.get_width() < 400.0 {
+                                        user_bubble_right =
+                                            user_bubble_right.max(ab.get_x() + ab.get_width());
+                                        break;
+                                    }
+                                    cur = anc.parent_id();
+                                } else {
+                                    break;
+                                }
+                            }
+                            if user_bubble_right == 0.0 {
+                                user_bubble_right = b.get_x() + b.get_width();
+                            }
+                        }
+                        if txt.contains("Unsupported parameter") {
+                            max_assistant_text_w = max_assistant_text_w.max(b.get_width());
+                        }
+                    }
+                    for child in tree.children_iter(id) {
+                        stack.push(child);
+                    }
                 }
-                if let NodeKind::Text(txt) = node.get_kind()
-                    && txt.contains("Unsupported parameter")
-                {
-                    max_assistant_text_w =
-                        max_assistant_text_w.max(node.get_layout_box().get_bounds().get_width());
-                }
-                for child in tree.children_iter(id) {
-                    stack.push(child);
-                }
-            }
-        },
-        (),
-    );
-    let right_pad: f32 = found_stream_inner_right_pad.unwrap_or(0.0);
+            },
+            (),
+        );
+        [
+            found_stream_inner_right_pad,
+            scroll_right,
+            me_avatar_right,
+            user_bubble_right,
+            max_assistant_text_w,
+        ]
+    }
+    let [
+        right_pad,
+        scroll_right,
+        me_right,
+        user_bubble_right,
+        max_assistant_text_w,
+    ]: [f32; 5] = measure_chat_gutter(&app, 500.0);
     assert!(
-        right_pad >= 12.0,
-        "desktop chat stream_inner_node right padding must clear scrollbar (>= 12px); got {right_pad}"
+        right_pad >= 14.0,
+        "desktop chat stream_inner_node right padding must clear scrollbar (>= 14px); got {right_pad}"
+    );
+    assert!(
+        scroll_right > 0.0 && me_right > 0.0 && me_right <= scroll_right - 10.0,
+        "desktop (ME) avatar right ({me_right}) must stay <= scroll right - 10px ({})",
+        scroll_right - 10.0
+    );
+    assert!(
+        user_bubble_right > 0.0 && user_bubble_right <= scroll_right - 10.0,
+        "desktop user bubble right ({user_bubble_right}) must stay <= scroll right - 10px ({})",
+        scroll_right - 10.0
     );
     assert!(
         max_assistant_text_w >= 480.0,
@@ -1969,6 +2056,48 @@ fn desktop_chat_clears_scrollbar_gutter_and_renders_full_width_assistant_bubble(
         .filter(|item: &&UiAnomalyFinding| item.get_severity() == UiAnomalySeverity::Error)
         .collect();
     assert!(errors.is_empty(), "desktop chat UI errors: {errors:?}");
+    drop(app);
+    ReactiveRuntime::reset();
+    let (mut compact_app, compact_state): (App, AgentClientState) =
+        AgentClientState::create_app_with_viewport(
+            true,
+            RenderMode::Software,
+            540,
+            820,
+            1.0,
+            ws.clone(),
+            PermissionMode::AutoSafe,
+        )
+        .unwrap();
+    compact_state.push_chat_turn(
+        ChatRole::User,
+        CHAT_AUTHOR_USER,
+        "你好".to_string(),
+        Vec::new(),
+    );
+    compact_state.push_chat_turn(
+        ChatRole::Assistant,
+        CHAT_AUTHOR_CLIENT,
+        "Compact viewport clearance check.".to_string(),
+        Vec::new(),
+    );
+    let _: FrameStats = settle_app_animations(&mut compact_app);
+    let [c_right_pad, c_scroll_right, c_me_right, c_bubble_right, _]: [f32; 5] =
+        measure_chat_gutter(&compact_app, 300.0);
+    assert!(
+        c_right_pad >= 12.0,
+        "compact chat stream_inner_node right padding must clear scrollbar (>= 12px); got {c_right_pad}"
+    );
+    assert!(
+        c_scroll_right > 0.0 && c_me_right > 0.0 && c_me_right <= c_scroll_right - 10.0,
+        "compact (ME) avatar right ({c_me_right}) must stay <= scroll right - 10px ({})",
+        c_scroll_right - 10.0
+    );
+    assert!(
+        c_bubble_right > 0.0 && c_bubble_right <= c_scroll_right - 10.0,
+        "compact user bubble right ({c_bubble_right}) must stay <= scroll right - 10px ({})",
+        c_scroll_right - 10.0
+    );
     let _: io::Result<()> = fs::remove_dir_all(&ws);
 }
 
@@ -2060,12 +2189,29 @@ fn async_remote_peer_rpcs_and_signal_presence_fallback_cover_full_lifecycle() {
         }
         sleep(Duration::from_millis(15));
     }
-    assert!(state.connect_remote_peer(&remote_url, "wrong-tok").is_err());
+    state.connect_remote_peer_async(&remote_url, "wrong-tok", false);
+    for _ in 0..80 {
+        if state.poll_remote_async_rpcs() {
+            break;
+        }
+        sleep(Duration::from_millis(15));
+    }
     assert!(
-        state
-            .connect_remote_peer(&remote_url, "remote-tok-99")
-            .is_ok()
+        !state
+            .get_remote_peer_connect_error()
+            .get_untracked()
+            .is_empty()
     );
+    state.connect_remote_peer_async(&remote_url, "remote-tok-99", false);
+    for _ in 0..80 {
+        if state.poll_remote_async_rpcs()
+            && state.get_peer_connection().get_untracked().get_connected()
+        {
+            break;
+        }
+        sleep(Duration::from_millis(15));
+    }
+    assert!(state.get_peer_connection().get_untracked().get_connected());
     state.on_foreground_resume();
     remote_srv.stop();
     state.open_file_preview("after_stop.txt");
@@ -2414,6 +2560,631 @@ fn guest_updater_command_controls_and_background_pause_lifecycle_work_end_to_end
     assert!(state.pull_hot_updates_now());
     state.disconnect_hot_updates();
     assert!(!state.pull_hot_updates_now());
+    let _: io::Result<()> = fs::remove_dir_all(&home);
+    let _: io::Result<()> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn tool_call_header_sanitizes_multiline_bash_and_guards_narrow_viewport_overflow() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    ReactiveRuntime::reset();
+    let ws: PathBuf = make_app_temp_dir("tool-call-multiline-guard");
+    seed_sample_workspace(&ws);
+    let (mut app, state): (App, AgentClientState) = AgentClientState::create_app_with_viewport(
+        true,
+        RenderMode::Software,
+        420,
+        820,
+        1.0,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    )
+    .unwrap();
+    let mut prefs: UserPreferences = state.get_user_preferences().get_untracked();
+    let _: &mut UserPreferences = prefs.set_output_level(ChatOutputLevel::FullProcess);
+    state.update_preferences(prefs);
+    let bash_script: &str = "df -h /\nprintf '=== sizes ===\\n'\nfor d in /usr /var /tmp\ndo\n  if [ -d \"$d\" ]\n  then\n    du -sh \"$d\" 2>/dev/null\n  fi\ndone";
+    let mut call_rec: AgentCallRecord = AgentCallRecord::new(
+        "call-multiline-1".to_string(),
+        AgentCallCategory::ToolCall,
+        "local\nshell".to_string(),
+        TOOL_RUN_COMMAND.to_string(),
+        format!(r#"{{"command":{}}}"#, to_string(bash_script).unwrap()),
+        AgentCallStatus::Succeeded,
+    );
+    let _: &mut AgentCallRecord = call_rec
+        .set_duration_ms(42)
+        .set_timestamp("12:00:01\nUTC".to_string())
+        .set_output_text(r#"{"stdout":"10G\t/usr\n2G\t/var","stderr":""}"#.to_string());
+    let (verb, detail): (String, String) = split_call_verb_and_detail(&call_rec);
+    assert!(!verb.contains('\n') && !verb.contains('\r'));
+    assert!(!detail.contains('\n') && !detail.contains('\r'));
+    let mut long_verb_rec: AgentCallRecord = AgentCallRecord::new(
+        "call-narrow-verb-2".to_string(),
+        AgentCallCategory::McpCall,
+        "mcp".to_string(),
+        "mcp_super_long_single_token_enterprise_diagnostics_verb_name".to_string(),
+        r#"{"target":"argument_payload_that_must_ellipsis_cleanly_on_narrow_screen"}"#.to_string(),
+        AgentCallStatus::Succeeded,
+    );
+    let _: &mut AgentCallRecord = long_verb_rec
+        .set_duration_ms(128)
+        .set_timestamp("12:00:02".to_string())
+        .set_output_text("ok\tline".to_string());
+    let mut expanded_set: BTreeSet<String> = BTreeSet::new();
+    let _: bool = expanded_set.insert("call-multiline-1".to_string());
+    let _: bool = state.get_expanded_call_ids().set(expanded_set);
+    let msg_1: ChatMessageData = ChatMessageData::new(
+        "msg-calls-1".to_string(),
+        ChatRole::Assistant,
+        CHAT_AUTHOR_CLIENT.to_string(),
+        "12:00:03".to_string(),
+        "Checked disk usage.".to_string(),
+    );
+    let msg_2: ChatMessageData = ChatMessageData::new(
+        "msg-calls-2".to_string(),
+        ChatRole::Assistant,
+        CHAT_AUTHOR_CLIENT.to_string(),
+        "12:00:04".to_string(),
+        "Ran enterprise diagnostics.".to_string(),
+    );
+    let _: bool = state.get_chat_messages().set(vec![msg_1, msg_2]);
+    state.bind_turn_call_records_to_message("msg-calls-1", &[call_rec]);
+    state.bind_turn_call_records_to_message("msg-calls-2", &[long_verb_rec]);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let mut found_header_h: Option<f32> = None;
+    let mut found_meta_text: Option<String> = None;
+    let mut found_meta_h: Option<f32> = None;
+    let mut narrow_latency_clipped: bool = false;
+    app.get_context().get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut stack: Vec<NodeId> = vec![tree.get_root()];
+            while let Some(id) = stack.pop() {
+                let Some(node) = tree.get_node(id) else {
+                    continue;
+                };
+                if let NodeKind::Text(txt) = node.get_kind() {
+                    let b: Rect = node.get_layout_box().get_bounds();
+                    if txt.contains("df -h /")
+                        && !txt.contains("local")
+                        && let Some(pid) = node.parent_id()
+                        && let Some(pnode) = tree.get_node(pid)
+                    {
+                        found_header_h = Some(pnode.get_layout_box().get_bounds().get_height());
+                    }
+                    if txt.contains("local") && txt.contains("12:00:01") {
+                        found_meta_text = Some(txt.clone());
+                        found_meta_h = Some(b.get_height());
+                    }
+                    if txt.trim() == "128ms"
+                        && let Some(pid) = node.parent_id()
+                        && let Some(pnode) = tree.get_node(pid)
+                    {
+                        let pb: Rect = pnode.get_layout_box().get_bounds();
+                        if b.get_x() + b.get_width() > pb.get_x() + pb.get_width() + 1.0 {
+                            narrow_latency_clipped = true;
+                        }
+                    }
+                }
+                for child in tree.children_iter(id) {
+                    stack.push(child);
+                }
+            }
+        },
+        (),
+    );
+    let hdr_h: f32 = found_header_h.expect("rendered run_command header row");
+    assert!(
+        hdr_h <= 38.0,
+        "run_command header row must stay single-line (<= 38px), got {hdr_h}"
+    );
+    let meta_txt: String = found_meta_text.expect("rendered expanded meta_caption");
+    assert!(!meta_txt.contains('\n') && !meta_txt.contains('\r'));
+    assert!(
+        found_meta_h.unwrap_or(99.0) <= 28.0,
+        "expanded meta_caption must stay single-line, got {:?}",
+        found_meta_h
+    );
+    assert!(
+        !narrow_latency_clipped,
+        "narrow viewport long single-token verb must not clip latency badge"
+    );
+    let _: io::Result<()> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn chinese_utf8_streaming_split_and_sentinel_never_panic_on_any_prefix() {
+    let reply: &str = "你好，我在听。今天想聊点什么？";
+    assert_eq!(reply.len(), 45);
+    assert!(!reply.is_char_boundary(22));
+    let mut cache: StreamingOpenUiParseCache = StreamingOpenUiParseCache::default();
+    let mut prefix: String = String::new();
+    for ch in reply.chars() {
+        prefix.push(ch);
+        let stripped: String = SwarmBoardEngine::strip_sentinel_markers_streaming(&prefix);
+        assert_eq!(stripped, prefix);
+        let (prose, blocks): (String, Vec<DynamicUiBlock>) =
+            split_streaming_markdown_and_openui_cached(&stripped, &mut cache);
+        assert_eq!(prose, prefix);
+        assert!(blocks.is_empty());
+    }
+    let (final_prose, final_blocks): (String, Vec<DynamicUiBlock>) =
+        split_streaming_markdown_and_openui_cached(reply, &mut cache);
+    assert_eq!(final_prose, reply);
+    assert!(final_blocks.is_empty());
+}
+
+#[test]
+fn client_control_full_audit_remediation_covers_snapshots_models_admin_extensions_voice_peer_session_and_prefs()
+ {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    ReactiveRuntime::reset();
+    let home: PathBuf = make_app_temp_dir("cc-remediation-home");
+    let ws: PathBuf = make_app_temp_dir("cc-remediation-ws");
+    seed_sample_workspace(&ws);
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        800,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (_app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home.clone())).unwrap();
+    state.push_chat_turn(
+        ChatRole::User,
+        CHAT_AUTHOR_USER,
+        "Hello snapshot".to_string(),
+        Vec::new(),
+    );
+    let snap_created: Value = state
+        .execute_client_control_action(ClientControlAction::SnapshotControl {
+            op: "create".to_string(),
+            label: Some("before-edit".to_string()),
+            selector: None,
+        })
+        .unwrap();
+    assert_eq!(snap_created.get("ok").and_then(Value::as_bool), Some(true));
+    let snap_list: Value = state
+        .execute_client_control_action(ClientControlAction::SnapshotControl {
+            op: "list".to_string(),
+            label: None,
+            selector: None,
+        })
+        .unwrap();
+    assert!(
+        snap_list
+            .get("snapshots")
+            .and_then(Value::as_u64)
+            .unwrap_or(0)
+            >= 1
+    );
+    let snap_restore: Value = state
+        .execute_client_control_action(ClientControlAction::SnapshotControl {
+            op: "restore".to_string(),
+            label: None,
+            selector: Some("latest".to_string()),
+        })
+        .unwrap();
+    assert_eq!(snap_restore.get("ok").and_then(Value::as_bool), Some(true));
+    assert!(
+        state
+            .execute_client_control_action(ClientControlAction::SnapshotControl {
+                op: "delete".to_string(),
+                label: None,
+                selector: None,
+            })
+            .is_err()
+    );
+    let snap_del: Value = state
+        .execute_client_control_action(ClientControlAction::SnapshotControl {
+            op: "delete".to_string(),
+            label: None,
+            selector: Some("latest".to_string()),
+        })
+        .unwrap();
+    assert_eq!(snap_del.get("ok").and_then(Value::as_bool), Some(true));
+    assert!(
+        state
+            .execute_client_control_action(ClientControlAction::SnapshotControl {
+                op: "bogus".to_string(),
+                label: None,
+                selector: None,
+            })
+            .is_err()
+    );
+    let _: Value = state
+        .execute_client_control_action(ClientControlAction::UpsertModel {
+            profile_id: "cc-admin-prof".to_string(),
+            name: "Admin Test".to_string(),
+            wire_api: Some("openai_chat".to_string()),
+            base_url: "http://127.0.0.1:1/v1".to_string(),
+            model_id: "gpt-5".to_string(),
+            api_key: Some("sk-test".to_string()),
+            context_window: Some(128_000),
+            request_params: None,
+            custom_headers: None,
+            set_active: true,
+        })
+        .unwrap();
+    let fetch_res: Value = state
+        .execute_client_control_action(ClientControlAction::ModelsAdmin {
+            op: "fetch_models".to_string(),
+            profile_id: Some("cc-admin-prof".to_string()),
+        })
+        .unwrap();
+    assert_eq!(
+        fetch_res.get("started").and_then(Value::as_bool),
+        Some(true)
+    );
+    let test_res: Value = state
+        .execute_client_control_action(ClientControlAction::ModelsAdmin {
+            op: "test_connection".to_string(),
+            profile_id: None,
+        })
+        .unwrap();
+    assert_eq!(test_res.get("started").and_then(Value::as_bool), Some(true));
+    assert!(
+        state
+            .execute_client_control_action(ClientControlAction::ModelsAdmin {
+                op: "fetch_models".to_string(),
+                profile_id: Some("nonexistent-prof".to_string()),
+            })
+            .is_err()
+    );
+    assert!(
+        state
+            .execute_client_control_action(ClientControlAction::ModelsAdmin {
+                op: "bogus".to_string(),
+                profile_id: None,
+            })
+            .is_err()
+    );
+    let pin_res: Value = state
+        .execute_client_control_action(ClientControlAction::ExtensionsControl {
+            op: "pin_sidebar".to_string(),
+            id: Some("view.memory".to_string()),
+            scope: None,
+            url: None,
+            content: None,
+        })
+        .unwrap();
+    assert!(
+        pin_res
+            .get("result")
+            .and_then(Value::as_array)
+            .is_some_and(|arr: &Vec<Value>| arr
+                .iter()
+                .any(|v: &Value| v.as_str() == Some("view.memory")))
+    );
+    let unpin_res: Value = state
+        .execute_client_control_action(ClientControlAction::ExtensionsControl {
+            op: "unpin_sidebar".to_string(),
+            id: Some("view.memory".to_string()),
+            scope: None,
+            url: None,
+            content: None,
+        })
+        .unwrap();
+    assert!(
+        unpin_res
+            .get("result")
+            .and_then(Value::as_array)
+            .is_some_and(|arr: &Vec<Value>| arr.is_empty())
+    );
+    let ext_manifest: &str = r#"{"id":"ext.cc.uninstall","name":"Ext CC","version":"0.1.0","description":"Demo","category":"custom","commands":[],"tools":[],"views":[]}"#;
+    let _: Value = state
+        .execute_client_control_action(ClientControlAction::ImportPluginJson {
+            manifest_json: ext_manifest.to_string(),
+        })
+        .unwrap();
+    let uninstall_res: Value = state
+        .execute_client_control_action(ClientControlAction::ExtensionsControl {
+            op: "uninstall_plugin".to_string(),
+            id: Some("ext.cc.uninstall".to_string()),
+            scope: None,
+            url: None,
+            content: None,
+        })
+        .unwrap();
+    assert_eq!(
+        uninstall_res
+            .pointer("/result/removed")
+            .and_then(Value::as_bool),
+        Some(true)
+    );
+    let install_skill_res: Value = state
+        .execute_client_control_action(ClientControlAction::ExtensionsControl {
+            op: "install_skill".to_string(),
+            id: Some("cc-audit-skill".to_string()),
+            scope: Some("workspace".to_string()),
+            url: None,
+            content: Some(
+                "---\nname: cc-audit-skill\ndescription: Audit helper\n---\n# Audit\n".to_string(),
+            ),
+        })
+        .unwrap();
+    assert_eq!(
+        install_skill_res.get("ok").and_then(Value::as_bool),
+        Some(true)
+    );
+    assert!(ws.join(".agents/skills/cc-audit-skill/SKILL.md").is_file());
+    let uninstall_skill_res: Value = state
+        .execute_client_control_action(ClientControlAction::ExtensionsControl {
+            op: "uninstall_skill".to_string(),
+            id: Some("cc-audit-skill".to_string()),
+            scope: Some("workspace".to_string()),
+            url: None,
+            content: None,
+        })
+        .unwrap();
+    assert_eq!(
+        uninstall_skill_res
+            .pointer("/result/removed")
+            .and_then(Value::as_bool),
+        Some(true)
+    );
+    assert!(!ws.join(".agents/skills/cc-audit-skill").exists());
+    assert!(
+        state
+            .execute_client_control_action(ClientControlAction::ExtensionsControl {
+                op: "install_skill".to_string(),
+                id: None,
+                scope: Some("bad-scope".to_string()),
+                url: None,
+                content: Some("# x".to_string()),
+            })
+            .is_err()
+    );
+    assert!(
+        state
+            .execute_client_control_action(ClientControlAction::ExtensionsControl {
+                op: "install_skill".to_string(),
+                id: None,
+                scope: None,
+                url: None,
+                content: None,
+            })
+            .is_err()
+    );
+    let voice_del_absent: Value = state
+        .execute_client_control_action(ClientControlAction::VoiceCallControl {
+            op: "delete_model".to_string(),
+            thread_id: None,
+            audio_route: None,
+            endpointing_mode: None,
+            model_id: Some(VOICE_MODEL_ID_WHISPER_TINY.to_string()),
+        })
+        .unwrap();
+    assert_eq!(
+        voice_del_absent
+            .pointer("/result/removed")
+            .and_then(Value::as_bool),
+        Some(false)
+    );
+    assert!(
+        state
+            .execute_client_control_action(ClientControlAction::VoiceCallControl {
+                op: "install_model".to_string(),
+                thread_id: None,
+                audio_route: None,
+                endpointing_mode: None,
+                model_id: Some("nonexistent-voice-model".to_string()),
+            })
+            .is_err()
+    );
+    let cam_res: Value = state
+        .execute_client_control_action(ClientControlAction::VoiceCallControl {
+            op: "toggle_camera".to_string(),
+            thread_id: None,
+            audio_route: None,
+            endpointing_mode: None,
+            model_id: None,
+        })
+        .unwrap();
+    assert_eq!(cam_res.get("ok").and_then(Value::as_bool), Some(true));
+    let scr_res: Value = state
+        .execute_client_control_action(ClientControlAction::VoiceCallControl {
+            op: "toggle_screen_share".to_string(),
+            thread_id: None,
+            audio_route: None,
+            endpointing_mode: None,
+            model_id: None,
+        })
+        .unwrap();
+    assert_eq!(scr_res.get("ok").and_then(Value::as_bool), Some(true));
+    if state.get_camera_active().get_untracked() {
+        let _: bool = state.toggle_camera();
+    }
+    if state.get_screen_share_active().get_untracked() {
+        let _: bool = state.toggle_screen_share();
+    }
+    assert!(
+        state
+            .execute_client_control_action(ClientControlAction::PeerA2aControl {
+                op: "pair_uri".to_string(),
+                bind_addr: None,
+                token: None,
+                peer_id: None,
+                peer_name: None,
+                peer_url: None,
+                uri: Some("not-a-valid-uri".to_string()),
+            })
+            .is_err()
+    );
+    let paired_pc: PairedPcProfile = PairedPcProfile::new(
+        "pc-cc-1".to_string(),
+        "Studio Mac".to_string(),
+        "http://127.0.0.1:47899".to_string(),
+        "tok".to_string(),
+        "ws".to_string(),
+        "gpt-5".to_string(),
+    );
+    let _: bool = state.get_paired_pcs().set(vec![paired_pc]);
+    let remote_thread: Value = state
+        .execute_client_control_action(ClientControlAction::CreateThread {
+            title: Some("Remote Session".to_string()),
+            initial_message: None,
+            execution_target: Some("remote:pc-cc-1".to_string()),
+        })
+        .unwrap();
+    assert!(
+        remote_thread
+            .get("execution_target")
+            .and_then(Value::as_str)
+            .is_some_and(|s: &str| s.contains("pc-cc-1"))
+    );
+    assert!(
+        state
+            .execute_client_control_action(ClientControlAction::CreateThread {
+                title: None,
+                initial_message: None,
+                execution_target: Some("remote:missing-pc".to_string()),
+            })
+            .is_err()
+    );
+    let local_thread: Value = state
+        .execute_client_control_action(ClientControlAction::CreateThread {
+            title: Some("Local Session".to_string()),
+            initial_message: None,
+            execution_target: Some("local".to_string()),
+        })
+        .unwrap();
+    assert!(
+        local_thread
+            .get("execution_target")
+            .and_then(Value::as_str)
+            .is_some_and(|s: &str| s.contains("Local"))
+    );
+    let remove_pc_res: Value = state
+        .execute_client_control_action(ClientControlAction::PeerA2aControl {
+            op: "remove_peer".to_string(),
+            bind_addr: None,
+            token: None,
+            peer_id: Some("pc-cc-1".to_string()),
+            peer_name: None,
+            peer_url: None,
+            uri: None,
+        })
+        .unwrap();
+    assert_eq!(
+        remove_pc_res
+            .pointer("/result/removed")
+            .and_then(Value::as_bool),
+        Some(true)
+    );
+    let att_file: PathBuf = ws.join("cc_attach.txt");
+    fs::write(&att_file, "attached via client_session_control\n").unwrap();
+    let attach_res: Value = state
+        .execute_client_control_action(ClientControlAction::SessionControl {
+            op: "attach_file".to_string(),
+            thread_id: None,
+            max_subagents: None,
+            message_id: None,
+            path: Some(att_file.to_string_lossy().into_owned()),
+        })
+        .unwrap();
+    assert_eq!(
+        attach_res
+            .pointer("/result/attachments")
+            .and_then(Value::as_u64),
+        Some(1)
+    );
+    let retry_res: Value = state
+        .execute_client_control_action(ClientControlAction::SessionControl {
+            op: "retry".to_string(),
+            thread_id: None,
+            max_subagents: None,
+            message_id: None,
+            path: None,
+        })
+        .unwrap();
+    assert_eq!(retry_res.get("ok").and_then(Value::as_bool), Some(true));
+    assert!(
+        state
+            .execute_client_control_action(ClientControlAction::SessionControl {
+                op: "regenerate".to_string(),
+                thread_id: None,
+                max_subagents: None,
+                message_id: None,
+                path: None,
+            })
+            .is_err()
+    );
+    state.push_chat_turn(
+        ChatRole::User,
+        CHAT_AUTHOR_USER,
+        "Regen target".to_string(),
+        Vec::new(),
+    );
+    let regen_res: Value = state
+        .execute_client_control_action(ClientControlAction::SessionControl {
+            op: "regenerate".to_string(),
+            thread_id: None,
+            max_subagents: None,
+            message_id: None,
+            path: None,
+        })
+        .unwrap();
+    assert_eq!(regen_res.get("ok").and_then(Value::as_bool), Some(true));
+    let mut patch: ClientPreferencesPatch = ClientPreferencesPatch::default();
+    let _: &mut ClientPreferencesPatch = patch
+        .set_reduced_motion(Some(true))
+        .set_send_dispatch_mode(Some(SendDispatchMode::Interrupt))
+        .set_default_left_pane_open(Some(false))
+        .set_default_right_pane_open(Some(true))
+        .set_allowed_workspace_roots(Some(vec![ws.to_string_lossy().into_owned()]))
+        .set_sandbox_require_os_isolation(Some(true))
+        .set_hot_update_url(Some("http://127.0.0.1:9988/".to_string()))
+        .set_hot_update_project(Some("euv-agent".to_string()))
+        .set_hot_update_channel(Some("canary".to_string()));
+    let _: Value = state
+        .execute_client_control_action(ClientControlAction::UpdatePreferences(patch))
+        .unwrap();
+    let updated_prefs: UserPreferences = state.get_user_preferences().get_untracked();
+    assert!(updated_prefs.get_reduced_motion());
+    assert_eq!(
+        updated_prefs.get_send_dispatch_mode(),
+        SendDispatchMode::Interrupt
+    );
+    assert!(!updated_prefs.get_default_left_pane_open());
+    assert!(updated_prefs.get_default_right_pane_open());
+    assert_eq!(updated_prefs.get_allowed_workspace_roots().len(), 1);
+    assert!(updated_prefs.get_sandbox_require_os_isolation());
+    assert_eq!(updated_prefs.get_hot_update_url(), "http://127.0.0.1:9988");
+    assert_eq!(updated_prefs.get_hot_update_channel(), "canary");
+    assert_eq!(
+        state.get_hot_update_url_input().get_untracked(),
+        "http://127.0.0.1:9988"
+    );
+    state.disconnect_hot_updates();
+    state.apply_signal_health_probe_result(
+        "http://127.0.0.1:1",
+        Err("connection refused".to_string()),
+    );
+    assert!(state.get_signal_last_health().get_untracked().is_none());
+    assert!(
+        state
+            .get_signal_status_notice()
+            .get_untracked()
+            .contains("Signaling health error:")
+    );
+    assert!(state.probe_signal_health_async("ftp://invalid").is_err());
+    let (tx_sk, rx_sk): (Sender<VoiceAsyncEvent>, Receiver<VoiceAsyncEvent>) = channel();
+    let _: Result<(), SendError<VoiceAsyncEvent>> =
+        tx_sk.send(VoiceAsyncEvent::SkillInstallFinished {
+            url: "https://example.com/SKILL.md".to_string(),
+            scope: SkillInstallScope::WorkspaceDotAgents,
+            outcome: Err("404".to_string()),
+        });
+    {
+        let AgentClientState {
+            pending_voice_rxs, ..
+        } = &state;
+        pending_voice_rxs.borrow_mut().push(rx_sk);
+    }
+    let _: bool = state.poll_voice_events();
     let _: io::Result<()> = fs::remove_dir_all(&home);
     let _: io::Result<()> = fs::remove_dir_all(&ws);
 }

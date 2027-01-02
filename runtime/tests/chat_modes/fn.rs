@@ -395,4 +395,19 @@ fn strip_sentinel_markers_streaming_handles_cjk_and_emoji_utf8_boundaries() {
         SwarmBoardEngine::strip_sentinel_markers_streaming(emoji_partial),
         "🚀✨🎉你好世界今天天气真不错🚀✨🎉"
     );
+    let screenshot_reply: &str = "你好，我在听。今天想聊点什么？";
+    assert_eq!(screenshot_reply.len(), 45);
+    assert!(!screenshot_reply.is_char_boundary(22));
+    assert_eq!(
+        SwarmBoardEngine::strip_sentinel_markers_streaming(screenshot_reply),
+        screenshot_reply
+    );
+    let mut prefix: String = String::new();
+    for ch in screenshot_reply.chars() {
+        prefix.push(ch);
+        assert_eq!(
+            SwarmBoardEngine::strip_sentinel_markers_streaming(&prefix),
+            prefix
+        );
+    }
 }

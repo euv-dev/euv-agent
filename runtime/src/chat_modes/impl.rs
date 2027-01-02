@@ -134,6 +134,20 @@ impl SwarmBoardEngine {
         strip_chat_mode_sentinel_markers(text)
     }
 
+    /// Borrows `text` with zero allocation when no Swarm/Goal sentinel markers appear, stripping them only when present.
+    ///
+    /// # Arguments
+    ///
+    /// - `&'a str` - Raw assistant response Markdown text.
+    ///
+    /// # Returns
+    ///
+    /// - `Cow<'a, str>` - Borrowed or cleaned user-facing Markdown text.
+    #[must_use]
+    pub fn strip_sentinel_markers_cow<'a>(text: &'a str) -> Cow<'a, str> {
+        strip_chat_mode_sentinel_markers_cow(text)
+    }
+
     /// Strips complete and partially streamed Swarm/Goal control sentinel tags outside Markdown code spans.
     ///
     /// # Arguments
@@ -146,6 +160,20 @@ impl SwarmBoardEngine {
     #[must_use]
     pub fn strip_sentinel_markers_streaming(text: &str) -> String {
         strip_chat_mode_sentinel_markers_streaming(text)
+    }
+
+    /// Zero-copy streaming sentinel stripper borrowing `text` whenever no complete or trailing partial sentinel tag appears.
+    ///
+    /// # Arguments
+    ///
+    /// - `&'a str` - Live streaming assistant response Markdown text.
+    ///
+    /// # Returns
+    ///
+    /// - `Cow<'a, str>` - Borrowed or cleaned streaming text free of sentinel tags.
+    #[must_use]
+    pub fn strip_sentinel_markers_streaming_cow<'a>(text: &'a str) -> Cow<'a, str> {
+        strip_chat_mode_sentinel_markers_streaming_cow(text)
     }
 
     /// Adds or re-briefs a Swarm worker on the roster and posts its public `@name <brief>` message on the board.

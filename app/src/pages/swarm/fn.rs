@@ -342,17 +342,22 @@ pub(crate) fn mount_profiles_tab(
                     .set_parent_thread_id(Some(active_tid))
                     .set_child_thread_id(Some(child_tid.clone()));
                 let rec: AsyncSubAgentTaskRecord = sched_spawn.spawn_board_task(req);
-                let mut threads: Vec<AgentConversationThread> =
-                    st_spawn.get_threads().get_untracked();
-                if let Some(child_entry) =
-                    threads.iter_mut().find(|t: &&mut AgentConversationThread| {
-                        t.get_id().as_str() == child_tid.as_str()
-                    })
-                {
-                    let _: &mut AgentConversationThread =
-                        child_entry.set_subagent_task_id(Some(rec.get_task_id().clone()));
-                }
-                let _: bool = st_spawn.get_threads().set(threads);
+                let task_id_for_thread: String = rec.get_task_id().clone();
+                let _: bool =
+                    st_spawn
+                        .get_threads()
+                        .update(|threads: &mut Vec<AgentConversationThread>| {
+                            if let Some(child_entry) =
+                                threads.iter_mut().find(|t: &&mut AgentConversationThread| {
+                                    t.get_id().as_str() == child_tid.as_str()
+                                })
+                            {
+                                let _: &mut AgentConversationThread = child_entry
+                                    .set_subagent_task_id(Some(task_id_for_thread.clone()));
+                                return true;
+                            }
+                            false
+                        });
                 let _: bool = tasks_sig.set(sched_spawn.list_tasks());
                 let _: bool = notice_sig.set(t_replace(
                     click_loc,
@@ -907,15 +912,22 @@ fn mount_roster_kanban_tab(
                 .set_parent_thread_id(Some(active_tid))
                 .set_child_thread_id(Some(child_tid.clone()));
             let rec: AsyncSubAgentTaskRecord = sched_collab.spawn_board_task(req);
-            let mut threads: Vec<AgentConversationThread> = st_collab.get_threads().get_untracked();
-            if let Some(child_entry) = threads
-                .iter_mut()
-                .find(|t: &&mut AgentConversationThread| t.get_id().as_str() == child_tid.as_str())
-            {
-                let _: &mut AgentConversationThread =
-                    child_entry.set_subagent_task_id(Some(rec.get_task_id().clone()));
-            }
-            let _: bool = st_collab.get_threads().set(threads);
+            let task_id_for_thread: String = rec.get_task_id().clone();
+            let _: bool =
+                st_collab
+                    .get_threads()
+                    .update(|threads: &mut Vec<AgentConversationThread>| {
+                        if let Some(child_entry) =
+                            threads.iter_mut().find(|t: &&mut AgentConversationThread| {
+                                t.get_id().as_str() == child_tid.as_str()
+                            })
+                        {
+                            let _: &mut AgentConversationThread =
+                                child_entry.set_subagent_task_id(Some(task_id_for_thread.clone()));
+                            return true;
+                        }
+                        false
+                    });
         }
         let mentions_line: String = target_names
             .iter()

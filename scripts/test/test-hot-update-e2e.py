@@ -16,6 +16,7 @@ import struct
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from unittest import mock
 
@@ -251,6 +252,32 @@ class MockGitHubReleaseServerTests(unittest.TestCase):
                 self.assertEqual(dl2.attempts, 2)
                 self.assertEqual(dl2.http_statuses, (416, 200))
                 self.assertEqual(dest2.read_bytes(), payload)
+
+    def test_request_log_is_recorded_before_response_reaches_client(self) -> None:
+        payload = bytes(range(256)) * 40
+        name = "euv-agent-99.0.2-guest.wasm.gz"
+        srv = E2E.MockGitHubReleaseServer(
+            release_version="99.0.2",
+            assets={name: (payload, "application/gzip")},
+            flaky_drop_after_bytes=2048,
+        )
+        orig_record = srv._record_request
+
+        def delayed_record(*args: object, **kwargs: object) -> None:
+            time.sleep(0.05)
+            orig_record(*args, **kwargs)
+
+        srv._record_request = delayed_record  # type: ignore[method-assign]
+        with srv:
+            with tempfile.TemporaryDirectory() as tmp:
+                dest = Path(tmp) / name
+                flaky_url = f"{srv.base_url}/flaky/assets/{name}"
+                dl = E2E.resumable_http_download(flaky_url, dest)
+                self.assertEqual(dl.attempts, 2)
+                flaky_reqs = [r for r in srv.request_log if r["path"] == f"/flaky/assets/{name}"]
+                self.assertEqual(len(flaky_reqs), 2)
+                self.assertTrue(flaky_reqs[0]["dropped_midstream"])
+                self.assertEqual(flaky_reqs[1]["status"], 206)
 
 
 class LiveSseHmacServerTests(unittest.TestCase):

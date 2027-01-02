@@ -209,6 +209,23 @@ impl PersistedConversationBundle {
     ///
     /// - `Result<String, String>` - Encoded JSON text or serialization diagnostic.
     pub fn to_json_string(&self) -> Result<String, String> {
+        let needs_truncation: bool =
+            self.get_threads()
+                .iter()
+                .any(|thread: &ConversationThread| {
+                    thread
+                        .get_call_records()
+                        .iter()
+                        .any(|rec: &AgentCallRecord| {
+                            rec.get_arguments_json().len()
+                                > CONVERSATION_PERSISTED_CALL_TEXT_MAX_BYTES
+                                || rec.get_output_text().len()
+                                    > CONVERSATION_PERSISTED_CALL_TEXT_MAX_BYTES
+                        })
+                });
+        if !needs_truncation {
+            return to_string(self).map_err(|err: Error| err.to_string());
+        }
         let sanitized_threads: Vec<ConversationThread> = self
             .get_threads()
             .iter()
@@ -237,8 +254,9 @@ impl PersistedConversationBundle {
         if parsed.get_version() == 0 {
             let _: &mut Self = parsed.set_version(CONVERSATION_BUNDLE_VERSION);
         }
-        let mut normalized: Vec<ConversationThread> = Vec::new();
-        for mut thread in parsed.get_threads().iter().cloned() {
+        let raw_threads: Vec<ConversationThread> = take(parsed.get_mut_threads());
+        let mut normalized: Vec<ConversationThread> = Vec::with_capacity(raw_threads.len());
+        for mut thread in raw_threads.into_iter() {
             if thread.get_id().trim().is_empty() {
                 continue;
             }

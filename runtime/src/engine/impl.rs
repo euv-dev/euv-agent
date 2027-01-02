@@ -69,17 +69,26 @@ impl RuntimeInner {
             summary,
             payload_json,
         );
-        let list: &mut Vec<PeerSyncEvent> = self.get_mut_events();
-        list.push(event);
-        if list.len() > MAX_SYNC_EVENTS {
-            let overflow: usize = list.len() - MAX_SYNC_EVENTS;
-            let _: Vec<PeerSyncEvent> = list.drain(0..overflow).collect();
+        let list: &mut VecDeque<PeerSyncEvent> = self.get_mut_events();
+        while list.len() >= MAX_SYNC_EVENTS {
+            let _: Option<PeerSyncEvent> = list.pop_front();
         }
+        list.push_back(event);
     }
 }
 
 /// Public API and unified RPC dispatcher for [`AgentRuntimeEngine`].
 impl AgentRuntimeEngine {
+    /// Returns the current Unix epoch timestamp in whole seconds across native and WebAssembly targets.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Whole seconds elapsed since `UNIX_EPOCH` (`0` on guest WebAssembly without a host clock).
+    #[must_use]
+    pub fn current_epoch_secs() -> u64 {
+        current_runtime_epoch_secs()
+    }
+
     /// Creates a runtime engine rooted at `workspace_root` with strictly zero built-in prompts or skills.
     ///
     /// # Arguments
@@ -2073,7 +2082,7 @@ impl AgentRuntimeEngine {
             format!("Chat synced from {sender}"),
             payload_json,
         );
-        let latest: Vec<PeerSyncEvent> = guard.get_events().last().cloned().into_iter().collect();
+        let latest: Vec<PeerSyncEvent> = guard.get_events().back().cloned().into_iter().collect();
         AgentRpcResponse::Events { items: latest }
     }
 
@@ -2483,12 +2492,11 @@ impl AgentRuntimeEngine {
             let _: Vec<DynamicUiEventRecord> = app_events.drain(0..overflow).collect();
         }
         entry.set_updated_at_ms(now_ms);
-        let global_events: &mut Vec<DynamicUiEventRecord> = guard.get_mut_dynamic_ui_events();
-        global_events.push(record.clone());
-        if global_events.len() > MAX_DYNAMIC_GLOBAL_EVENTS {
-            let overflow: usize = global_events.len() - MAX_DYNAMIC_GLOBAL_EVENTS;
-            let _: Vec<DynamicUiEventRecord> = global_events.drain(0..overflow).collect();
+        let global_events: &mut VecDeque<DynamicUiEventRecord> = guard.get_mut_dynamic_ui_events();
+        while global_events.len() >= MAX_DYNAMIC_GLOBAL_EVENTS {
+            let _: Option<DynamicUiEventRecord> = global_events.pop_front();
         }
+        global_events.push_back(record.clone());
         record
     }
 

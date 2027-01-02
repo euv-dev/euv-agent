@@ -12,6 +12,8 @@ pub struct AgentInstructionsEngine {
     pub(crate) home_dir: Option<PathBuf>,
     /// Loaded instruction files indexed by canonical path for change/deletion tracking.
     pub(crate) loaded_by_path: BTreeMap<PathBuf, LoadedInstructionFile>,
+    /// Cached `(mtime_secs, mtime_subsec_nanos, byte_len)` filesystem fingerprints skipping unchanged instruction file reads.
+    pub(crate) loaded_stats_by_path: BTreeMap<PathBuf, (u64, u32, u64)>,
     /// Seen trimmed-content SHA-1 digests preventing duplicate `AGENTS.md`/`CLAUDE.md` injection.
     pub(crate) seen_digests: BTreeSet<String>,
     /// Directories already scanned during preload or progressive file-tool discovery.

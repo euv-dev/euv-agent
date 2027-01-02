@@ -33,10 +33,9 @@ lombok-macros = { workspace = true }
 sparse-engram = { workspace = true }
 
 [target.'cfg(not(target_arch="wasm32"))'.dependencies]
-http-request = { workspace = true }
-
 ring = { workspace = true }
 rustls = { workspace = true }
+http-request = { workspace = true }
 rustls-webpki = { workspace = true }
 rustls-pki-types = { workspace = true }
 tokio = { workspace = true, features = ["sync", "time", "rt-multi-thread"] }

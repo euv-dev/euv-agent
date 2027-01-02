@@ -74,6 +74,105 @@ pub(crate) fn compact_blank_runs(raw: &str) -> String {
     compact.trim().to_string()
 }
 
+/// Returns `true` when `text` contains any line opening an internal `subagent` or `agent-spawn` code fence without allocating.
+///
+/// # Arguments
+///
+/// - `&str` - Candidate message text to inspect.
+///
+/// # Returns
+///
+/// - `bool` - `true` if an internal subagent dispatch fence is present.
+pub(crate) fn has_internal_subagent_fence(text: &str) -> bool {
+    if !text.contains(WIRE_FENCE_DELIM) {
+        return false;
+    }
+    for line in text.lines() {
+        let trimmed: &str = line.trim();
+        let Some(after) = trimmed.strip_prefix(WIRE_FENCE_DELIM) else {
+            continue;
+        };
+        let subagent_tail: &str = &WIRE_FENCE_SUBAGENT[WIRE_FENCE_DELIM.len()..];
+        let spawn_tail: &str = &WIRE_FENCE_AGENT_SPAWN[WIRE_FENCE_DELIM.len()..];
+        let matches_subagent: bool = after
+            .get(..subagent_tail.len())
+            .is_some_and(|pfx: &str| pfx.eq_ignore_ascii_case(subagent_tail));
+        let matches_spawn: bool = after
+            .get(..spawn_tail.len())
+            .is_some_and(|pfx: &str| pfx.eq_ignore_ascii_case(spawn_tail));
+        if matches_subagent || matches_spawn {
+            return true;
+        }
+    }
+    false
+}
+
+/// Returns `true` when `text` contains any internal wire XML block, directive prefix, internal subagent fence, or triple newline requiring full sanitization.
+///
+/// # Arguments
+///
+/// - `&str` - Candidate text already stripped of Swarm sentinel markers.
+///
+/// # Returns
+///
+/// - `bool` - `true` when full line-by-line wire notice stripping is required.
+pub(crate) fn text_needs_wire_notice_sanitization(text: &str) -> bool {
+    let has_xml: bool = text.contains(PROMPT_AVAILABILITY_NOTICE_OPEN)
+        || text.contains(WIRE_LIVE_VISION_HINT_OPEN)
+        || text.contains(WIRE_SYSTEM_REMINDER_OPEN);
+    if has_xml {
+        return true;
+    }
+    let has_prefix: bool = text.contains(WIRE_REMOTE_PC_HEADER_PREFIX)
+        || text.contains(WIRE_SWARM_AUTO_PREFIX)
+        || text.contains(WIRE_GOAL_MODE_PREFIX)
+        || text.contains(WIRE_GOAL_AUDIT_PREFIX)
+        || text.contains(WIRE_LOOP_RUN_PREFIX)
+        || text.contains(LIVE_SCREEN_SHARE_USER_HINT)
+        || text.contains(LIVE_CAMERA_USER_HINT);
+    if has_prefix || has_internal_subagent_fence(text) {
+        return true;
+    }
+    text.as_bytes()
+        .windows(3)
+        .any(|win: &[u8]| win == b"\n\n\n")
+}
+
+/// Borrow-preserving wire notice and sentinel sanitizer returning `Cow::Borrowed` with zero heap allocations on clean text.
+///
+/// # Arguments
+///
+/// - `&'a str` - Raw user or assistant message content.
+/// - `bool` - `true` when sanitizing an in-flight streaming buffer.
+///
+/// # Returns
+///
+/// - `Cow<'a, str>` - Borrowed clean slice or owned sanitized display Markdown.
+pub(crate) fn strip_internal_wire_notices_cow<'a>(text: &'a str, streaming: bool) -> Cow<'a, str> {
+    let no_sentinels: Cow<'a, str> = if streaming {
+        SwarmBoardEngine::strip_sentinel_markers_streaming_cow(text)
+    } else {
+        SwarmBoardEngine::strip_sentinel_markers_cow(text)
+    };
+    if !text_needs_wire_notice_sanitization(no_sentinels.as_ref()) {
+        if streaming {
+            return no_sentinels;
+        }
+        return match no_sentinels {
+            Cow::Borrowed(borrowed) => Cow::Borrowed(borrowed.trim()),
+            Cow::Owned(owned) => {
+                let trimmed: &str = owned.trim();
+                if trimmed.len() == owned.len() {
+                    Cow::Owned(owned)
+                } else {
+                    Cow::Owned(trimmed.to_string())
+                }
+            }
+        };
+    }
+    Cow::Owned(strip_internal_wire_notices_impl(no_sentinels.as_ref()))
+}
+
 /// Strips internal wire notices, XML tags, bracketed directive headers, and internal subagent fences from `text`.
 ///
 /// # Arguments

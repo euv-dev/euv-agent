@@ -99,6 +99,14 @@ impl ThinkTagStreamSplitter {
         if chunk.is_empty() {
             return;
         }
+        if self.get_pending().is_empty() && !chunk.as_bytes().contains(&b'<') {
+            if self.get_in_think() {
+                on_chunk(true, chunk);
+            } else {
+                self.emit_visible_dispatch(chunk, on_chunk);
+            }
+            return;
+        }
         self.get_mut_pending().push_str(chunk);
         loop {
             let currently_thinking: bool = self.get_in_think();
@@ -121,7 +129,9 @@ impl ThinkTagStreamSplitter {
                     self.emit_visible_dispatch(before, on_chunk);
                     let _: &mut Self = self.set_in_think(true);
                 }
-                let _: &mut Self = self.set_pending(after.to_string());
+                if !after.is_empty() {
+                    self.get_mut_pending().push_str(after);
+                }
                 continue;
             }
             let hold: usize = Self::trailing_tag_prefix_len(self.get_pending(), target_tag);
@@ -136,7 +146,9 @@ impl ThinkTagStreamSplitter {
                 } else {
                     self.emit_visible_dispatch(safe, on_chunk);
                 }
-                let _: &mut Self = self.set_pending(tail.to_string());
+                if !tail.is_empty() {
+                    self.get_mut_pending().push_str(tail);
+                }
             }
             break;
         }
@@ -226,25 +238,49 @@ impl ProviderSseStreamParser {
         if bytes.is_empty() {
             return;
         }
-        self.get_mut_pending_bytes().extend_from_slice(bytes);
-        let mut drained: Vec<Vec<u8>> = Vec::new();
-        {
-            let buf: &mut Vec<u8> = self.get_mut_pending_bytes();
+        if self.get_pending_bytes().is_empty() {
             let mut start: usize = 0;
-            for (idx, &byte) in buf.iter().enumerate() {
+            for (idx, &byte) in bytes.iter().enumerate() {
                 if byte == b'\n' {
-                    drained.push(buf[start..=idx].to_vec());
+                    let line_slice: &[u8] = &bytes[start..=idx];
+                    match from_utf8(line_slice) {
+                        Ok(line_str) => self.push_line(line_str, on_chunk),
+                        Err(_) => {
+                            let line_cow: Cow<'_, str> = String::from_utf8_lossy(line_slice);
+                            self.push_line(line_cow.as_ref(), on_chunk);
+                        }
+                    }
                     start = idx + 1;
                 }
             }
-            if start > 0 {
-                let _: Vec<u8> = buf.drain(..start).collect();
+            if start < bytes.len() {
+                self.get_mut_pending_bytes()
+                    .extend_from_slice(&bytes[start..]);
+            }
+            return;
+        }
+        let mut buf: Vec<u8> = take(self.get_mut_pending_bytes());
+        buf.extend_from_slice(bytes);
+        let mut start: usize = 0;
+        for (idx, &byte) in buf.iter().enumerate() {
+            if byte == b'\n' {
+                let line_slice: &[u8] = &buf[start..=idx];
+                match from_utf8(line_slice) {
+                    Ok(line_str) => self.push_line(line_str, on_chunk),
+                    Err(_) => {
+                        let line_cow: Cow<'_, str> = String::from_utf8_lossy(line_slice);
+                        self.push_line(line_cow.as_ref(), on_chunk);
+                    }
+                }
+                start = idx + 1;
             }
         }
-        for line_bytes in drained.into_iter() {
-            let line_cow: Cow<'_, str> = String::from_utf8_lossy(&line_bytes);
-            self.push_line(line_cow.as_ref(), on_chunk);
+        if start > 0 {
+            let rem: usize = buf.len() - start;
+            buf.copy_within(start.., 0);
+            buf.truncate(rem);
         }
+        *self.get_mut_pending_bytes() = buf;
     }
 
     /// Processes a single Server-Sent Events line for the active [`ProviderWireApi`], forwarding live text and reasoning deltas through `on_chunk`.
@@ -265,15 +301,243 @@ impl ProviderSseStreamParser {
         if data.is_empty() || data == SSE_DONE_SENTINEL {
             return;
         }
-        let Ok(val) = from_str::<Value>(data) else {
-            return;
-        };
         match self.get_wire_api() {
-            ProviderWireApi::OpenAiChat => self.apply_openai_chat_event(&val, on_chunk),
-            ProviderWireApi::OpenAiResponses => self.apply_openai_responses_event(&val, on_chunk),
-            ProviderWireApi::AnthropicMessages => self.apply_anthropic_event(&val, on_chunk),
-            ProviderWireApi::GeminiGenerateContent => self.apply_gemini_event(&val, on_chunk),
+            ProviderWireApi::OpenAiChat => {
+                if self.try_apply_openai_chat_fast(data, on_chunk) {
+                    return;
+                }
+                let Ok(val) = from_str::<Value>(data) else {
+                    return;
+                };
+                self.apply_openai_chat_event(&val, on_chunk);
+            }
+            ProviderWireApi::OpenAiResponses => {
+                if self.try_apply_openai_responses_fast(data, on_chunk) {
+                    return;
+                }
+                let Ok(val) = from_str::<Value>(data) else {
+                    return;
+                };
+                self.apply_openai_responses_event(&val, on_chunk);
+            }
+            ProviderWireApi::AnthropicMessages => {
+                if self.try_apply_anthropic_fast(data, on_chunk) {
+                    return;
+                }
+                let Ok(val) = from_str::<Value>(data) else {
+                    return;
+                };
+                self.apply_anthropic_event(&val, on_chunk);
+            }
+            ProviderWireApi::GeminiGenerateContent => {
+                let Ok(val) = from_str::<Value>(data) else {
+                    return;
+                };
+                self.apply_gemini_event(&val, on_chunk);
+            }
         }
+    }
+
+    /// Dispatches a visible/think-tagged OpenAI Chat content chunk directly into parser buffers without allocating intermediate `Vec<(bool, String)>` storage.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Non-empty OpenAI Chat `delta.content` slice.
+    /// - `&mut ChunkFn` - Live delta callback `(is_reasoning, text)`.
+    fn push_openai_think_chunk<ChunkFn>(&mut self, chunk: &str, on_chunk: &mut ChunkFn)
+    where
+        ChunkFn: FnMut(bool, &str),
+    {
+        let Self {
+            think_splitter,
+            had_reasoning,
+            full_reasoning,
+            full_text,
+            ..
+        } = self;
+        think_splitter.push_dispatch(chunk, &mut |is_reasoning: bool, slice: &str| {
+            if is_reasoning {
+                *had_reasoning = true;
+                full_reasoning.push_str(slice);
+            } else {
+                full_text.push_str(slice);
+            }
+            on_chunk(is_reasoning, slice);
+        });
+    }
+
+    /// Attempts borrowed zero-`Value` decoding for common OpenAI Chat SSE delta frames, returning `false` when `usage`, `message`, or `tool_calls` require full `Value` handling.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw JSON payload after `data:`.
+    /// - `&mut ChunkFn` - Live delta callback `(is_reasoning, text)`.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when fully handled via the borrowed fast path.
+    fn try_apply_openai_chat_fast<ChunkFn>(&mut self, data: &str, on_chunk: &mut ChunkFn) -> bool
+    where
+        ChunkFn: FnMut(bool, &str),
+    {
+        let Ok(fast) = from_str::<OpenAiChatSseFast<'_>>(data) else {
+            return false;
+        };
+        if fast.usage.is_some() {
+            return false;
+        }
+        let Some(choices) = fast.choices else {
+            return true;
+        };
+        let Some(first) = choices.first() else {
+            return true;
+        };
+        if first.message.is_some() {
+            return false;
+        }
+        if first
+            .delta
+            .as_ref()
+            .is_some_and(|d: &OpenAiChatDeltaFast<'_>| d.tool_calls.is_some())
+        {
+            return false;
+        }
+        if let Some(fr) = first.finish_reason.as_deref()
+            && !fr.is_empty()
+        {
+            let _: &mut Self = self.set_finish_reason(fr.to_string());
+            if is_truncation_finish_reason(fr) {
+                let _: &mut Self = self.set_was_truncated(true);
+            }
+        }
+        if let Some(delta) = first.delta.as_ref() {
+            if let Some(r_chunk) = delta
+                .reasoning_content
+                .as_deref()
+                .or(delta.reasoning.as_deref())
+                && !r_chunk.is_empty()
+            {
+                let _: &mut Self = self.set_had_reasoning(true);
+                self.get_mut_full_reasoning().push_str(r_chunk);
+                on_chunk(true, r_chunk);
+            }
+            if let Some(chunk) = delta.content.as_deref()
+                && !chunk.is_empty()
+            {
+                self.push_openai_think_chunk(chunk, on_chunk);
+            }
+        }
+        true
+    }
+
+    /// Attempts borrowed zero-`Value` decoding for high-frequency OpenAI Responses text and reasoning delta frames.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw JSON payload after `data:`.
+    /// - `&mut ChunkFn` - Live delta callback `(is_reasoning, text)`.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when handled via the borrowed fast path.
+    fn try_apply_openai_responses_fast<ChunkFn>(
+        &mut self,
+        data: &str,
+        on_chunk: &mut ChunkFn,
+    ) -> bool
+    where
+        ChunkFn: FnMut(bool, &str),
+    {
+        let Ok(fast) = from_str::<OpenAiResponsesSseFast<'_>>(data) else {
+            return false;
+        };
+        let ev_type: &str = fast.ev_type.as_deref().unwrap_or("");
+        if ev_type == SSE_EV_RESPONSE_TEXT_DELTA {
+            if let Some(chunk) = fast.delta.as_deref()
+                && !chunk.is_empty()
+            {
+                self.get_mut_full_text().push_str(chunk);
+                on_chunk(false, chunk);
+            }
+            return true;
+        }
+        if ev_type == SSE_EV_RESPONSE_REASONING_SUMMARY_DELTA
+            || ev_type == SSE_EV_RESPONSE_REASONING_TEXT_DELTA
+        {
+            if let Some(chunk) = fast.delta.as_deref()
+                && !chunk.is_empty()
+            {
+                let _: &mut Self = self.set_had_reasoning(true);
+                self.get_mut_full_reasoning().push_str(chunk);
+                on_chunk(true, chunk);
+            }
+            return true;
+        }
+        ev_type != SSE_EV_RESPONSE_COMPLETED && ev_type != SSE_EV_RESPONSE_INCOMPLETE
+    }
+
+    /// Attempts borrowed zero-`Value` decoding for high-frequency Anthropic `content_block_delta` frames.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw JSON payload after `data:`.
+    /// - `&mut ChunkFn` - Live delta callback `(is_reasoning, text)`.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when handled via the borrowed fast path.
+    fn try_apply_anthropic_fast<ChunkFn>(&mut self, data: &str, on_chunk: &mut ChunkFn) -> bool
+    where
+        ChunkFn: FnMut(bool, &str),
+    {
+        let Ok(fast) = from_str::<AnthropicSseFast<'_>>(data) else {
+            return false;
+        };
+        let ev_type: &str = fast.ev_type.as_deref().unwrap_or("");
+        if ev_type != SSE_EV_CONTENT_BLOCK_DELTA {
+            return false;
+        }
+        let idx: usize = fast
+            .index
+            .map(|n: u64| usize::try_from(n).unwrap_or(usize::MAX))
+            .unwrap_or(0);
+        if let Some(delta) = fast.delta.as_ref() {
+            let d_type: &str = delta.delta_type.as_deref().unwrap_or("");
+            if d_type == SSE_DELTA_TEXT
+                && let Some(chunk) = delta.text.as_deref()
+                && !chunk.is_empty()
+            {
+                self.get_mut_full_text().push_str(chunk);
+                on_chunk(false, chunk);
+            } else if d_type == SSE_DELTA_INPUT_JSON
+                && let Some(part) = delta.partial_json.as_deref()
+                && let Some(entry) = self.get_mut_anth_calls().get_mut(&idx)
+            {
+                entry.2.push_str(part);
+            } else if d_type == SSE_DELTA_THINKING
+                && let Some(chunk) = delta.thinking.as_deref()
+                && !chunk.is_empty()
+            {
+                let _: &mut Self = self.set_had_reasoning(true);
+                self.get_mut_full_reasoning().push_str(chunk);
+                on_chunk(true, chunk);
+                let entry: &mut LlmThinkingBlock = self
+                    .get_mut_anth_thinking()
+                    .entry(idx)
+                    .or_insert_with(|| LlmThinkingBlock::thinking(String::new(), String::new()));
+                entry.get_mut_thinking().push_str(chunk);
+            } else if d_type == SSE_DELTA_SIGNATURE
+                && let Some(sig_part) = delta.signature.as_deref()
+                && !sig_part.is_empty()
+            {
+                let entry: &mut LlmThinkingBlock = self
+                    .get_mut_anth_thinking()
+                    .entry(idx)
+                    .or_insert_with(|| LlmThinkingBlock::thinking(String::new(), String::new()));
+                entry.get_mut_signature().push_str(sig_part);
+            }
+        }
+        true
     }
 
     /// Flushes any trailing buffered line bytes and inline `<think>` state, returning the finalized [`ProviderStepResponse`].
@@ -296,21 +560,22 @@ impl ProviderSseStreamParser {
             self.push_line(tail_cow.as_ref(), on_chunk);
         }
         if self.get_wire_api() == ProviderWireApi::OpenAiChat {
-            let mut flushed: Vec<(bool, String)> = Vec::new();
-            self.get_mut_think_splitter().finish_dispatch(
-                &mut |is_reasoning: bool, slice: &str| {
-                    flushed.push((is_reasoning, slice.to_string()));
-                },
-            );
-            for (is_reasoning, slice) in flushed.into_iter() {
+            let Self {
+                think_splitter,
+                had_reasoning,
+                full_reasoning,
+                full_text,
+                ..
+            } = &mut self;
+            think_splitter.finish_dispatch(&mut |is_reasoning: bool, slice: &str| {
                 if is_reasoning {
-                    let _: &mut Self = self.set_had_reasoning(true);
-                    self.get_mut_full_reasoning().push_str(&slice);
+                    *had_reasoning = true;
+                    full_reasoning.push_str(slice);
                 } else {
-                    self.get_mut_full_text().push_str(&slice);
+                    full_text.push_str(slice);
                 }
-                on_chunk(is_reasoning, &slice);
-            }
+                on_chunk(is_reasoning, slice);
+            });
         }
         let full_text: String = take(self.get_mut_full_text());
         let full_reasoning: String = take(self.get_mut_full_reasoning());
@@ -447,22 +712,7 @@ impl ProviderSseStreamParser {
             if let Some(chunk) = delta.get(JKEY_CONTENT).and_then(|v: &Value| v.as_str())
                 && !chunk.is_empty()
             {
-                let mut emitted: Vec<(bool, String)> = Vec::new();
-                self.get_mut_think_splitter().push_dispatch(
-                    chunk,
-                    &mut |is_reasoning: bool, slice: &str| {
-                        emitted.push((is_reasoning, slice.to_string()));
-                    },
-                );
-                for (is_reasoning, slice) in emitted.into_iter() {
-                    if is_reasoning {
-                        let _: &mut Self = self.set_had_reasoning(true);
-                        self.get_mut_full_reasoning().push_str(&slice);
-                    } else {
-                        self.get_mut_full_text().push_str(&slice);
-                    }
-                    on_chunk(is_reasoning, &slice);
-                }
+                self.push_openai_think_chunk(chunk, on_chunk);
             }
             if let Some(tc_arr) = delta
                 .get(JKEY_TOOL_CALLS)

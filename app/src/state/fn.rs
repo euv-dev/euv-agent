@@ -159,26 +159,59 @@ fn collect_nested_tree_rows(
     }
 }
 
-/// Recursively collects flat filtered file matches whose relative path contains `needle_lower`.
+/// Checks whether `haystack` contains ASCII-lowercased `needle` case-insensitively with zero heap allocation for ASCII queries.
 ///
 /// # Arguments
 ///
-/// - `&[FileTreeNode]` - Sibling filesystem nodes to search.
+/// - `&str` - Candidate file path string.
+/// - `&str` - Pre-lowercased filter substring.
+/// - `bool` - Whether `needle` is pure ASCII.
+///
+/// # Returns
+///
+/// - `bool` - `true` when `haystack` contains `needle` ignoring case.
+#[must_use]
+fn contains_case_insensitive_fast(
+    haystack: &str,
+    needle_lower: &str,
+    needle_is_ascii: bool,
+) -> bool {
+    if needle_lower.is_empty() {
+        return true;
+    }
+    if needle_is_ascii {
+        let needle_bytes: &[u8] = needle_lower.as_bytes();
+        let h_bytes: &[u8] = haystack.as_bytes();
+        if needle_bytes.len() > h_bytes.len() {
+            return false;
+        }
+        return h_bytes
+            .windows(needle_bytes.len())
+            .any(|w: &[u8]| w.eq_ignore_ascii_case(needle_bytes));
+    }
+    haystack.to_lowercase().contains(needle_lower)
+}
+
+/// Recursively collects flat matching files whose path matches `needle_lower` with zero per-file string allocation for ASCII queries.
+///
+/// # Arguments
+///
+/// - `&[FileTreeNode]` - Workspace directory tree nodes to scan.
 /// - `&str` - Lowercased filter substring.
+/// - `bool` - Whether `needle_lower` is pure ASCII.
 /// - `&mut Vec<CodeTreeVisibleRow>` - Output matching file rows.
 fn collect_filtered_file_rows(
     nodes: &[FileTreeNode],
     needle_lower: &str,
+    needle_is_ascii: bool,
     out: &mut Vec<CodeTreeVisibleRow>,
 ) {
     for node in nodes.iter() {
         if node.get_is_dir() {
-            collect_filtered_file_rows(node.get_children(), needle_lower, out);
+            collect_filtered_file_rows(node.get_children(), needle_lower, needle_is_ascii, out);
         } else {
             let rel: &str = node.get_rel_path().as_str();
-            if rel.to_ascii_lowercase().contains(needle_lower)
-                || node.get_name().to_ascii_lowercase().contains(needle_lower)
-            {
+            if contains_case_insensitive_fast(rel, needle_lower, needle_is_ascii) {
                 let parent_dir: String = Path::new(rel)
                     .parent()
                     .and_then(|p: &Path| p.to_str())
@@ -220,8 +253,13 @@ pub(crate) fn flatten_visible_tree_rows(
     if trimmed.is_empty() {
         collect_nested_tree_rows(root.get_children(), 0, expanded, &mut out);
     } else {
-        let needle: String = trimmed.to_ascii_lowercase();
-        collect_filtered_file_rows(root.get_children(), &needle, &mut out);
+        let is_ascii: bool = trimmed.is_ascii();
+        let needle: String = if is_ascii {
+            trimmed.to_ascii_lowercase()
+        } else {
+            trimmed.to_lowercase()
+        };
+        collect_filtered_file_rows(root.get_children(), &needle, is_ascii, &mut out);
     }
     out
 }
@@ -1004,7 +1042,7 @@ pub(crate) fn build_paired_pc_profile_from_claim(
     payload: &PeerPairingPayload,
     claim: &RemotePairClaimResponse,
 ) -> PairedPcProfile {
-    let now_secs: u64 = QrCodeMatrix::current_epoch_secs();
+    let now_secs: u64 = current_epoch_secs();
     let resolved_id: String = if !claim.get_device_id().trim().is_empty() {
         claim.get_device_id().trim().to_string()
     } else if !payload.get_device_id().trim().is_empty() {
@@ -4572,4 +4610,75 @@ pub(crate) fn save_paired_pcs_to_kv(
         .map_err(|err: Error| format!("serialize guest paired PCs failed: {err}"))?;
     let _: bool = kv.set(GUEST_KV_KEY_PAIRED_PCS, &json_text);
     Ok(())
+}
+
+/// Returns `true` when any active visible fullscreen overlay portal lives inside any subtree rooted at `roots`.
+///
+/// # Arguments
+///
+/// - `&SceneTree` - Retained scene tree containing active portal nodes.
+/// - `&[NodeId]` - Candidate subtree root node handles to check.
+///
+/// # Returns
+///
+/// - `bool` - `true` when at least one active visible fullscreen portal is nested beneath `roots`.
+#[must_use]
+pub(crate) fn tree_has_visible_fullscreen_portal_in_subtrees(
+    tree: &SceneTree,
+    roots: &[NodeId],
+) -> bool {
+    if roots.is_empty() {
+        return false;
+    }
+    for &portal_id in tree.portal_nodes().iter() {
+        let Some(pnode) = tree.get_node(portal_id) else {
+            continue;
+        };
+        let pstyle: &Style = pnode.style_ref();
+        if pstyle.get_layout().get_display() == Display::None
+            || pstyle.get_paint().get_opacity() <= 0.0
+            || pstyle.get_layout().get_z_index() < Z_INDEX_FULLSCREEN
+            || !tree.has_children(portal_id)
+        {
+            continue;
+        }
+        let mut cursor: Option<NodeId> = Some(portal_id);
+        while let Some(cur_id) = cursor {
+            if roots.contains(&cur_id) {
+                return true;
+            }
+            cursor = tree.get_node(cur_id).and_then(SceneNode::parent_id);
+        }
+    }
+    false
+}
+
+/// Reparents any outgoing child of `host` that currently owns an active visible fullscreen portal into `parking_host` so `replace_children_safe` or hiding `host` never closes the user's fullscreen viewer.
+///
+/// # Arguments
+///
+/// - `&SceneHandle` - Active scene handle.
+/// - `NodeId` - Source container whose children are about to be replaced or hidden.
+/// - `NodeId` - Always-visible zero-size parking container retaining live fullscreen owners until dismissed.
+/// - `&[NodeId]` - Replacement children that will remain mounted under `host`.
+pub(crate) fn park_fullscreen_subtrees_from_host(
+    scene: &SceneHandle,
+    host: NodeId,
+    parking_host: NodeId,
+    keep_children: &[NodeId],
+) {
+    scene.with_write(
+        |tree: &mut SceneTree| {
+            let outgoing: Vec<NodeId> = tree
+                .children_iter(host)
+                .filter(|cid: &NodeId| !keep_children.contains(cid))
+                .collect();
+            for child_id in outgoing.into_iter() {
+                if tree_has_visible_fullscreen_portal_in_subtrees(tree, &[child_id]) {
+                    tree.append_child(parking_host, child_id);
+                }
+            }
+        },
+        (),
+    );
 }

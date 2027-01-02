@@ -379,8 +379,14 @@ pub const JKEY_MESSAGES: &str = "messages";
 /// JSON key `max_tokens`.
 pub const JKEY_MAX_TOKENS: &str = "max_tokens";
 
-/// Maximum sequential HTTP 400/422 compatibility fallback mutations per provider step (`prompt_cache_key`).
-pub const LLM_COMPAT_MAX_MUTATIONS: usize = 1;
+/// JSON key `max_completion_tokens`.
+pub const JKEY_MAX_COMPLETION_TOKENS: &str = "max_completion_tokens";
+
+/// JSON key `max_output_tokens`.
+pub const JKEY_MAX_OUTPUT_TOKENS: &str = "max_output_tokens";
+
+/// Maximum sequential HTTP 400/422 compatibility fallback mutations per provider step (`prompt_cache_key` + `max_tokens` rewrite).
+pub const LLM_COMPAT_MAX_MUTATIONS: usize = 2;
 
 /// JSON key `request_params`.
 pub const JKEY_REQUEST_PARAMS: &str = "request_params";
@@ -763,8 +769,8 @@ pub const JKEY_MANIFEST_JSON: &str = "manifest_json";
 /// JSON key `profile_id`.
 pub const JKEY_PROFILE_ID: &str = "profile_id";
 
-/// JSON key `keep_recent_turns`.
-pub const JKEY_KEEP_RECENT_TURNS: &str = "keep_recent_turns";
+/// JSON key `keep_ratio_pct`.
+pub const JKEY_KEEP_RATIO_PCT: &str = "keep_ratio_pct";
 
 /// JSON key `active_tts_model_id`.
 pub const JKEY_ACTIVE_TTS_MODEL_ID: &str = "active_tts_model_id";
@@ -805,8 +811,7 @@ pub const TOOL_DESC_CLIENT_READ_THREAD: &str =
 pub const TOOL_DESC_CLIENT_TAKEOVER_THREAD: &str = "Switch to and take over another conversation thread, optionally posting a handoff message and focusing the chat view.";
 
 /// Tool description for `client_create_thread`.
-pub const TOOL_DESC_CLIENT_CREATE_THREAD: &str =
-    "Create a new conversation thread with an optional title and initial message.";
+pub const TOOL_DESC_CLIENT_CREATE_THREAD: &str = "Create a new conversation thread with an optional title, initial message, and execution target (local or remote:<pc_id>).";
 
 /// Tool description for `client_schedule_list`.
 pub const TOOL_DESC_CLIENT_SCHEDULE_LIST: &str = "List all recurring scheduled tasks managed internally by euv-agent in ~/.euv-agent/config.json.";
@@ -830,7 +835,7 @@ pub const TOOL_DESC_CLIENT_SCHEDULE_RUN_NOW: &str =
 pub const TOOL_DESC_CLIENT_SET_THEME: &str = "Switch the client design scheme (any of the 17 DesignSchemes) and/or theme mode (light, dark, or toggle).";
 
 /// Tool description for `client_update_preferences`.
-pub const TOOL_DESC_CLIENT_UPDATE_PREFERENCES: &str = "Update persisted UI density, corner radius, font scale, reading lane width, sidebar width, auto-compaction settings, or custom system persona.";
+pub const TOOL_DESC_CLIENT_UPDATE_PREFERENCES: &str = "Update persisted UI density, corner radius, font scale, reading lane width, sidebar width, pane defaults, reduced motion, send dispatch mode, auto-compaction settings, workspace root allowlist, OS sandbox isolation, hot-update endpoint, or custom system persona.";
 
 /// Tool description for `client_switch_view`.
 pub const TOOL_DESC_CLIENT_SWITCH_VIEW: &str = "Switch the active center workbench view (core.chat, builtin.schedules, view.memory, view.deepsearch, view.replay, view.voice, builtin.skills, builtin.terminal, builtin.swarm, core.plugins).";
@@ -868,7 +873,7 @@ pub const TOOL_DESC_CLIENT_SET_PERMISSION_MODE: &str =
     "Switch the active execution permission mode (ask, auto, yolo, plan, or accept-edits).";
 
 /// Tool description for `client_compact_context`.
-pub const TOOL_DESC_CLIENT_COMPACT_CONTEXT: &str = "Compact the active conversation context window while retaining the most recent turns verbatim.";
+pub const TOOL_DESC_CLIENT_COMPACT_CONTEXT: &str = "Compact the active conversation context window while preserving the specified percentage (10..=80) of the context window verbatim.";
 
 /// Tool description for `client_voice_speak`.
 pub const TOOL_DESC_CLIENT_VOICE_SPEAK: &str =
@@ -927,7 +932,7 @@ pub const TOOL_DESC_CLIENT_UPDATE_CHARTER: &str =
     "Update the active task charter goal, constraints, or acceptance criteria.";
 
 /// Tool description for `client_voice_call`.
-pub const TOOL_DESC_CLIENT_VOICE_CALL: &str = "Control live real-time voice calls: start, end, toggle_mute, toggle_speaker, minimize, restore, set_audio_route, set_endpointing, interrupt, flush_utterance, or status.";
+pub const TOOL_DESC_CLIENT_VOICE_CALL: &str = "Control live real-time voice calls, voice model downloads/removals, and live camera/screen share: status, start, end, toggle_mute, toggle_speaker, minimize, restore, set_audio_route, set_endpointing, interrupt, flush_utterance, install_model, delete_model, toggle_camera, or toggle_screen_share.";
 
 /// Tool description for `client_update`.
 pub const TOOL_DESC_CLIENT_UPDATE: &str = "Control application updates and hot-swap WASM versions: status, check, download (wasm/installer), cancel, install, rollback, restore_builtin, or set_auto_install.";
@@ -936,19 +941,25 @@ pub const TOOL_DESC_CLIENT_UPDATE: &str = "Control application updates and hot-s
 pub const TOOL_DESC_CLIENT_SANDBOX: &str = "Inspect or configure the local execution sandbox: status, set_mode, add/remove read/write/denied paths, set_network, or clear_audit.";
 
 /// Tool description for `client_peer_a2a`.
-pub const TOOL_DESC_CLIENT_PEER_A2A: &str = "Control PC-mobile Peer Host and A2A networking: status, start_peer_host, stop_peer_host, disconnect_peer, probe_peer, start_a2a_server, stop_a2a_server, add_a2a_peer, remove_a2a_peer, or refresh_a2a_peers.";
+pub const TOOL_DESC_CLIENT_PEER_A2A: &str = "Control PC-mobile Peer Host, paired remote PCs, and A2A networking: status, start_peer_host, stop_peer_host, disconnect_peer, probe_peer, pair_uri, remove_peer, start_a2a_server, stop_a2a_server, add_a2a_peer, remove_a2a_peer, or refresh_a2a_peers.";
 
 /// Tool description for `client_signal_mesh`.
 pub const TOOL_DESC_CLIENT_SIGNAL_MESH: &str = "Control distributed multi-agent signaling pairing and network topology (1:1 direct, 1:N hub_spoke, N:M mesh, hybrid) over devhub.vip: status, health, create, join, topology, create_invite, relay, kick, leave, close, or set_server.";
 
 /// Tool description for `client_session_control`.
-pub const TOOL_DESC_CLIENT_SESSION_CONTROL: &str = "Control active session runs, logs, and sub-agent concurrency: status, cancel_turn, clear_logs, list_subagents, or set_max_subagents.";
+pub const TOOL_DESC_CLIENT_SESSION_CONTROL: &str = "Control active session runs, retries, attachments, logs, and sub-agent concurrency: status, cancel_turn, retry, regenerate, attach_file, clear_logs, list_subagents, or set_max_subagents.";
 
 /// Tool description for `client_extensions`.
-pub const TOOL_DESC_CLIENT_EXTENSIONS: &str = "Control progressive skills, MCP servers, and plugin snapshots: list_skills, load_skill, unload_skill, list_mcp, probe_mcp, probe_all_mcp, or refresh_plugins.";
+pub const TOOL_DESC_CLIENT_EXTENSIONS: &str = "Control progressive skills, managed .agents skills, MCP servers, sidebar plugin pinning, and plugins: list_skills, load_skill, unload_skill, install_skill, uninstall_skill, list_mcp, probe_mcp, probe_all_mcp, refresh_plugins, pin_sidebar, unpin_sidebar, or uninstall_plugin.";
 
 /// Tool description for `client_ui`.
 pub const TOOL_DESC_CLIENT_UI: &str = "Control client UI modals, overlays, drawers, and Settings tabs: status, open_settings, close_settings, open_overlay, close_overlay, toggle_overlay, or pop_overlay.";
+
+/// Tool description for `client_snapshot`.
+pub const TOOL_DESC_CLIENT_SNAPSHOT: &str = "Manage point-in-time conversation snapshots for the active thread: create, list, restore, or delete.";
+
+/// Tool description for `client_models_admin`.
+pub const TOOL_DESC_CLIENT_MODELS_ADMIN: &str = "Run upstream LLM provider catalog discovery or connectivity verification: fetch_models or test_connection.";
 
 /// Parameter description for `client_upsert_model.request_params`.
 pub const PARAM_DESC_REQUEST_PARAMS: &str = "Optional JSON object of arbitrary upstream request body parameters (replaces existing map; supports dot-paths such as reasoning.effort or generationConfig.temperature).";
@@ -1506,8 +1517,8 @@ pub(crate) const PARAM_DESC_PROFILE_ID: &str = "Configured LLM model profile ide
 pub(crate) const PARAM_DESC_PERMISSION_MODE: &str =
     "Execution permission posture: ask, auto, yolo, plan, or accept-edits.";
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) const PARAM_DESC_KEEP_RECENT_TURNS: &str =
-    "Optional number of latest turns to retain verbatim.";
+pub(crate) const PARAM_DESC_KEEP_RATIO_PCT: &str =
+    "Optional percentage (10..=80) of the context window retained verbatim during compaction.";
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PARAM_DESC_VOICE_TEXT: &str = "Plain text to speak aloud.";
 #[cfg(not(target_arch = "wasm32"))]
@@ -2185,3 +2196,196 @@ pub(crate) const ERR_HARNESS_SUBAGENT_MAX_DEPTH: &str = "maximum subagent delega
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const ERR_HARNESS_SUBAGENT_EMPTY_TASK: &str =
     "subagent requires a non-empty `task` string";
+
+/// JSON key `label` for `client_snapshot`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const JKEY_LABEL: &str = "label";
+
+/// JSON key `selector` for `client_snapshot`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const JKEY_SELECTOR: &str = "selector";
+
+/// JSON key `uri` for `client_peer_a2a`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const JKEY_URI: &str = "uri";
+
+/// JSON key `execution_target` for `client_create_thread`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const JKEY_EXECUTION_TARGET: &str = "execution_target";
+
+/// JSON key `message_id` for `client_session_control`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const JKEY_MESSAGE_ID: &str = "message_id";
+
+/// JSON key `auto_hide_chrome_on_scroll` for `client_update_preferences`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const JKEY_AUTO_HIDE_CHROME_ON_SCROLL: &str = "auto_hide_chrome_on_scroll";
+
+/// JSON key `reduced_motion` for `client_update_preferences`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const JKEY_REDUCED_MOTION: &str = "reduced_motion";
+
+/// JSON key `send_dispatch_mode` for `client_update_preferences`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const JKEY_SEND_DISPATCH_MODE: &str = "send_dispatch_mode";
+
+/// JSON key `default_left_pane_open` for `client_update_preferences`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const JKEY_DEFAULT_LEFT_PANE_OPEN: &str = "default_left_pane_open";
+
+/// JSON key `default_right_pane_open` for `client_update_preferences`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const JKEY_DEFAULT_RIGHT_PANE_OPEN: &str = "default_right_pane_open";
+
+/// JSON key `allowed_workspace_roots` for `client_update_preferences`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const JKEY_ALLOWED_WORKSPACE_ROOTS: &str = "allowed_workspace_roots";
+
+/// JSON key `sandbox_require_os_isolation` for `client_update_preferences`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const JKEY_SANDBOX_REQUIRE_OS_ISOLATION: &str = "sandbox_require_os_isolation";
+
+/// JSON key `hot_update_url` for `client_update_preferences`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const JKEY_HOT_UPDATE_URL: &str = "hot_update_url";
+
+/// JSON key `hot_update_project` for `client_update_preferences`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const JKEY_HOT_UPDATE_PROJECT: &str = "hot_update_project";
+
+/// JSON key `hot_update_channel` for `client_update_preferences`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const JKEY_HOT_UPDATE_CHANNEL: &str = "hot_update_channel";
+
+/// Parameter description for `client_create_thread.execution_target`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PARAM_DESC_EXECUTION_TARGET: &str =
+    "Optional execution target: local, remote:<pc_id>, or a paired PC identifier.";
+
+/// Parameter description for `client_update_preferences.auto_hide_chrome_on_scroll`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PARAM_DESC_AUTO_HIDE_CHROME: &str =
+    "Hide top header and bottom dock while scrolling downward in chat.";
+
+/// Parameter description for `client_update_preferences.reduced_motion`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PARAM_DESC_REDUCED_MOTION: &str =
+    "Reduce UI animations and transitions for accessibility.";
+
+/// Parameter description for `client_update_preferences.send_dispatch_mode`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PARAM_DESC_SEND_DISPATCH_MODE: &str =
+    "Prompt dispatch mode while streaming: queue or interrupt.";
+
+/// Parameter description for `client_update_preferences.default_left_pane_open`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PARAM_DESC_DEFAULT_LEFT_PANE_OPEN: &str =
+    "Open the desktop left navigation sidebar by default on launch.";
+
+/// Parameter description for `client_update_preferences.default_right_pane_open`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PARAM_DESC_DEFAULT_RIGHT_PANE_OPEN: &str =
+    "Open the right Code Explorer pane by default on launch.";
+
+/// Parameter description for `client_update_preferences.allowed_workspace_roots`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PARAM_DESC_ALLOWED_WORKSPACE_ROOTS: &str =
+    "Optional allowlist of parent directory paths permitted as workspace roots.";
+
+/// Parameter description for `client_update_preferences.sandbox_require_os_isolation`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PARAM_DESC_SANDBOX_REQUIRE_OS_ISOLATION: &str =
+    "Fail closed when native OS sandbox isolation is unavailable.";
+
+/// Parameter description for `client_update_preferences.hot_update_url`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PARAM_DESC_HOT_UPDATE_URL: &str =
+    "Hot-update server base URL (pass empty string to disconnect).";
+
+/// Parameter description for `client_update_preferences.hot_update_project`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PARAM_DESC_HOT_UPDATE_PROJECT: &str = "Hot-update release project identifier.";
+
+/// Parameter description for `client_update_preferences.hot_update_channel`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PARAM_DESC_HOT_UPDATE_CHANNEL: &str =
+    "Hot-update release channel (for example stable or nightly).";
+
+/// Parameter description for `client_voice_call.op`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PARAM_DESC_VOICE_CALL_OP: &str = "Operation: status, start, end, toggle_mute, toggle_speaker, minimize, restore, set_audio_route, set_endpointing, interrupt, flush_utterance, install_model, delete_model, toggle_camera, or toggle_screen_share.";
+
+/// Parameter description for `client_voice_call.model_id`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PARAM_DESC_VOICE_MODEL_ID: &str =
+    "Optional voice catalog model identifier for install_model or delete_model.";
+
+/// Parameter description for `client_peer_a2a.op`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PARAM_DESC_PEER_A2A_OP: &str = "Operation: status, start_peer_host, stop_peer_host, disconnect_peer, probe_peer, pair_uri, remove_peer, start_a2a_server, stop_a2a_server, add_a2a_peer, remove_a2a_peer, or refresh_a2a_peers.";
+
+/// Parameter description for `client_peer_a2a.uri`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PARAM_DESC_PEER_PAIR_URI: &str =
+    "Optional pairing URI (euv-pair://v1?... or euv-agent://pair?...) for pair_uri.";
+
+/// Parameter description for `client_session_control.op`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PARAM_DESC_SESSION_CONTROL_OP: &str = "Operation: status, cancel_turn, retry, regenerate, attach_file, clear_logs, list_subagents, or set_max_subagents.";
+
+/// Parameter description for `client_session_control.message_id`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PARAM_DESC_SESSION_MESSAGE_ID: &str =
+    "Optional target message identifier for retry or regenerate.";
+
+/// Parameter description for `client_session_control.path`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PARAM_DESC_SESSION_ATTACH_PATH: &str =
+    "Optional local file path to attach to the active composer draft.";
+
+/// Parameter description for `client_extensions.op`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PARAM_DESC_EXTENSIONS_OP: &str = "Operation: list_skills, load_skill, unload_skill, install_skill, uninstall_skill, list_mcp, probe_mcp, probe_all_mcp, refresh_plugins, pin_sidebar, unpin_sidebar, or uninstall_plugin.";
+
+/// Parameter description for `client_extensions.id`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PARAM_DESC_EXTENSIONS_ID: &str =
+    "Optional skill identifier, plugin/view identifier, or MCP server name.";
+
+/// Parameter description for `client_extensions.scope`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PARAM_DESC_EXTENSIONS_SCOPE: &str =
+    "Optional managed .agents skill scope: workspace or global.";
+
+/// Parameter description for `client_extensions.url`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PARAM_DESC_EXTENSIONS_URL: &str =
+    "Optional remote SKILL.md URL for install_skill.";
+
+/// Parameter description for `client_extensions.content`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PARAM_DESC_EXTENSIONS_CONTENT: &str =
+    "Optional raw SKILL.md Markdown content for local install_skill.";
+
+/// Parameter description for `client_snapshot.op`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PARAM_DESC_SNAPSHOT_OP: &str = "Operation: create, list, restore, or delete.";
+
+/// Parameter description for `client_snapshot.label`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PARAM_DESC_SNAPSHOT_LABEL: &str =
+    "Optional descriptive label when creating a snapshot.";
+
+/// Parameter description for `client_snapshot.selector`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PARAM_DESC_SNAPSHOT_SELECTOR: &str =
+    "Optional snapshot id, unique prefix, latest, or 1-based index for restore or delete.";
+
+/// Parameter description for `client_models_admin.op`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PARAM_DESC_MODELS_ADMIN_OP: &str = "Operation: fetch_models or test_connection.";
+
+/// Parameter description for `client_models_admin.profile_id`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PARAM_DESC_MODELS_ADMIN_PROFILE_ID: &str =
+    "Optional model profile identifier (defaults to the active model form draft).";

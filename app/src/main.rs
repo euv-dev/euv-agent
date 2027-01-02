@@ -503,10 +503,8 @@ fn main() {
                 }
             }
             if let Some(remote_url) = connect_url {
-                match state.connect_remote_peer(&remote_url, &pair_token) {
-                    Ok(info) => println!("peer_connected={}", info.get_display_name()),
-                    Err(err) => eprintln!("{err}"),
-                }
+                state.connect_remote_peer_async(&remote_url, &pair_token, false);
+                println!("peer_connecting={remote_url}");
             }
             let stats: FrameStats = run_interactive_agent(&mut app, &state);
             print_frame_stats(&stats);

@@ -23,11 +23,10 @@ pub(crate) struct OpenUiTokenCursor<'a> {
     pub(crate) pos: usize,
 }
 
-/// Compilation context accumulating reactive state and synthesized `@Action` handlers for a compiled OpenUI-Lang block.
-#[derive(Default)]
-pub(crate) struct OpenUiCompileCtx {
-    /// Hoisted program bindings.
-    pub(crate) bindings: BTreeMap<String, OpenUiExpr>,
+/// Compilation context accumulating reactive state and synthesized `@Action` handlers for a compiled OpenUI-Lang block while borrowing hoisted bindings without cloning.
+pub(crate) struct OpenUiCompileCtx<'a> {
+    /// Borrowed hoisted program bindings.
+    pub(crate) bindings: &'a BTreeMap<String, OpenUiExpr>,
     /// Initial reactive state map populated from `state = { ... }` or interactive controls.
     pub(crate) initial_state: BTreeMap<String, serde_json::Value>,
     /// Synthesized interactive handler pipelines keyed by deterministic action IDs.

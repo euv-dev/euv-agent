@@ -1,13 +1,45 @@
 use super::*;
 
-/// Returns the process-wide Tokio serialization lock protecting session snapshot file writes.
+/// Returns the per-thread sharded Tokio lock protecting session snapshot and transcript file I/O.
+///
+/// # Arguments
+///
+/// - `&str` - Conversation thread identifier mapped deterministically to a lock shard.
 ///
 /// # Returns
 ///
-/// - `&'static SnapshotIoLock` - Shared snapshot I/O lock.
+/// - `&'static SnapshotIoLock` - Per-thread shard I/O lock.
 #[cfg(not(target_arch = "wasm32"))]
-fn snapshot_io_lock() -> &'static SnapshotIoLock {
-    SNAPSHOT_IO_LOCK.get_or_init(|| RwLock::new(()))
+fn snapshot_io_lock_for_thread(thread_id: &str) -> &'static SnapshotIoLock {
+    let shards: &SnapshotIoLockShards =
+        SNAPSHOT_IO_LOCK_TABLE.get_or_init(|| from_fn(|_: usize| RwLock::new(())));
+    let stem: String = sanitize_snapshot_thread_stem(thread_id);
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in stem.as_bytes().iter() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    &shards[(hash as usize) % SNAPSHOT_IO_LOCK_SHARDS]
+}
+
+/// Returns the dedicated Tokio lock protecting cross-session `experience.eng` ledger I/O.
+///
+/// # Returns
+///
+/// - `&'static SnapshotIoLock` - Shared experience ledger I/O lock.
+#[cfg(not(target_arch = "wasm32"))]
+fn experience_io_lock() -> &'static SnapshotIoLock {
+    EXPERIENCE_IO_LOCK.get_or_init(|| RwLock::new(()))
+}
+
+/// Returns the process-wide cached NDJSON transcript tail metadata table.
+///
+/// # Returns
+///
+/// - `&'static TranscriptTailCache` - Cached `(file_len, seg_count, max_seg_num, last_end_turn)` table.
+#[cfg(not(target_arch = "wasm32"))]
+fn transcript_tail_cache() -> &'static TranscriptTailCache {
+    TRANSCRIPT_TAIL_CACHE.get_or_init(|| RwLock::new(HashMap::new()))
 }
 
 /// Converts a thread identifier into a safe, bounded ASCII filename stem free of path separators.
@@ -87,12 +119,8 @@ pub(crate) fn thread_snapshot_file_path(data_dir: &Path, thread_id: &str) -> Pat
 /// - `SessionSnapshotBundle` - Loaded bundle, or an empty bundle when absent or unrecoverable.
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub(crate) fn load_thread_snapshot_bundle(
-    data_dir: &Path,
-    thread_id: &str,
-) -> SessionSnapshotBundle {
+fn load_thread_snapshot_bundle_unlocked(data_dir: &Path, thread_id: &str) -> SessionSnapshotBundle {
     let path: PathBuf = thread_snapshot_file_path(data_dir, thread_id);
-    let _guard: RwLockReadGuard<'_, ()> = AgentSafeSync::rwlock_read(snapshot_io_lock());
     let empty: SessionSnapshotBundle = SessionSnapshotBundle::new(
         SESSION_SNAPSHOT_FILE_VERSION,
         thread_id.to_string(),
@@ -111,6 +139,27 @@ pub(crate) fn load_thread_snapshot_bundle(
     let recovered: SessionSnapshotBundle = load_backup_snapshot_bundle(&path, empty);
     let _: Option<PathBuf> = AgentConfigStore::quarantine_corrupt_file(&path);
     recovered
+}
+
+/// Loads a [`SessionSnapshotBundle`] for `thread_id` with `.bak` fallback and corrupt-file quarantine.
+///
+/// # Arguments
+///
+/// - `&Path` - Persistent agent data directory.
+/// - `&str` - Conversation thread identifier.
+///
+/// # Returns
+///
+/// - `SessionSnapshotBundle` - Loaded bundle, or an empty bundle when absent or unrecoverable.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub(crate) fn load_thread_snapshot_bundle(
+    data_dir: &Path,
+    thread_id: &str,
+) -> SessionSnapshotBundle {
+    let _guard: RwLockReadGuard<'_, ()> =
+        AgentSafeSync::rwlock_read(snapshot_io_lock_for_thread(thread_id));
+    load_thread_snapshot_bundle_unlocked(data_dir, thread_id)
 }
 
 /// Attempts to load a sibling `.bak` snapshot bundle when the primary file is empty or corrupt.
@@ -174,7 +223,7 @@ pub(crate) fn load_thread_snapshot_bundle(
 ///
 /// - `Result<(), String>` - `Ok(())` on durable commit or diagnostic error.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn save_thread_snapshot_bundle(
+fn save_thread_snapshot_bundle_unlocked(
     data_dir: &Path,
     bundle: &SessionSnapshotBundle,
     max_keep: usize,
@@ -190,8 +239,29 @@ pub(crate) fn save_thread_snapshot_bundle(
     }
     let payload: String = to_string(&trimmed).map_err(|err: Error| err.to_string())?;
     let path: PathBuf = thread_snapshot_file_path(data_dir, trimmed.get_thread_id());
-    let _guard: RwLockWriteGuard<'_, ()> = AgentSafeSync::rwlock_write(snapshot_io_lock());
     AgentConfigStore::write_file_atomically(&path, payload.as_bytes(), None, true)
+}
+
+/// Persists `bundle` atomically while holding its per-thread shard write lock.
+///
+/// # Arguments
+///
+/// - `&Path` - Persistent agent data directory.
+/// - `&SessionSnapshotBundle` - Snapshot bundle to persist.
+/// - `usize` - Maximum number of snapshots retained per thread.
+///
+/// # Returns
+///
+/// - `Result<(), String>` - `Ok(())` on durable commit or diagnostic error.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn save_thread_snapshot_bundle(
+    data_dir: &Path,
+    bundle: &SessionSnapshotBundle,
+    max_keep: usize,
+) -> Result<(), String> {
+    let _guard: RwLockWriteGuard<'_, ()> =
+        AgentSafeSync::rwlock_write(snapshot_io_lock_for_thread(bundle.get_thread_id()));
+    save_thread_snapshot_bundle_unlocked(data_dir, bundle, max_keep)
 }
 
 /// No-op snapshot persistence stub on WebAssembly targets (in-memory store lives in `app`).
@@ -320,6 +390,13 @@ pub(crate) fn append_thread_snapshot(
     max_keep: usize,
 ) -> Result<SessionSnapshotBundle, String> {
     let thread_id: String = record.get_thread_id().clone();
+    #[cfg(not(target_arch = "wasm32"))]
+    let _guard: RwLockWriteGuard<'_, ()> =
+        AgentSafeSync::rwlock_write(snapshot_io_lock_for_thread(&thread_id));
+    #[cfg(not(target_arch = "wasm32"))]
+    let mut bundle: SessionSnapshotBundle =
+        load_thread_snapshot_bundle_unlocked(data_dir, &thread_id);
+    #[cfg(target_arch = "wasm32")]
     let mut bundle: SessionSnapshotBundle = load_thread_snapshot_bundle(data_dir, &thread_id);
     let seq_hint: usize = bundle.get_snapshots().len().saturating_add(1);
     let norm_label: String =
@@ -334,6 +411,9 @@ pub(crate) fn append_thread_snapshot(
         bundle.get_mut_snapshots().rotate_left(drop_n);
         bundle.get_mut_snapshots().truncate(cap);
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    save_thread_snapshot_bundle_unlocked(data_dir, &bundle, cap)?;
+    #[cfg(target_arch = "wasm32")]
     save_thread_snapshot_bundle(data_dir, &bundle, cap)?;
     Ok(bundle)
 }
@@ -354,9 +434,19 @@ pub(crate) fn delete_thread_snapshot(
     thread_id: &str,
     selector: &str,
 ) -> Result<(SessionSnapshotRecord, SessionSnapshotBundle), String> {
+    #[cfg(not(target_arch = "wasm32"))]
+    let _guard: RwLockWriteGuard<'_, ()> =
+        AgentSafeSync::rwlock_write(snapshot_io_lock_for_thread(thread_id));
+    #[cfg(not(target_arch = "wasm32"))]
+    let mut bundle: SessionSnapshotBundle =
+        load_thread_snapshot_bundle_unlocked(data_dir, thread_id);
+    #[cfg(target_arch = "wasm32")]
     let mut bundle: SessionSnapshotBundle = load_thread_snapshot_bundle(data_dir, thread_id);
     let idx: usize = resolve_snapshot_index(bundle.get_snapshots(), selector)?;
     let removed: SessionSnapshotRecord = bundle.get_mut_snapshots().remove(idx);
+    #[cfg(not(target_arch = "wasm32"))]
+    save_thread_snapshot_bundle_unlocked(data_dir, &bundle, MAX_SESSION_SNAPSHOTS_PER_THREAD)?;
+    #[cfg(target_arch = "wasm32")]
     save_thread_snapshot_bundle(data_dir, &bundle, MAX_SESSION_SNAPSHOTS_PER_THREAD)?;
     Ok((removed, bundle))
 }
@@ -451,7 +541,55 @@ pub(crate) fn format_transcript_archive_pointer(segment: &ArchivedTranscriptSegm
     )
 }
 
-/// Loads the persisted [`ArchivedTranscriptBundle`] for `thread_id`, returning an empty bundle when absent or unreadable.
+/// Parses either a legacy monolithic JSON [`ArchivedTranscriptBundle`] or an append-only NDJSON segment stream.
+///
+/// # Arguments
+///
+/// - `&str` - Raw UTF-8 archive file contents.
+/// - `&str` - Thread identifier used for NDJSON bundle assembly.
+///
+/// # Returns
+///
+/// - `ArchivedTranscriptBundle` - Parsed transcript archive bundle.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+fn parse_archived_transcript_contents(raw: &str, thread_id: &str) -> ArchivedTranscriptBundle {
+    let trimmed: &str = raw.trim();
+    if trimmed.is_empty() {
+        return ArchivedTranscriptBundle::new(
+            ARCHIVED_TRANSCRIPT_SCHEMA_VERSION,
+            thread_id.to_string(),
+            Vec::new(),
+        );
+    }
+    if trimmed.starts_with(TRANSCRIPT_LEGACY_BUNDLE_PREFIX)
+        && let Ok(parsed) = from_str::<ArchivedTranscriptBundle>(trimmed)
+    {
+        return parsed;
+    }
+    let mut segments: Vec<ArchivedTranscriptSegment> = Vec::new();
+    for line in trimmed.lines() {
+        let clean: &str = line.trim();
+        if clean.is_empty() {
+            continue;
+        }
+        if let Ok(seg) = from_str::<ArchivedTranscriptSegment>(clean) {
+            segments.push(seg);
+        }
+    }
+    if segments.is_empty()
+        && let Ok(parsed) = from_str::<ArchivedTranscriptBundle>(trimmed)
+    {
+        return parsed;
+    }
+    ArchivedTranscriptBundle::new(
+        ARCHIVED_TRANSCRIPT_SCHEMA_VERSION,
+        thread_id.to_string(),
+        segments,
+    )
+}
+
+/// Loads the archived pre-compaction transcript bundle for `thread_id` supporting both NDJSON and legacy JSON bundles.
 ///
 /// # Arguments
 ///
@@ -468,21 +606,16 @@ pub(crate) fn load_archived_transcript_bundle(
     thread_id: &str,
 ) -> ArchivedTranscriptBundle {
     let path: PathBuf = thread_transcript_file_path(data_dir, thread_id);
-    let _guard: RwLockReadGuard<'_, ()> = AgentSafeSync::rwlock_read(snapshot_io_lock());
-    let empty: ArchivedTranscriptBundle = ArchivedTranscriptBundle::new(
-        ARCHIVED_TRANSCRIPT_SCHEMA_VERSION,
-        thread_id.to_string(),
-        Vec::new(),
-    );
+    let _guard: RwLockReadGuard<'_, ()> =
+        AgentSafeSync::rwlock_read(snapshot_io_lock_for_thread(thread_id));
     let Ok(raw) = fs::read_to_string(&path) else {
-        return empty;
+        return ArchivedTranscriptBundle::new(
+            ARCHIVED_TRANSCRIPT_SCHEMA_VERSION,
+            thread_id.to_string(),
+            Vec::new(),
+        );
     };
-    if !raw.trim().is_empty()
-        && let Ok(parsed) = from_str::<ArchivedTranscriptBundle>(&raw)
-    {
-        return parsed;
-    }
-    empty
+    parse_archived_transcript_contents(&raw, thread_id)
 }
 
 /// Returns an empty archived transcript bundle stub on WebAssembly targets.
@@ -539,10 +672,61 @@ pub(crate) fn append_archived_transcript_segment(
         thread_id.trim()
     };
     let path: PathBuf = thread_transcript_file_path(data_dir, clean_tid);
-    let _guard: RwLockWriteGuard<'_, ()> = AgentSafeSync::rwlock_write(snapshot_io_lock());
+    let _guard: RwLockWriteGuard<'_, ()> =
+        AgentSafeSync::rwlock_write(snapshot_io_lock_for_thread(clean_tid));
+    let existing_len: Option<u64> = fs::metadata(&path).ok().map(|m: Metadata| m.len());
+    let cached_tail: Option<(u64, usize, usize, usize)> = {
+        let cache_guard: RwLockReadGuard<'_, HashMap<PathBuf, (u64, usize, usize, usize)>> =
+            AgentSafeSync::rwlock_read(transcript_tail_cache());
+        cache_guard.get(&path).copied()
+    };
+    if let (Some(disk_len), Some((cached_len, seg_count, max_seg_num, last_end_turn))) =
+        (existing_len, cached_tail)
+        && disk_len == cached_len
+        && seg_count < MAX_TRANSCRIPT_SEGMENTS_PER_THREAD
+    {
+        let next_num: usize = max_seg_num.saturating_add(1);
+        let start_turn: usize = if seg_count == 0 {
+            0
+        } else {
+            last_end_turn.saturating_add(1)
+        };
+        for (idx, entry) in entries.iter_mut().enumerate() {
+            let _: &mut ArchivedTranscriptEntry =
+                entry.set_turn_index(start_turn.saturating_add(idx));
+        }
+        let end_turn: usize = start_turn.saturating_add(entries.len().saturating_sub(1));
+        let segment: ArchivedTranscriptSegment = ArchivedTranscriptSegment::new(
+            format!("{TRANSCRIPT_SEGMENT_ID_PREFIX}{next_num}"),
+            clean_tid.to_string(),
+            now_epoch_ms,
+            trigger.to_string(),
+            start_turn,
+            end_turn,
+            entries,
+        );
+        let mut line: String = to_string(&segment).map_err(|err: Error| err.to_string())?;
+        line.push('\n');
+        if let Some(parent) = path.parent() {
+            let _: io::Result<()> = fs::create_dir_all(parent);
+        }
+        let mut file: File = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .map_err(|err: io::Error| err.to_string())?;
+        file.write_all(line.as_bytes())
+            .map_err(|err: io::Error| err.to_string())?;
+        let new_len: u64 = disk_len.saturating_add(line.len() as u64);
+        let mut cache_guard: RwLockWriteGuard<'_, HashMap<PathBuf, (u64, usize, usize, usize)>> =
+            AgentSafeSync::rwlock_write(transcript_tail_cache());
+        let _: Option<(u64, usize, usize, usize)> =
+            cache_guard.insert(path, (new_len, seg_count + 1, next_num, end_turn));
+        return Ok(segment);
+    }
     let mut bundle: ArchivedTranscriptBundle = fs::read_to_string(&path)
         .ok()
-        .and_then(|raw: String| from_str::<ArchivedTranscriptBundle>(&raw).ok())
+        .map(|raw: String| parse_archived_transcript_contents(&raw, clean_tid))
         .unwrap_or_else(|| {
             ArchivedTranscriptBundle::new(
                 ARCHIVED_TRANSCRIPT_SCHEMA_VERSION,
@@ -590,8 +774,24 @@ pub(crate) fn append_archived_transcript_segment(
             .get_mut_segments()
             .truncate(MAX_TRANSCRIPT_SEGMENTS_PER_THREAD);
     }
-    let payload: String = to_string(&bundle).map_err(|err: Error| err.to_string())?;
-    AgentConfigStore::write_file_atomically(&path, payload.as_bytes(), None, true)?;
+    let mut ndjson: String = String::new();
+    for seg in bundle.get_segments().iter() {
+        let encoded: String = to_string(seg).map_err(|err: Error| err.to_string())?;
+        ndjson.push_str(&encoded);
+        ndjson.push('\n');
+    }
+    AgentConfigStore::write_file_atomically(&path, ndjson.as_bytes(), None, true)?;
+    let mut cache_guard: RwLockWriteGuard<'_, HashMap<PathBuf, (u64, usize, usize, usize)>> =
+        AgentSafeSync::rwlock_write(transcript_tail_cache());
+    let _: Option<(u64, usize, usize, usize)> = cache_guard.insert(
+        path,
+        (
+            ndjson.len() as u64,
+            bundle.get_segments().len(),
+            next_num,
+            end_turn,
+        ),
+    );
     Ok(segment)
 }
 
@@ -1038,7 +1238,7 @@ pub(crate) fn record_verified_insight(
         topic.trim()
     };
     let path: PathBuf = experience_ledger_file_path(data_dir);
-    let _guard: RwLockWriteGuard<'_, ()> = AgentSafeSync::rwlock_write(snapshot_io_lock());
+    let _guard: RwLockWriteGuard<'_, ()> = AgentSafeSync::rwlock_write(experience_io_lock());
     let mut index: EngramMemoryIndex = load_experience_ledger_unlocked(&path);
     let entry_key: String = format!("{clean_tid}:{clean_topic}");
     let conflict: Option<String> = index.observe_entry(&entry_key, clean_topic, clean_insight);
@@ -1098,7 +1298,7 @@ pub(crate) fn recall_verified_insights(
         return Vec::new();
     }
     let path: PathBuf = experience_ledger_file_path(data_dir);
-    let _guard: RwLockReadGuard<'_, ()> = AgentSafeSync::rwlock_read(snapshot_io_lock());
+    let _guard: RwLockReadGuard<'_, ()> = AgentSafeSync::rwlock_read(experience_io_lock());
     let index: EngramMemoryIndex = load_experience_ledger_unlocked(&path);
     index.recall_text(query, top_k)
 }
@@ -1142,7 +1342,7 @@ pub(crate) fn ask_verified_insight_grounded(
     query: &str,
 ) -> GroundedPreCheckResult {
     let path: PathBuf = experience_ledger_file_path(data_dir);
-    let _guard: RwLockReadGuard<'_, ()> = AgentSafeSync::rwlock_read(snapshot_io_lock());
+    let _guard: RwLockReadGuard<'_, ()> = AgentSafeSync::rwlock_read(experience_io_lock());
     let index: EngramMemoryIndex = load_experience_ledger_unlocked(&path);
     index.ask_grounded(query)
 }

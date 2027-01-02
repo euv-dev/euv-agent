@@ -527,15 +527,20 @@ fn stream_part_path_for(target: &Path) -> PathBuf {
 /// - `Option<(u64, Option<u64>)>` - Parsed `(range_start, optional_total_len)` when valid, or `None` when malformed.
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-fn parse_stream_content_range(header_val: &str) -> Option<(u64, Option<u64>)> {
+pub(crate) fn parse_stream_content_range(header_val: &str) -> Option<(u64, Option<u64>)> {
     let trimmed: &str = header_val.trim();
-    let lower_prefix_ok: bool = trimmed.len() >= HTTP_CONTENT_RANGE_BYTES_PREFIX.len()
-        && trimmed[..HTTP_CONTENT_RANGE_BYTES_PREFIX.len()]
-            .eq_ignore_ascii_case(HTTP_CONTENT_RANGE_BYTES_PREFIX);
+    let prefix_len: usize = HTTP_CONTENT_RANGE_BYTES_PREFIX.len();
+    let lower_prefix_ok: bool =
+        trimmed
+            .as_bytes()
+            .get(..prefix_len)
+            .is_some_and(|head: &[u8]| {
+                head.eq_ignore_ascii_case(HTTP_CONTENT_RANGE_BYTES_PREFIX.as_bytes())
+            });
     if !lower_prefix_ok {
         return None;
     }
-    let spec: &str = trimmed[HTTP_CONTENT_RANGE_BYTES_PREFIX.len()..].trim();
+    let spec: &str = trimmed.get(prefix_len..)?.trim();
     let (range_part, total_part): (&str, &str) = spec.split_once('/')?;
     let (start_str, end_str): (&str, &str) = range_part.split_once('-')?;
     let start: u64 = start_str.trim().parse::<u64>().ok()?;

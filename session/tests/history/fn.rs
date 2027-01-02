@@ -150,3 +150,48 @@ fn reconcile_timeline_prune_approval_gates_and_derive_title() {
     );
     assert_eq!(title, "Fix login race condition");
 }
+
+#[test]
+fn sanitize_assistant_display_cow_preserves_borrows_and_handles_fences_and_sentinels() {
+    let clean_stream: Cow<'_, str> =
+        WireHistoryBuilder::sanitize_assistant_display_cow("Line 1\nLine 2\n", true);
+    assert!(matches!(clean_stream, Cow::Borrowed("Line 1\nLine 2\n")));
+    let clean_code: &str = "Before\n```rust\nlet x: usize = 1;\n```\nAfter";
+    let clean_code_out: Cow<'_, str> =
+        WireHistoryBuilder::sanitize_assistant_display_cow(clean_code, false);
+    assert!(matches!(clean_code_out, Cow::Borrowed(val) if val == clean_code));
+    let padded_clean: Cow<'_, str> =
+        WireHistoryBuilder::sanitize_assistant_display_cow("  trimmed body  ", false);
+    assert!(matches!(padded_clean, Cow::Borrowed("trimmed body")));
+    let sentinel_trimmed: Cow<'_, str> =
+        WireHistoryBuilder::sanitize_assistant_display_cow("Hello<!-- GOAL_COMPLETE -->", false);
+    assert_eq!(sentinel_trimmed.as_ref(), "Hello");
+    let sentinel_padded: Cow<'_, str> = WireHistoryBuilder::sanitize_assistant_display_cow(
+        "  Hello  <!-- GOAL_COMPLETE -->  ",
+        false,
+    );
+    assert_eq!(sentinel_padded.as_ref(), "Hello");
+    let subagent_fence: Cow<'_, str> = WireHistoryBuilder::sanitize_assistant_display_cow(
+        "Top\n```SUBAGENT\n{\"name\":\"a\"}\n```\nBottom",
+        true,
+    );
+    assert_eq!(subagent_fence.as_ref(), "Top\nBottom");
+    let spawn_fence: Cow<'_, str> = WireHistoryBuilder::sanitize_assistant_display_cow(
+        "Top\n```Agent-Spawn\n{\"name\":\"b\"}\n```\nBottom",
+        true,
+    );
+    assert_eq!(spawn_fence.as_ref(), "Top\nBottom");
+    let triple_nl: Cow<'_, str> =
+        WireHistoryBuilder::sanitize_assistant_display_cow("A\n\n\nB", false);
+    assert_eq!(triple_nl.as_ref(), "A\n\nB");
+    let prefixed: Cow<'_, str> = WireHistoryBuilder::sanitize_assistant_display_cow(
+        "[LOOP RUN tick 1]\nActual reply",
+        false,
+    );
+    assert_eq!(prefixed.as_ref(), "Actual reply");
+    let xml_notice: Cow<'_, str> = WireHistoryBuilder::sanitize_assistant_display_cow(
+        "<system-reminder>secret</system-reminder>\nVisible",
+        false,
+    );
+    assert_eq!(xml_notice.as_ref(), "Visible");
+}

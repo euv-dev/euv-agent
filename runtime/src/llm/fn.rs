@@ -1811,6 +1811,11 @@ pub(crate) fn build_client_control_tool_schemas() -> Vec<Value> {
                     JVAL_STRING,
                     PARAM_DESC_INITIAL_MESSAGE,
                 ),
+                (
+                    JKEY_EXECUTION_TARGET,
+                    JVAL_STRING,
+                    PARAM_DESC_EXECUTION_TARGET,
+                ),
             ],
             &[],
         ),
@@ -1907,10 +1912,52 @@ pub(crate) fn build_client_control_tool_schemas() -> Vec<Value> {
                     JVAL_STRING,
                     PARAM_DESC_CUSTOM_PERSONA,
                 ),
+                (
+                    JKEY_AUTO_HIDE_CHROME_ON_SCROLL,
+                    JVAL_BOOLEAN,
+                    PARAM_DESC_AUTO_HIDE_CHROME,
+                ),
                 (JKEY_DESIGN_SCHEME, JVAL_STRING, PARAM_DESC_THEME_SCHEME),
                 (JKEY_THEME_MODE, JVAL_STRING, PARAM_DESC_THEME_MODE),
                 (JKEY_UI_LOCALE, JVAL_STRING, PARAM_DESC_LOCALE),
                 (JKEY_OUTPUT_LEVEL, JVAL_STRING, PARAM_DESC_OUTPUT_LEVEL),
+                (JKEY_REDUCED_MOTION, JVAL_BOOLEAN, PARAM_DESC_REDUCED_MOTION),
+                (
+                    JKEY_SEND_DISPATCH_MODE,
+                    JVAL_STRING,
+                    PARAM_DESC_SEND_DISPATCH_MODE,
+                ),
+                (
+                    JKEY_DEFAULT_LEFT_PANE_OPEN,
+                    JVAL_BOOLEAN,
+                    PARAM_DESC_DEFAULT_LEFT_PANE_OPEN,
+                ),
+                (
+                    JKEY_DEFAULT_RIGHT_PANE_OPEN,
+                    JVAL_BOOLEAN,
+                    PARAM_DESC_DEFAULT_RIGHT_PANE_OPEN,
+                ),
+                (
+                    JKEY_ALLOWED_WORKSPACE_ROOTS,
+                    JVAL_ARRAY,
+                    PARAM_DESC_ALLOWED_WORKSPACE_ROOTS,
+                ),
+                (
+                    JKEY_SANDBOX_REQUIRE_OS_ISOLATION,
+                    JVAL_BOOLEAN,
+                    PARAM_DESC_SANDBOX_REQUIRE_OS_ISOLATION,
+                ),
+                (JKEY_HOT_UPDATE_URL, JVAL_STRING, PARAM_DESC_HOT_UPDATE_URL),
+                (
+                    JKEY_HOT_UPDATE_PROJECT,
+                    JVAL_STRING,
+                    PARAM_DESC_HOT_UPDATE_PROJECT,
+                ),
+                (
+                    JKEY_HOT_UPDATE_CHANNEL,
+                    JVAL_STRING,
+                    PARAM_DESC_HOT_UPDATE_CHANNEL,
+                ),
             ],
             &[],
         ),
@@ -1980,11 +2027,7 @@ pub(crate) fn build_client_control_tool_schemas() -> Vec<Value> {
         build_tool_schema(
             TOOL_CLIENT_COMPACT_CONTEXT,
             TOOL_DESC_CLIENT_COMPACT_CONTEXT,
-            vec![(
-                JKEY_KEEP_RECENT_TURNS,
-                JVAL_INTEGER,
-                PARAM_DESC_KEEP_RECENT_TURNS,
-            )],
+            vec![(JKEY_KEEP_RATIO_PCT, JVAL_INTEGER, PARAM_DESC_KEEP_RATIO_PCT)],
             &[],
         ),
         build_tool_schema(
@@ -2194,11 +2237,7 @@ pub(crate) fn build_client_control_tool_schemas() -> Vec<Value> {
             TOOL_CLIENT_VOICE_CALL,
             TOOL_DESC_CLIENT_VOICE_CALL,
             vec![
-                (
-                    JKEY_CLIENT_OP,
-                    JVAL_STRING,
-                    "Operation: status, start, end, toggle_mute, toggle_speaker, minimize, restore, set_audio_route, set_endpointing, interrupt, or flush_utterance.",
-                ),
+                (JKEY_CLIENT_OP, JVAL_STRING, PARAM_DESC_VOICE_CALL_OP),
                 (
                     JKEY_THREAD_ID,
                     JVAL_STRING,
@@ -2214,6 +2253,7 @@ pub(crate) fn build_client_control_tool_schemas() -> Vec<Value> {
                     JVAL_STRING,
                     "Optional VAD endpointing profile: turbo, balanced, or relaxed.",
                 ),
+                (JKEY_CLIENT_MODEL_ID, JVAL_STRING, PARAM_DESC_VOICE_MODEL_ID),
             ],
             &[JKEY_CLIENT_OP],
         ),
@@ -2271,11 +2311,7 @@ pub(crate) fn build_client_control_tool_schemas() -> Vec<Value> {
             TOOL_CLIENT_PEER_A2A,
             TOOL_DESC_CLIENT_PEER_A2A,
             vec![
-                (
-                    JKEY_CLIENT_OP,
-                    JVAL_STRING,
-                    "Operation: status, start_peer_host, stop_peer_host, disconnect_peer, probe_peer, start_a2a_server, stop_a2a_server, add_a2a_peer, remove_a2a_peer, or refresh_a2a_peers.",
-                ),
+                (JKEY_CLIENT_OP, JVAL_STRING, PARAM_DESC_PEER_A2A_OP),
                 (
                     JKEY_BIND_ADDR,
                     JVAL_STRING,
@@ -2293,6 +2329,7 @@ pub(crate) fn build_client_control_tool_schemas() -> Vec<Value> {
                     JVAL_STRING,
                     "Optional A2A peer endpoint URL.",
                 ),
+                (JKEY_URI, JVAL_STRING, PARAM_DESC_PEER_PAIR_URI),
             ],
             &[JKEY_CLIENT_OP],
         ),
@@ -2300,11 +2337,7 @@ pub(crate) fn build_client_control_tool_schemas() -> Vec<Value> {
             TOOL_CLIENT_SESSION_CONTROL,
             TOOL_DESC_CLIENT_SESSION_CONTROL,
             vec![
-                (
-                    JKEY_CLIENT_OP,
-                    JVAL_STRING,
-                    "Operation: status, cancel_turn, clear_logs, list_subagents, or set_max_subagents.",
-                ),
+                (JKEY_CLIENT_OP, JVAL_STRING, PARAM_DESC_SESSION_CONTROL_OP),
                 (
                     JKEY_THREAD_ID,
                     JVAL_STRING,
@@ -2315,6 +2348,8 @@ pub(crate) fn build_client_control_tool_schemas() -> Vec<Value> {
                     JVAL_INTEGER,
                     "Optional maximum concurrent sub-agent count.",
                 ),
+                (JKEY_MESSAGE_ID, JVAL_STRING, PARAM_DESC_SESSION_MESSAGE_ID),
+                (JKEY_PATH, JVAL_STRING, PARAM_DESC_SESSION_ATTACH_PATH),
             ],
             &[JKEY_CLIENT_OP],
         ),
@@ -2322,16 +2357,11 @@ pub(crate) fn build_client_control_tool_schemas() -> Vec<Value> {
             TOOL_CLIENT_EXTENSIONS,
             TOOL_DESC_CLIENT_EXTENSIONS,
             vec![
-                (
-                    JKEY_CLIENT_OP,
-                    JVAL_STRING,
-                    "Operation: list_skills, load_skill, unload_skill, list_mcp, probe_mcp, probe_all_mcp, or refresh_plugins.",
-                ),
-                (
-                    JKEY_ID,
-                    JVAL_STRING,
-                    "Optional skill identifier or MCP server name.",
-                ),
+                (JKEY_CLIENT_OP, JVAL_STRING, PARAM_DESC_EXTENSIONS_OP),
+                (JKEY_ID, JVAL_STRING, PARAM_DESC_EXTENSIONS_ID),
+                (JKEY_SIGNAL_SCOPE, JVAL_STRING, PARAM_DESC_EXTENSIONS_SCOPE),
+                (JKEY_URL, JVAL_STRING, PARAM_DESC_EXTENSIONS_URL),
+                (JKEY_CONTENT, JVAL_STRING, PARAM_DESC_EXTENSIONS_CONTENT),
             ],
             &[JKEY_CLIENT_OP],
         ),
@@ -2400,6 +2430,29 @@ pub(crate) fn build_client_control_tool_schemas() -> Vec<Value> {
                     PARAM_DESC_SIGNAL_TARGET_ROLE,
                 ),
                 (JKEY_SIGNAL_MESSAGE, JVAL_STRING, PARAM_DESC_SIGNAL_MESSAGE),
+            ],
+            &[JKEY_CLIENT_OP],
+        ),
+        build_tool_schema(
+            TOOL_CLIENT_SNAPSHOT,
+            TOOL_DESC_CLIENT_SNAPSHOT,
+            vec![
+                (JKEY_CLIENT_OP, JVAL_STRING, PARAM_DESC_SNAPSHOT_OP),
+                (JKEY_LABEL, JVAL_STRING, PARAM_DESC_SNAPSHOT_LABEL),
+                (JKEY_SELECTOR, JVAL_STRING, PARAM_DESC_SNAPSHOT_SELECTOR),
+            ],
+            &[JKEY_CLIENT_OP],
+        ),
+        build_tool_schema(
+            TOOL_CLIENT_MODELS_ADMIN,
+            TOOL_DESC_CLIENT_MODELS_ADMIN,
+            vec![
+                (JKEY_CLIENT_OP, JVAL_STRING, PARAM_DESC_MODELS_ADMIN_OP),
+                (
+                    JKEY_PROFILE_ID,
+                    JVAL_STRING,
+                    PARAM_DESC_MODELS_ADMIN_PROFILE_ID,
+                ),
             ],
             &[JKEY_CLIENT_OP],
         ),
@@ -5637,7 +5690,7 @@ fn resolve_active_vision_frame(
     allow_native_capture: bool,
 ) -> Option<LiveVisionFrame> {
     let cached: Option<LiveVisionFrame> = engine.latest_vision_frame(source);
-    let now_secs: u64 = current_vision_epoch_secs();
+    let now_secs: u64 = current_runtime_epoch_secs();
     let cached_is_fresh: bool = cached.as_ref().is_some_and(|frame: &LiveVisionFrame| {
         let facing_ok: bool = match source {
             VisionCaptureSource::Camera => frame.try_get_facing() == Some(facing),
@@ -6706,21 +6759,6 @@ pub(crate) fn has_http_proxy_env() -> bool {
     })
 }
 
-/// Returns the shared process-wide `rustls::ClientConfig` pinned to HTTP/1.1 ALPN.
-///
-/// # Returns
-///
-/// - `Result<Arc<ClientConfig>, String>` - Cached TLS client configuration with WebPKI root certificates or initialization error.
-#[cfg(not(target_arch = "wasm32"))]
-fn shared_llm_tls_config() -> Result<Arc<ClientConfig>, String> {
-    SHARED_LLM_TLS_CONFIG
-        .get_or_init(|| {
-            let roots: RootCertStore = RootCertStore::from_iter(TLS_SERVER_ROOTS.iter().cloned());
-            build_tls_client_config(roots, vec![b"http/1.1".to_vec()])
-        })
-        .clone()
-}
-
 /// Returns `true` when `host` matches an entry in `NO_PROXY` / `no_proxy`.
 ///
 /// # Arguments
@@ -6859,7 +6897,10 @@ fn wrap_tcp_in_tls_stream(tcp: TcpStream, host: &str) -> Result<LiveHttpStream, 
         Ok(name) => name,
         Err(err) => return Err(format!("invalid TLS server name `{host}`: {err}")),
     };
-    let tls_cfg: Arc<ClientConfig> = shared_llm_tls_config()?;
+    let tls_cfg: Arc<ClientConfig> =
+        shared_http1_tls_config().map_err(|err: http_request::Error| {
+            format!("TLS handshake initialization failed: {err}")
+        })?;
     let tls_conn: ClientConnection = match ClientConnection::new(tls_cfg, server_name) {
         Ok(conn) => conn,
         Err(err) => return Err(format!("TLS handshake initialization failed: {err}")),
@@ -7535,7 +7576,110 @@ pub(crate) fn is_prompt_cache_key_rejected_error(err: &str) -> bool {
             .any(|marker: &&str| lower.contains(*marker))
 }
 
-/// Applies cached endpoint compatibility overrides (`prompt_cache_key` omission) to an outgoing JSON request payload unless the user explicitly pinned `prompt_cache_key` in `request_params`.
+/// Returns the shared process-wide registry of `(base_url, wire_api, model_id)` keys requiring `max_tokens` parameter rewriting.
+///
+/// # Returns
+///
+/// - `&'static RwLock<HashMap<String, &'static str>>` - Shared lock guarding cached replacement parameter names.
+fn max_tokens_rewrite_endpoints() -> &'static RwLock<HashMap<String, &'static str>> {
+    MAX_TOKENS_REWRITE_ENDPOINTS.get_or_init(|| RwLock::new(HashMap::new()))
+}
+
+/// Builds the normalized `(base_url, wire_api, model_id)` identifier keying in-process `max_tokens` rewrite decisions.
+///
+/// # Arguments
+///
+/// - `&ModelProviderProfile` - Target provider profile.
+///
+/// # Returns
+///
+/// - `String` - Normalized lowercase endpoint, wire-API, and model identifier key.
+fn max_tokens_compat_key(profile: &ModelProviderProfile) -> String {
+    format!(
+        "{}|{}|{}",
+        profile.normalized_base_url().to_ascii_lowercase(),
+        profile.get_wire_api().display_label(),
+        profile.get_model_id().trim().to_ascii_lowercase()
+    )
+}
+
+/// Looks up any cached `max_tokens` replacement key (`max_completion_tokens` or `max_output_tokens`) for `compat_key`.
+///
+/// # Arguments
+///
+/// - `&str` - Normalized endpoint and model identifier from `max_tokens_compat_key`.
+///
+/// # Returns
+///
+/// - `Option<&'static str>` - Replacement JSON parameter key when cached.
+fn cached_max_tokens_replacement(compat_key: &str) -> Option<&'static str> {
+    let guard: RwLockReadGuard<'_, HashMap<String, &'static str>> =
+        safe_rwlock_read(max_tokens_rewrite_endpoints());
+    guard.get(compat_key).copied()
+}
+
+/// Records `replacement` as the required `max_tokens` replacement parameter for `compat_key`.
+///
+/// # Arguments
+///
+/// - `&str` - Normalized endpoint and model identifier from `max_tokens_compat_key`.
+/// - `&'static str` - Replacement JSON parameter key (`max_completion_tokens` or `max_output_tokens`).
+fn record_max_tokens_replacement(compat_key: &str, replacement: &'static str) {
+    let mut guard: RwLockWriteGuard<'_, HashMap<String, &'static str>> =
+        safe_rwlock_write(max_tokens_rewrite_endpoints());
+    let _: Option<&'static str> = guard.insert(compat_key.to_string(), replacement);
+}
+
+/// Detects an upstream HTTP 400 or 422 rejection of `max_tokens` that specifies `max_completion_tokens` or `max_output_tokens` instead.
+///
+/// # Arguments
+///
+/// - `&str` - Formatted upstream provider error string.
+///
+/// # Returns
+///
+/// - `Option<&'static str>` - Replacement JSON key name when rewriting and retrying once is safe.
+pub(crate) fn detect_max_tokens_replacement_key(err: &str) -> Option<&'static str> {
+    let lower: String = err.to_ascii_lowercase();
+    if !is_http_400_or_422_lower(&lower) || !lower.contains(JKEY_MAX_TOKENS) {
+        return None;
+    }
+    let rejected: bool = PROMPT_CACHE_KEY_REJECT_MARKERS
+        .iter()
+        .any(|marker: &&str| lower.contains(*marker));
+    if !rejected {
+        return None;
+    }
+    if lower.contains(JKEY_MAX_COMPLETION_TOKENS) {
+        Some(JKEY_MAX_COMPLETION_TOKENS)
+    } else if lower.contains(JKEY_MAX_OUTPUT_TOKENS) {
+        Some(JKEY_MAX_OUTPUT_TOKENS)
+    } else {
+        None
+    }
+}
+
+/// Rewrites `max_tokens` in `obj` to `target_key` (or removes `max_tokens` when `target_key` is already set).
+///
+/// # Arguments
+///
+/// - `&mut Map<String, Value>` - Mutable JSON payload object.
+/// - `&str` - Replacement parameter name (`max_completion_tokens` or `max_output_tokens`).
+///
+/// # Returns
+///
+/// - `bool` - `true` when `max_tokens` was present and mutated.
+fn rewrite_max_tokens_param(obj: &mut Map<String, Value>, target_key: &str) -> bool {
+    let Some(val) = obj.remove(JKEY_MAX_TOKENS) else {
+        return false;
+    };
+    if !obj.contains_key(target_key) {
+        let _: Option<Value> = obj.insert(target_key.to_string(), val);
+    }
+    true
+}
+
+/// Applies cached endpoint compatibility overrides (`prompt_cache_key` omission and `max_tokens` rewriting) to an outgoing JSON request payload.
 ///
 /// # Arguments
 ///
@@ -7545,22 +7689,25 @@ pub(crate) fn apply_cached_provider_param_compat(
     profile: &ModelProviderProfile,
     payload: &mut Value,
 ) {
-    if profile
-        .get_request_params()
-        .contains_key(JKEY_PROMPT_CACHE_KEY)
-    {
-        return;
-    }
-    let endpoint_id: String = prompt_cache_key_endpoint_id(profile);
     let Some(obj) = payload.as_object_mut() else {
         return;
     };
-    if endpoint_rejects_prompt_cache_key(&endpoint_id) {
-        let _: Option<Value> = obj.remove(JKEY_PROMPT_CACHE_KEY);
+    if !profile
+        .get_request_params()
+        .contains_key(JKEY_PROMPT_CACHE_KEY)
+    {
+        let endpoint_id: String = prompt_cache_key_endpoint_id(profile);
+        if endpoint_rejects_prompt_cache_key(&endpoint_id) {
+            let _: Option<Value> = obj.remove(JKEY_PROMPT_CACHE_KEY);
+        }
+    }
+    let compat_key: String = max_tokens_compat_key(profile);
+    if let Some(target_key) = cached_max_tokens_replacement(&compat_key) {
+        let _: bool = rewrite_max_tokens_param(obj, target_key);
     }
 }
 
-/// Mutates `payload` in place and caches endpoint compatibility when `err_msg` is an HTTP 400/422 rejection of an auto-injected `prompt_cache_key`.
+/// Mutates `payload` in place and caches endpoint compatibility when `err_msg` is an HTTP 400/422 rejection of an auto-injected `prompt_cache_key` or an unsupported `max_tokens` parameter.
 ///
 /// # Arguments
 ///
@@ -7570,26 +7717,35 @@ pub(crate) fn apply_cached_provider_param_compat(
 ///
 /// # Returns
 ///
-/// - `bool` - `true` when the auto-injected `prompt_cache_key` was stripped and retrying is safe.
+/// - `bool` - `true` when `payload` was updated and retrying once is safe.
 pub(crate) fn try_mutate_payload_for_param_error(
     profile: &ModelProviderProfile,
     payload: &mut Value,
     err_msg: &str,
 ) -> bool {
-    if profile
-        .get_request_params()
-        .contains_key(JKEY_PROMPT_CACHE_KEY)
-    {
-        return false;
-    }
     let Some(obj) = payload.as_object_mut() else {
         return false;
     };
-    if obj.contains_key(JKEY_PROMPT_CACHE_KEY) && is_prompt_cache_key_rejected_error(err_msg) {
+    if !profile
+        .get_request_params()
+        .contains_key(JKEY_PROMPT_CACHE_KEY)
+        && obj.contains_key(JKEY_PROMPT_CACHE_KEY)
+        && is_prompt_cache_key_rejected_error(err_msg)
+    {
         let _: Option<Value> = obj.remove(JKEY_PROMPT_CACHE_KEY);
         let endpoint_id: String = prompt_cache_key_endpoint_id(profile);
         mark_endpoint_rejects_prompt_cache_key(&endpoint_id);
         return true;
+    }
+    if obj.contains_key(JKEY_MAX_TOKENS)
+        && let Some(target_key) = detect_max_tokens_replacement_key(err_msg)
+    {
+        let mutated: bool = rewrite_max_tokens_param(obj, target_key);
+        if mutated {
+            let compat_key: String = max_tokens_compat_key(profile);
+            record_max_tokens_replacement(&compat_key, target_key);
+            return true;
+        }
     }
     false
 }
@@ -9445,6 +9601,8 @@ where
         let mut active_records: Vec<AgentCallRecord> = Vec::with_capacity(calls.len());
         let mut descriptors: Vec<ToolCallDescriptor> = Vec::with_capacity(calls.len());
         let has_parallel_plugin: bool = parallel_plugin_dispatcher.is_some();
+        let plugin_tool_index: HashMap<&str, &PluginToolSpec> =
+            ToolExecutionScheduler::build_plugin_index(plugin_tools);
         for (idx, call) in calls.iter().enumerate() {
             on_event(LlmStreamEvent::ToolStarted(call.get_name().clone()));
             let preflight: PreFlightValidationResult =
@@ -9513,12 +9671,12 @@ where
                     on_event(LlmStreamEvent::SubagentStarted(start_ev));
                 }
             }
-            let mut desc: ToolCallDescriptor = ToolExecutionScheduler::classify_call(
+            let mut desc: ToolCallDescriptor = ToolExecutionScheduler::classify_call_indexed(
                 idx,
                 call.get_call_id(),
                 call.get_name(),
                 &normalized_args,
-                plugin_tools,
+                &plugin_tool_index,
                 has_parallel_plugin,
             );
             if matches!(

@@ -225,7 +225,8 @@ fn mount_analytics_kpi_card(
 /// # Arguments
 ///
 /// - `&AnalyticsDashboardSnapshot` - Active aggregated dashboard snapshot.
-/// - `f32` - Active logical viewport width in pixels.
+/// - `bool` - `true` on compact mobile viewports.
+/// - `u16` - Quantized KPI grid column count (`2`, `3`, or `5`).
 /// - `ThemeTokens` - Active design tokens.
 ///
 /// # Returns
@@ -233,18 +234,11 @@ fn mount_analytics_kpi_card(
 /// - `NodeId` - Mounted responsive KPI grid node handle.
 fn mount_analytics_kpi_grid(
     snap: &AnalyticsDashboardSnapshot,
-    vp_width: f32,
+    is_compact: bool,
+    cols: u16,
     tokens: ThemeTokens,
 ) -> NodeId {
     let locale: AppLocale = current_ui_locale();
-    let is_compact: bool = vp_width < ANALYTICS_COMPACT_BP_PX;
-    let cols: u16 = if vp_width >= ANALYTICS_WIDE_KPI_BP_PX {
-        5
-    } else if vp_width >= ANALYTICS_MID_KPI_BP_PX {
-        3
-    } else {
-        2
-    };
     let tok_val: String = format_analytics_tokens(snap.get_total_tokens());
     let tok_cap: String = format!(
         "↑{} · ↓{}",
@@ -1648,12 +1642,23 @@ pub(crate) fn render_analytics_dashboard_view(
         Flex::Shrink(FlexFactor::None)
     };
     let select_thread_cb: Rc<dyn Fn(&str)> = Rc::clone(&select_thread_cb);
-    let build_body = move || -> Vec<NodeId> {
-        let cur_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
-        let snap: AnalyticsDashboardSnapshot = snapshot_sig.get();
+    let analytics_bp_memo: Memo<(bool, u16)> = Memo::new(move || {
         let vp_w: f32 = vp_sig.get().get_width();
         let is_compact: bool = vp_w < ANALYTICS_COMPACT_BP_PX;
-        let kpi_node: NodeId = mount_analytics_kpi_grid(&snap, vp_w, cur_tok);
+        let cols: u16 = if vp_w >= ANALYTICS_WIDE_KPI_BP_PX {
+            5
+        } else if vp_w >= ANALYTICS_MID_KPI_BP_PX {
+            3
+        } else {
+            2
+        };
+        (is_compact, cols)
+    });
+    let build_body = move || -> Vec<NodeId> {
+        let cur_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
+        let (is_compact, kpi_cols): (bool, u16) = analytics_bp_memo.get();
+        let snap: AnalyticsDashboardSnapshot = snapshot_sig.get();
+        let kpi_node: NodeId = mount_analytics_kpi_grid(&snap, is_compact, kpi_cols, cur_tok);
         let trend_node: NodeId =
             mount_token_trend_card(&snap, is_compact, open_fs_cb.clone(), cur_tok);
         let heatmap_node: NodeId =

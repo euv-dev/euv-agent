@@ -117,8 +117,23 @@ fn term_id_matches_query(id: u64, needle_lower: &str) -> bool {
     if digits.is_empty() || !digits.bytes().all(|byte: u8| byte.is_ascii_digit()) {
         return false;
     }
-    let id_text: String = format!("#{id}");
-    id_text.contains(needle_lower)
+    let mut stack_buf: [u8; 24] = [0u8; 24];
+    let mut pos: usize = stack_buf.len();
+    let mut n: u64 = id;
+    if n == 0 {
+        pos -= 1;
+        stack_buf[pos] = b'0';
+    } else {
+        while n > 0 && pos > 1 {
+            pos -= 1;
+            stack_buf[pos] = b'0' + (n % 10) as u8;
+            n /= 10;
+        }
+    }
+    pos -= 1;
+    stack_buf[pos] = b'#';
+    let id_slice: &str = from_utf8(&stack_buf[pos..]).unwrap_or("");
+    id_slice.contains(needle_lower)
 }
 
 /// Checks whether a [`LogEntry`] matches the active case-insensitive substring filter across message, source, timestamp, and entry ID.
@@ -140,37 +155,6 @@ fn term_entry_matches_query(entry: &LogEntry, needle_lower: &str) -> bool {
         || term_contains_needle(entry.get_source(), needle_lower)
         || term_contains_needle(entry.get_timestamp(), needle_lower)
         || term_id_matches_query(entry.get_id(), needle_lower)
-}
-
-/// Counts capped matching log rows without cloning the history.
-///
-/// # Arguments
-///
-/// - `Signal<Vec<LogEntry>>` - Tracked structured log history.
-/// - `usize` - Active level filter index.
-/// - `&str` - Lowercased trimmed search query.
-///
-/// # Returns
-///
-/// - `(usize, usize)` - Visible capped count and total history length.
-#[must_use]
-fn term_log_summary(
-    logs_sig: Signal<Vec<LogEntry>>,
-    active_filter: usize,
-    needle_lower: &str,
-) -> (usize, usize) {
-    logs_sig.with_ref(|entries: &Vec<LogEntry>| {
-        let shown_count: usize = entries
-            .iter()
-            .rev()
-            .filter(|entry: &&LogEntry| {
-                term_level_matches_filter(entry.get_level(), active_filter)
-                    && term_entry_matches_query(entry, needle_lower)
-            })
-            .take(TERM_MAX_RENDERED_LOGS)
-            .count();
-        (shown_count, entries.len())
-    })
 }
 
 /// Clones only the newest capped matching log rows for node construction.
@@ -249,7 +233,7 @@ fn term_level_accent_color(level: LogLevel, pal: ThemePalette) -> Color {
     match level {
         LogLevel::Trace | LogLevel::Debug => pal.get_border(),
         LogLevel::Info => pal.get_primary(),
-        LogLevel::Warn | LogLevel::Error => tone_bg,
+        LogLevel::Warn | LogLevel::Error | LogLevel::Custom(_) => tone_bg,
     }
 }
 
@@ -495,43 +479,48 @@ where
     btn
 }
 
-/// Mounts a single click-to-expand terminal log entry with a crisp disclosure chevron header and indented full-detail drawer when expanded.
+/// Mounts one clickable terminal log row whose expand/collapse and copy states react locally via fine-grained per-row memos without tearing down sibling rows.
 ///
 /// # Arguments
 ///
-/// - `usize` - Visual row index for subtle alternating row shading.
-/// - `&LogEntry` - Structured log record to display.
-/// - `(bool, bool)` - Row state flags `(is_expanded, is_copied)`.
-/// - `(Signal<BTreeSet<u64>>, Signal<Option<u64>>)` - Reactive `(expanded_ids, copied_id)` signals.
+/// - `usize` - Visual row index for zebra striping.
+/// - `&LogEntry` - Structured log record.
+/// - `(Signal<BTreeSet<u64>>, Signal<Option<u64>>)` - Shared expanded-ID set and copied-ID signals.
 /// - `AppLocale` - Active UI locale.
-/// - `ThemeTokens` - Active design tokens.
+/// - `ThemeTokens` - Active theme tokens.
 ///
 /// # Returns
 ///
-/// - `NodeId` - Mounted expandable log row container handle.
+/// - `NodeId` - Retained expandable log row node.
 #[must_use]
 fn mount_expandable_log_row(
     vis_idx: usize,
     entry: &LogEntry,
-    flags: (bool, bool),
     signals: (Signal<BTreeSet<u64>>, Signal<Option<u64>>),
     locale: AppLocale,
     tokens: ThemeTokens,
 ) -> NodeId {
-    let (is_expanded, is_copied): (bool, bool) = flags;
     let (expanded_ids, copied_id): (Signal<BTreeSet<u64>>, Signal<Option<u64>>) = signals;
     let pal: ThemePalette = tokens.get_palette();
     let entry_id: u64 = entry.get_id();
+    let row_expanded: Memo<bool> =
+        Memo::new(move || expanded_ids.with_ref(|set: &BTreeSet<u64>| set.contains(&entry_id)));
+    let row_copied: Memo<bool> = Memo::new(move || copied_id.get() == Some(entry_id));
+    let initial_expanded: bool = ReactiveRuntime::untracked(|| row_expanded.get());
     let (lvl_lbl, lvl_tone): (&'static str, EuvTone) =
         EuvLogViewer::log_level_meta(entry.get_level());
     let (badge_raw_bg, badge_raw_fg): (Color, Color) = lvl_tone.colors(pal);
     let card_bg: Color = pal.get_card();
-    let idle_bg: Color = if is_expanded {
-        ThemeTokens::blend_over(pal.get_accent().with_alpha(90), card_bg)
-    } else if vis_idx.is_multiple_of(2) {
+    let collapsed_bg: Color = if vis_idx.is_multiple_of(2) {
         card_bg
     } else {
         ThemeTokens::blend_over(pal.get_muted().with_alpha(64), card_bg)
+    };
+    let expanded_bg: Color = ThemeTokens::blend_over(pal.get_accent().with_alpha(90), card_bg);
+    let idle_bg: Color = if initial_expanded {
+        expanded_bg
+    } else {
+        collapsed_bg
     };
     let hover_bg: Color = ThemeTokens::blend_over(pal.get_accent().with_alpha(130), card_bg);
     let badge_bg: Color = ThemeTokens::blend_over(badge_raw_bg, idle_bg);
@@ -553,7 +542,14 @@ fn mount_expandable_log_row(
     let paint_chev = move |bounds: Rect, dl: &mut DisplayList| {
         let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
         let fg: Color = UiThemeState::remap_color(chev_base_fg, tokens, live_tok);
-        EuvIcon::draw_disclosure_chevron(is_expanded, bounds, dl, fg);
+        let is_exp_now: bool = ReactiveRuntime::untracked(|| row_expanded.get());
+        EuvIcon::draw_disclosure_chevron(is_exp_now, bounds, dl, fg);
+    };
+    let chev_node: NodeId = view! {
+        canvas {
+            style: chev_style
+            painter: paint_chev
+        }
     };
     let ts_style: Style = style! {
         Width::Size(Length::Number(66.0))
@@ -630,20 +626,21 @@ fn mount_expandable_log_row(
         Paint::Background(hover_bg)
     }
     .get_paint();
-    let a11y_prefix: &str = if is_expanded {
+    let a11y_prefix: &str = if initial_expanded {
         t(locale, I18N_KEY_TERMINAL_A11Y_ROW_COLLAPSE)
     } else {
         t(locale, I18N_KEY_TERMINAL_A11Y_ROW_EXPAND)
     };
     let a11y_row: String = format!("{a11y_prefix} #{entry_id}");
     let on_toggle_row = move |_: &Event| {
-        let mut next: BTreeSet<u64> = expanded_ids.get_untracked();
-        if next.contains(&entry_id) {
-            let _: bool = next.remove(&entry_id);
-        } else {
-            let _: bool = next.insert(entry_id);
-        }
-        let _: bool = expanded_ids.set(next);
+        let _: bool = expanded_ids.update(|set: &mut BTreeSet<u64>| {
+            if set.contains(&entry_id) {
+                let _: bool = set.remove(&entry_id);
+            } else {
+                let _: bool = set.insert(entry_id);
+            }
+            true
+        });
     };
     let ts_owned: String = entry.get_timestamp().clone();
     let lvl_owned: String = lvl_lbl.to_string();
@@ -653,10 +650,7 @@ fn mount_expandable_log_row(
             role: A11yRole::Button
             a11y_label: a11y_row
             on_click: on_toggle_row
-            canvas {
-                style: chev_style
-                painter: paint_chev
-            }
+            { chev_node }
             text {
                 style: ts_style
                 { ts_owned }
@@ -679,7 +673,8 @@ fn mount_expandable_log_row(
         }
     };
     let ctx: Context = Context::current();
-    ctx.get_scene().with_write(
+    let scene_hdr: SceneHandle = ctx.get_scene().clone();
+    scene_hdr.with_write(
         |tree: &mut SceneTree| {
             if let Some(node) = tree.get_node_mut(header_node) {
                 let _: &mut SceneNode = node.set_hover_style(Some(header_hover_paint));
@@ -687,6 +682,152 @@ fn mount_expandable_log_row(
         },
         (),
     );
+    let detail_entry_ts: String = entry.get_timestamp().clone();
+    let detail_entry_src: String = src_text;
+    let detail_entry_msg: String = entry.get_message().clone();
+    let detail_entry_lvl: LogLevel = entry.get_level();
+    let copy_payload_shared: String = term_format_copy_payload(entry);
+    let build_detail_slot = move || -> Vec<NodeId> {
+        if !row_expanded.get() {
+            return Vec::new();
+        }
+        let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
+        let live_pal: ThemePalette = live_tok.get_palette();
+        let live_card_bg: Color = live_pal.get_card();
+        let detail_bg: Color =
+            ThemeTokens::blend_over(live_pal.get_muted().with_alpha(150), live_card_bg);
+        let detail_fg: Color =
+            live_pal.readable_foreground_with(live_pal.get_foreground(), detail_bg);
+        let detail_muted_fg: Color =
+            live_pal.readable_foreground_with(live_pal.get_muted_foreground(), detail_bg);
+        let accent_color: Color = term_level_accent_color(detail_entry_lvl, live_pal);
+        let accent_bar_style: Style = style! {
+            Width::Size(Length::Number(2.5))
+            Flex::Shrink(FlexFactor::None)
+            Flex::AlignSelf(AlignSelf::Stretch)
+            Paint::Background(accent_color)
+            Paint::Radius(Length::Number(RADIUS_PILL))
+        };
+        let meta_text: String = format!(
+            "#{} · {} · {} · {}",
+            entry_id, detail_entry_ts, detail_entry_src, lvl_lbl
+        );
+        let meta_style: Style = style! {
+            Flex::Grow(FlexFactor::One)
+            Flex::Shrink(FlexFactor::One)
+            Width::Min(Length::Number(0.0))
+            Text::Family(FontFamily::Monospace)
+            Text::Size(Length::Number(10.5))
+            Text::Weight(FontWeight::Medium)
+            Text::Color(detail_muted_fg)
+            Layout::Overflow(Overflow::Hidden)
+            Text::Overflow(TextOverflow::Ellipsis)
+            Text::SelectMode(TextSelectMode::SelectAndCopy)
+        };
+        let copy_payload_btn: String = copy_payload_shared.clone();
+        let build_copy_btn = move || -> Vec<NodeId> {
+            let is_copied_now: bool = row_copied.get();
+            let copy_lbl: &str = if is_copied_now {
+                t(locale, I18N_KEY_CHAT_BTN_COPIED)
+            } else {
+                t(locale, I18N_KEY_CHAT_BTN_COPY)
+            };
+            let copy_payload_click: String = copy_payload_btn.clone();
+            let on_copy = move |_: &Event| {
+                let copy_ctx: Context = Context::current();
+                let _: bool = copy_ctx.copy_to_clipboard(copy_payload_click.as_str());
+                let _: bool = copied_id.set_if_changed(Some(entry_id));
+            };
+            vec![mount_term_pill_button(
+                copy_lbl,
+                t(locale, I18N_KEY_TERMINAL_A11Y_COPY_ENTRY),
+                is_copied_now,
+                live_tok,
+                on_copy,
+            )]
+        };
+        let copy_slot_style: Style = style! {
+            Flex::Direction(FlexDirection::Row)
+            Flex::AlignItems(AlignItems::Center)
+            Flex::Shrink(FlexFactor::None)
+        };
+        let copy_slot: NodeId = view! {
+            row {
+                style: copy_slot_style
+                bind_children: build_copy_btn
+            }
+        };
+        let meta_row_style: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Row)
+            Flex::JustifyContent(JustifyContent::SpaceBetween)
+            Flex::AlignItems(AlignItems::Center)
+            Space::Gap(Length::Number(8.0))
+            Flex::Shrink(FlexFactor::None)
+        };
+        let full_msg_text: String = detail_entry_msg.clone();
+        let full_msg_style: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Width::Max(Length::Percent(100.0))
+            Text::Family(FontFamily::Monospace)
+            Text::Size(Length::Number(12.0))
+            Text::LineHeight(LineHeight::Number(1.48))
+            Text::Color(detail_fg)
+            Text::Overflow(TextOverflow::Wrap)
+            Text::SelectMode(TextSelectMode::SelectAndCopy)
+        };
+        let detail_col_style: Style = style! {
+            Flex::Grow(FlexFactor::One)
+            Flex::Shrink(FlexFactor::One)
+            Width::Min(Length::Number(0.0))
+            Flex::Direction(FlexDirection::Column)
+            Space::Gap(Length::Number(6.0))
+        };
+        let detail_row_style: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Flex::Shrink(FlexFactor::None)
+            Flex::Direction(FlexDirection::Row)
+            Flex::AlignItems(AlignItems::Stretch)
+            Space::Gap(Length::Number(10.0))
+            Space::Padding(Edges::new(8.0, 12.0, 10.0, 26.0))
+            Paint::Background(detail_bg)
+        };
+        let detail_node: NodeId = view! {
+            row {
+                style: detail_row_style
+                row {
+                    style: accent_bar_style
+                }
+                column {
+                    style: detail_col_style
+                    row {
+                        style: meta_row_style
+                        text {
+                            style: meta_style
+                            { meta_text }
+                        }
+                        { copy_slot }
+                    }
+                    text {
+                        style: full_msg_style
+                        { full_msg_text }
+                    }
+                }
+            }
+        };
+        vec![detail_node]
+    };
+    let detail_slot_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Flex::Shrink(FlexFactor::None)
+        Flex::Direction(FlexDirection::Column)
+    };
+    let detail_slot: NodeId = view! {
+        column {
+            style: detail_slot_style
+            bind_children: build_detail_slot
+        }
+    };
     let sep_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Height::Size(Length::Number(1.0))
@@ -704,132 +845,63 @@ fn mount_expandable_log_row(
         Flex::Direction(FlexDirection::Column)
         Space::Gap(Length::Number(0.0))
     };
-    if !is_expanded {
-        return view! {
-            column {
-                style: wrap_style
-                role: A11yRole::ListItem
-                { header_node }
-                { sep_node }
-            }
-        };
-    }
-    let detail_bg: Color = ThemeTokens::blend_over(pal.get_muted().with_alpha(150), card_bg);
-    let detail_fg: Color = pal.readable_foreground_with(pal.get_foreground(), detail_bg);
-    let detail_muted_fg: Color =
-        pal.readable_foreground_with(pal.get_muted_foreground(), detail_bg);
-    let accent_color: Color = term_level_accent_color(entry.get_level(), pal);
-    let accent_bar_style: Style = style! {
-        Width::Size(Length::Number(2.5))
-        Flex::Shrink(FlexFactor::None)
-        Flex::AlignSelf(AlignSelf::Stretch)
-        Paint::Background(accent_color)
-        Paint::Radius(Length::Number(RADIUS_PILL))
-    };
-    let meta_text: String = format!(
-        "#{} · {} · {} · {}",
-        entry_id,
-        entry.get_timestamp(),
-        src_text,
-        lvl_lbl
-    );
-    let meta_style: Style = style! {
-        Flex::Grow(FlexFactor::One)
-        Flex::Shrink(FlexFactor::One)
-        Width::Min(Length::Number(0.0))
-        Text::Family(FontFamily::Monospace)
-        Text::Size(Length::Number(10.5))
-        Text::Weight(FontWeight::Medium)
-        Text::Color(detail_muted_fg)
-        Layout::Overflow(Overflow::Hidden)
-        Text::Overflow(TextOverflow::Ellipsis)
-        Text::SelectMode(TextSelectMode::SelectAndCopy)
-    };
-    let copy_payload: String = term_format_copy_payload(entry);
-    let copy_lbl: &str = if is_copied {
-        t(locale, I18N_KEY_CHAT_BTN_COPIED)
-    } else {
-        t(locale, I18N_KEY_CHAT_BTN_COPY)
-    };
-    let on_copy = move |_: &Event| {
-        let copy_ctx: Context = Context::current();
-        let _: bool = copy_ctx.copy_to_clipboard(copy_payload.as_str());
-        let _: bool = copied_id.set(Some(entry_id));
-    };
-    let copy_btn: NodeId = mount_term_pill_button(
-        copy_lbl,
-        t(locale, I18N_KEY_TERMINAL_A11Y_COPY_ENTRY),
-        is_copied,
-        tokens,
-        on_copy,
-    );
-    let meta_row_style: Style = style! {
-        Width::Size(Length::Percent(100.0))
-        Flex::Direction(FlexDirection::Row)
-        Flex::JustifyContent(JustifyContent::SpaceBetween)
-        Flex::AlignItems(AlignItems::Center)
-        Space::Gap(Length::Number(8.0))
-        Flex::Shrink(FlexFactor::None)
-    };
-    let full_msg_text: String = entry.get_message().clone();
-    let full_msg_style: Style = style! {
-        Width::Size(Length::Percent(100.0))
-        Width::Max(Length::Percent(100.0))
-        Text::Family(FontFamily::Monospace)
-        Text::Size(Length::Number(12.0))
-        Text::LineHeight(LineHeight::Number(1.48))
-        Text::Color(detail_fg)
-        Text::Overflow(TextOverflow::Wrap)
-        Text::SelectMode(TextSelectMode::SelectAndCopy)
-    };
-    let detail_col_style: Style = style! {
-        Flex::Grow(FlexFactor::One)
-        Flex::Shrink(FlexFactor::One)
-        Width::Min(Length::Number(0.0))
-        Flex::Direction(FlexDirection::Column)
-        Space::Gap(Length::Number(6.0))
-    };
-    let detail_row_style: Style = style! {
-        Width::Size(Length::Percent(100.0))
-        Flex::Shrink(FlexFactor::None)
-        Flex::Direction(FlexDirection::Row)
-        Flex::AlignItems(AlignItems::Stretch)
-        Space::Gap(Length::Number(10.0))
-        Space::Padding(Edges::new(8.0, 12.0, 10.0, 26.0))
-        Paint::Background(detail_bg)
-    };
-    let detail_node: NodeId = view! {
-        row {
-            style: detail_row_style
-            row {
-                style: accent_bar_style
-            }
-            column {
-                style: detail_col_style
-                row {
-                    style: meta_row_style
-                    text {
-                        style: meta_style
-                        { meta_text }
-                    }
-                    { copy_btn }
-                }
-                text {
-                    style: full_msg_style
-                    { full_msg_text }
-                }
-            }
-        }
-    };
-    view! {
+    let row_root: NodeId = view! {
         column {
             style: wrap_style
             role: A11yRole::ListItem
             { header_node }
-            { detail_node }
+            { detail_slot }
             { sep_node }
         }
-    }
+    };
+    let last_exp_state: Cell<bool> = Cell::new(initial_expanded);
+    let scene_exp: SceneHandle = scene_hdr.clone();
+    let (exp_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        Effect::new(move || {
+            let is_exp_now: bool = row_expanded.get();
+            if last_exp_state.get() == is_exp_now {
+                return;
+            }
+            last_exp_state.set(is_exp_now);
+            let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
+            let raw_bg: Color = if is_exp_now {
+                expanded_bg
+            } else {
+                collapsed_bg
+            };
+            let next_bg: Color = UiThemeState::remap_color(raw_bg, tokens, live_tok);
+            let next_prefix: &str = if is_exp_now {
+                t(locale, I18N_KEY_TERMINAL_A11Y_ROW_COLLAPSE)
+            } else {
+                t(locale, I18N_KEY_TERMINAL_A11Y_ROW_EXPAND)
+            };
+            let next_a11y: String = format!("{next_prefix} #{entry_id}");
+            scene_exp.with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(node) = tree.get_node_mut(header_node) {
+                        let _: &mut PaintStyle = node
+                            .get_mut_style()
+                            .get_mut_paint()
+                            .set_background(Some(next_bg));
+                        if let Some(mut props) = node.a11y_props_ref().cloned() {
+                            let _: &mut A11yProps = props.set_label(next_a11y);
+                            let _: &mut SceneNode = node.set_a11y(Some(props));
+                        }
+                        tree.mark_dirty(header_node, DIRTY_PAINT);
+                    }
+                    tree.mark_dirty(chev_node, DIRTY_PAINT);
+                },
+                (),
+            );
+        })
+    });
+    scene_hdr.with_write(
+        |tree: &mut SceneTree| {
+            tree.attach_scope(row_root, exp_scope);
+        },
+        (),
+    );
+    row_root
 }
 
 /// Mounts the unified Center Terminal with orthogonal Execution Target, 3-tier Approval Policy (`Ask / Auto / YOLO`), `Plan (Read-Only)` toggle, command runner, and click-to-expand Log/Execution Stream.
@@ -1115,17 +1187,25 @@ pub(crate) fn render_terminal_panel(state: &AgentClientState, tokens: ThemeToken
             bind_children: build_filter_pills
         }
     };
+    let filtered_logs_memo: Memo<(usize, Rc<Vec<LogEntry>>)> = Memo::new(move || {
+        let active_filter: usize = level_filter.get();
+        let needle_lower: String = search_query.with_ref(|q: &String| q.trim().to_lowercase());
+        let (total_count, rows): (usize, Vec<LogEntry>) =
+            term_visible_log_rows(logs_sig, active_filter, needle_lower.as_str());
+        (total_count, Rc::new(rows))
+    });
+    let has_expanded_memo: Memo<bool> =
+        Memo::new(move || expanded_log_ids.with_ref(|s: &BTreeSet<u64>| !s.is_empty()));
     let build_stream_actions = move || -> Vec<NodeId> {
         let active_filter: usize = level_filter.get();
-        let query_raw: String = search_query.get();
-        let expanded: BTreeSet<u64> = expanded_log_ids.get();
+        let query_empty: bool = search_query.with_ref(|q: &String| q.trim().is_empty());
+        let has_expanded: bool = has_expanded_memo.get();
         let cur_loc: AppLocale = locale_sig.get();
         let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let live_pal: ThemePalette = live_tok.get_palette();
-        let needle_lower: String = query_raw.trim().to_lowercase();
-        let (shown_count, total_count): (usize, usize) =
-            term_log_summary(logs_sig, active_filter, needle_lower.as_str());
-        let count_label: String = if active_filter == 0 && needle_lower.is_empty() {
+        let (shown_count, total_count): (usize, usize) = filtered_logs_memo
+            .with_ref(|(total, rows): &(usize, Rc<Vec<LogEntry>>)| (rows.len(), *total));
+        let count_label: String = if active_filter == 0 && query_empty {
             let count_key: &str = if shown_count == 1 {
                 I18N_KEY_TERMINAL_ENTRY_SINGULAR
             } else {
@@ -1149,7 +1229,7 @@ pub(crate) fn render_terminal_panel(state: &AgentClientState, tokens: ThemeToken
             }
         };
         let mut action_nodes: Vec<NodeId> = vec![count_node];
-        if !expanded.is_empty() {
+        if has_expanded {
             let collapse_btn_style: Style = style! {
                 Width::Size(Length::FitContent)
                 Flex::Shrink(FlexFactor::None)
@@ -1276,16 +1356,10 @@ pub(crate) fn render_terminal_panel(state: &AgentClientState, tokens: ThemeToken
     let (safe_sig, _): (Signal<SafeAreaInsets>, Signal<ThemeMode>) = EuvHooks::use_window();
     let initial_safe: SafeAreaInsets = safe_sig.get_untracked();
     let build_log_rows = move || -> Vec<NodeId> {
-        let active_filter: usize = level_filter.get();
-        let query_raw: String = search_query.get();
-        let expanded: BTreeSet<u64> = expanded_log_ids.get();
-        let copied: Option<u64> = copied_log_id.get();
         let cur_loc: AppLocale = locale_sig.get();
         let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let live_pal: ThemePalette = live_tok.get_palette();
-        let needle_lower: String = query_raw.trim().to_lowercase();
-        let (total_count, entries): (usize, Vec<LogEntry>) =
-            term_visible_log_rows(logs_sig, active_filter, needle_lower.as_str());
+        let (total_count, entries): (usize, Rc<Vec<LogEntry>>) = filtered_logs_memo.get();
         if entries.is_empty() {
             let empty_msg: &str = if total_count == 0 {
                 t(cur_loc, I18N_KEY_LOGS_EMPTY)
@@ -1318,12 +1392,9 @@ pub(crate) fn render_terminal_panel(state: &AgentClientState, tokens: ThemeToken
         }
         let mut row_nodes: Vec<NodeId> = Vec::with_capacity(entries.len());
         for (vis_idx, entry) in entries.iter().enumerate() {
-            let is_exp: bool = expanded.contains(&entry.get_id());
-            let is_cp: bool = copied == Some(entry.get_id());
             let row_node: NodeId = mount_expandable_log_row(
                 vis_idx,
                 entry,
-                (is_exp, is_cp),
                 (expanded_log_ids, copied_log_id),
                 cur_loc,
                 live_tok,

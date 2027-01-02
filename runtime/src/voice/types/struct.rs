@@ -64,17 +64,16 @@ pub(crate) struct VoicePhraseCacheKey {
 /// Internal `tokio::sync::RwLock`-guarded LRU phrase cache storage.
 pub(crate) struct VoicePhraseCacheInner {
     pub(crate) capacity: usize,
-    pub(crate) entries: HashMap<VoicePhraseCacheKey, CachedPcmAudio>,
-    pub(crate) lru_order: VecDeque<VoicePhraseCacheKey>,
-    pub(crate) hits: u64,
-    pub(crate) misses: u64,
+    pub(crate) entries: HashMap<VoicePhraseCacheKey, (CachedPcmAudio, AtomicU64)>,
 }
 
-/// Thread-safe in-memory LRU phrase synthesis cache (`Arc<tokio::sync::RwLock<...>>`, zero `Mutex`) providing 0ms hits for repeated short phrases (`<= 24` chars).
+/// Thread-safe in-memory LRU phrase synthesis cache (`Arc<tokio::sync::RwLock<...>>`, zero `Mutex`) providing 0ms read-locked hits for repeated short phrases (`<= 24` chars).
 #[derive(Clone)]
 pub struct VoicePhraseAudioCache {
     pub(crate) inner: Arc<RwLock<VoicePhraseCacheInner>>,
     pub(crate) hits_atomic: Arc<AtomicU64>,
+    pub(crate) misses_atomic: Arc<AtomicU64>,
+    pub(crate) access_clock: Arc<AtomicU64>,
 }
 
 /// Internal state for the persistent gapless `ffplay` raw-PCM audio sink.

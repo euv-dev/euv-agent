@@ -1,23 +1,25 @@
 use super::*;
 
-impl crypto::SecureRandom for RingTlsProvider {
-    /// Fills `buf` with cryptographically secure random bytes from `ring::rand::SystemRandom`.
+/// Implements [`crypto::SecureRandom`] for [`RingCryptoProvider`].
+impl crypto::SecureRandom for RingCryptoProvider {
+    /// Fills `buf` with cryptographically secure random bytes from `ring`.
     ///
     /// # Arguments
     ///
-    /// - `&mut [u8]` - Destination buffer to fill with OS entropy.
+    /// - `&mut [u8]` - Output buffer filled with random bytes in place.
     ///
     /// # Returns
     ///
-    /// - `Result<(), GetRandomFailed>` - `Ok(())` on success or `Err(GetRandomFailed)`.
+    /// - `Result<(), GetRandomFailed>` - `Ok(())` on success, or `Err(GetRandomFailed)` when the OS RNG fails.
     fn fill(&self, buf: &mut [u8]) -> Result<(), GetRandomFailed> {
-        let rng: SystemRandom = SystemRandom::new();
-        rand::SecureRandom::fill(&rng, buf).map_err(|_: Unspecified| GetRandomFailed)
+        let sys_rng: SystemRandom = SystemRandom::new();
+        map_random_result(rand::SecureRandom::fill(&sys_rng, buf))
     }
 }
 
-impl KeyProvider for RingTlsProvider {
-    /// Loads a DER-encoded private key via rustls's `ring` key backend.
+/// Implements [`KeyProvider`] for [`RingCryptoProvider`].
+impl KeyProvider for RingCryptoProvider {
+    /// Parses a DER-encoded private key into a `ring`-backed [`SigningKey`].
     ///
     /// # Arguments
     ///
@@ -25,7 +27,7 @@ impl KeyProvider for RingTlsProvider {
     ///
     /// # Returns
     ///
-    /// - `Result<Arc<dyn SigningKey>, http_request::Error>` - Parsed signing key or TLS error.
+    /// - `Result<Arc<dyn SigningKey>, http_request::Error>` - Parsed signing key or a rustls parsing error.
     fn load_private_key(
         &self,
         key_der: PrivateKeyDer<'static>,

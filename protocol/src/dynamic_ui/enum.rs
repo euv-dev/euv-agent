@@ -466,6 +466,9 @@ pub enum DynamicLogicOp {
     RunScript {
         /// Sandboxed script source code executed against `state` and `event`.
         code: String,
+        /// Lock-free lazily compiled AST reused across repeated ticks and events.
+        #[serde(skip, default)]
+        compiled: CompiledScriptCache,
     },
 }
 

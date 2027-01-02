@@ -93,7 +93,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python3 -m pip install --user --break-system-packages cargo-zigbuild || python3 -m pip install --user cargo-zigbuild
+          for i in 1 2 3; do
+            if python3 -m pip install --user --break-system-packages cargo-zigbuild || python3 -m pip install --user cargo-zigbuild; then
+              break
+            fi
+            [ "$i" -lt 3 ] && sleep "$((i * 5))"
+          done
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           "$HOME/.local/bin/cargo-zigbuild" --version
 
@@ -403,7 +408,7 @@ jobs:
             "ios-sim-x86_64:x86_64-apple-ios:false"; do
             IFS=':' read -r LABEL TARGET CLEAN <<< "${entry}"
             cargo build --release --target "${TARGET}" -p euv-agent-app --lib
-            OUT_DIR="dist/ios-${LABEL}"
+            OUT_DIR="dist/${LABEL}"
             mkdir -p "${OUT_DIR}"
             cp "target/${TARGET}/release/libeuv_agent_app.rlib" "${OUT_DIR}/"
             printf '%s' "$VERSION" > "${OUT_DIR}/VERSION"
@@ -441,7 +446,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: euv-agent-${{ steps.package.outputs.version }}-client-ios-arm64
-          path: euv-agent/dist/ios-ios-arm64
+          path: euv-agent/dist/ios-arm64
           overwrite: true
           if-no-files-found: error
 
@@ -449,6 +454,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: euv-agent-${{ steps.package.outputs.version }}-client-ios-sim-x86_64
-          path: euv-agent/dist/ios-ios-sim-x86_64
+          path: euv-agent/dist/ios-sim-x86_64
           overwrite: true
           if-no-files-found: error

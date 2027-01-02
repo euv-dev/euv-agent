@@ -847,3 +847,185 @@ fn cli_remote_models_and_peers_subcommands_cover_refresh_connect_disconnect_and_
     assert_eq!(parsed_err["ok"].as_bool(), Some(false));
     let _: Result<(), io::Error> = fs::remove_dir_all(&root);
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn cli_remote_flow_handles_not_modified_refresh_error_paths_and_invalid_host_bind() {
+    struct BrokenWriter;
+    impl Write for BrokenWriter {
+        fn write(&mut self, _buf: &[u8]) -> io::Result<usize> {
+            Err(io::Error::other("broken pipe"))
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Err(io::Error::other("broken pipe"))
+        }
+    }
+    let nanos: u128 = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("clock")
+        .as_nanos();
+    let root: PathBuf = env::temp_dir().join(format!("euv-cli-remote-err-{nanos}"));
+    let host_ws: PathBuf = root.join("host-ws");
+    let client_ws: PathBuf = root.join("client-ws");
+    fs::create_dir_all(&host_ws).expect("host ws");
+    fs::create_dir_all(&client_ws).expect("client ws");
+    let mut host_ctrl: AgentSessionController =
+        AgentSessionController::boot(SessionBootOptions::isolated_memory(host_ws))
+            .expect("boot host");
+    let host_prof: ModelProviderProfile = ModelProviderProfile::new(
+        "host-etag-1".to_string(),
+        "Host ETag".to_string(),
+        ProviderWireApi::OpenAiChat,
+        "http://127.0.0.1:19890/v1".to_string(),
+        "sk-host-etag".to_string(),
+        "gpt-host-etag".to_string(),
+    );
+    host_ctrl
+        .upsert_local_model_profile(host_prof, true)
+        .expect("upsert host");
+    let renderer: TerminalRenderer =
+        TerminalRenderer::new(CliOutputFormat::Human, false, false, false);
+    let mut out: Vec<u8> = Vec::new();
+    let mut err: Vec<u8> = Vec::new();
+    let ep: String = CliRemoteFlow::start_host_session(
+        &mut host_ctrl,
+        Some("127.0.0.1:0"),
+        Some("etag-tok-42"),
+        false,
+        &renderer,
+        &mut out,
+        &mut err,
+    )
+    .expect("start host");
+    let mut client_ctrl: AgentSessionController =
+        AgentSessionController::boot(SessionBootOptions::isolated_memory(client_ws))
+            .expect("boot client");
+    let no_peer_ref: i32 = CliRemoteFlow::handle_models(
+        &mut client_ctrl,
+        &ModelsSubcommand::RefreshRemote,
+        &renderer,
+        &mut out,
+        &mut err,
+    );
+    assert_eq!(no_peer_ref, EXIT_RUNTIME_ERROR);
+    let bad_use: i32 = CliRemoteFlow::handle_models(
+        &mut client_ctrl,
+        &ModelsSubcommand::Use {
+            profile_id: "missing-profile".to_string(),
+        },
+        &renderer,
+        &mut out,
+        &mut err,
+    );
+    assert_eq!(bad_use, EXIT_RUNTIME_ERROR);
+    let bad_use_rem: i32 = CliRemoteFlow::handle_models(
+        &mut client_ctrl,
+        &ModelsSubcommand::UseRemote {
+            peer_id: "missing-peer".to_string(),
+            profile_id: "missing-prof".to_string(),
+        },
+        &renderer,
+        &mut out,
+        &mut err,
+    );
+    assert_eq!(bad_use_rem, EXIT_RUNTIME_ERROR);
+    let bad_add: i32 = CliRemoteFlow::handle_models(
+        &mut client_ctrl,
+        &ModelsSubcommand::Add {
+            base_url: "   ".to_string(),
+            model_id: "   ".to_string(),
+            api_key: String::new(),
+            wire_api: None,
+        },
+        &renderer,
+        &mut out,
+        &mut err,
+    );
+    assert_eq!(bad_add, EXIT_RUNTIME_ERROR);
+    let bad_rm: i32 = CliRemoteFlow::handle_models(
+        &mut client_ctrl,
+        &ModelsSubcommand::Remove {
+            profile_id: "missing-rm".to_string(),
+        },
+        &renderer,
+        &mut out,
+        &mut err,
+    );
+    assert_eq!(bad_rm, EXIT_RUNTIME_ERROR);
+    let bad_pair: i32 = CliRemoteFlow::handle_peers(
+        &mut client_ctrl,
+        &PeersSubcommand::Pair {
+            uri: "not-a-valid-uri".to_string(),
+        },
+        &renderer,
+        &mut out,
+        &mut err,
+    );
+    assert_eq!(bad_pair, EXIT_RUNTIME_ERROR);
+    let bad_host: i32 = CliRemoteFlow::handle_host(
+        &mut client_ctrl,
+        Some("999.999.999.999:0"),
+        Some("tok"),
+        false,
+        &renderer,
+        &mut out,
+        &mut err,
+    );
+    assert_eq!(bad_host, EXIT_RUNTIME_ERROR);
+    let pair_uri: String = PeerPairingPayload::new(
+        1,
+        "pc-etag-1".to_string(),
+        "ETag Host".to_string(),
+        ep,
+        "etag-tok-42".to_string(),
+        "host-ws".to_string(),
+    )
+    .to_unified_pair_uri();
+    let paired_code: i32 = CliRemoteFlow::handle_peers(
+        &mut client_ctrl,
+        &PeersSubcommand::Pair { uri: pair_uri },
+        &renderer,
+        &mut out,
+        &mut err,
+    );
+    assert_eq!(paired_code, EXIT_OK);
+    out.clear();
+    let ref_not_mod: i32 = CliRemoteFlow::handle_models(
+        &mut client_ctrl,
+        &ModelsSubcommand::RefreshRemote,
+        &renderer,
+        &mut out,
+        &mut err,
+    );
+    assert_eq!(ref_not_mod, EXIT_OK);
+    assert!(String::from_utf8_lossy(&out).contains("not_modified"));
+    out.clear();
+    let models_default_peer: i32 = CliRemoteFlow::handle_peers(
+        &mut client_ctrl,
+        &PeersSubcommand::Models { peer_id: None },
+        &renderer,
+        &mut out,
+        &mut err,
+    );
+    assert_eq!(models_default_peer, EXIT_OK);
+    assert!(String::from_utf8_lossy(&out).contains("gpt-host-etag"));
+    let mut broken_out: BrokenWriter = BrokenWriter;
+    let broken_list: i32 = CliRemoteFlow::handle_models(
+        &mut client_ctrl,
+        &ModelsSubcommand::List,
+        &renderer,
+        &mut broken_out,
+        &mut err,
+    );
+    assert_eq!(broken_list, EXIT_RUNTIME_ERROR);
+    let broken_peers: i32 = CliRemoteFlow::handle_peers(
+        &mut client_ctrl,
+        &PeersSubcommand::List,
+        &renderer,
+        &mut broken_out,
+        &mut err,
+    );
+    assert_eq!(broken_peers, EXIT_RUNTIME_ERROR);
+    let _: bool = host_ctrl.remote_coordinator_mut().stop_local_host();
+    let _: Result<(), io::Error> = fs::remove_dir_all(&root);
+}

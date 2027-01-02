@@ -1892,18 +1892,13 @@ pub(crate) fn web_spawn_remote_pc_llm_turn(
                     arr.copy_to(&mut bytes);
                     pending_bytes.extend_from_slice(&bytes);
                     let mut start: usize = 0;
-                    let mut lines: Vec<Vec<u8>> = Vec::new();
-                    for (idx, &b) in pending_bytes.iter().enumerate() {
-                        if b == b'\n' {
-                            lines.push(pending_bytes[start..=idx].to_vec());
-                            start = idx + 1;
-                        }
-                    }
-                    if start > 0 {
-                        let _: Vec<u8> = pending_bytes.drain(..start).collect();
-                    }
-                    for line_bytes in lines.into_iter() {
-                        let line_str: Cow<'_, str> = String::from_utf8_lossy(&line_bytes);
+                    while let Some(rel_nl) =
+                        pending_bytes[start..].iter().position(|&b: &u8| b == b'\n')
+                    {
+                        let end: usize = start + rel_nl + 1;
+                        let line_str: Cow<'_, str> =
+                            String::from_utf8_lossy(&pending_bytes[start..end]);
+                        start = end;
                         match PeerBridgeClient::consume_remote_sse_line(
                             line_str.as_ref(),
                             &mut |ev: LlmStreamEvent| {
@@ -1920,6 +1915,11 @@ pub(crate) fn web_spawn_remote_pc_llm_turn(
                                 break;
                             }
                         }
+                    }
+                    if start > 0 {
+                        let remaining: usize = pending_bytes.len().saturating_sub(start);
+                        pending_bytes.copy_within(start.., 0);
+                        pending_bytes.truncate(remaining);
                     }
                     if terminal_outcome.is_some() {
                         break;
@@ -4782,7 +4782,7 @@ pub(crate) fn web_signal_send_message(msg: &SignalClientMessage) -> Result<(), S
 ///
 /// - `AgentClientState` - Reactive client state receiving decoded `SignalServerMessage` frames.
 /// - `&str` - Resolved `ws://` or `wss://` signaling WebSocket endpoint URL.
-/// - `SignalClientMessage` - Initial handshake message (`CreateNetwork`, `JoinNetwork`, or `ReconnectNode`).
+/// - `SignalClientMessage` - Initial handshake message (`CreateNetwork`, `JoinNetwork`, or `Auth`).
 ///
 /// # Returns
 ///
@@ -4883,4 +4883,36 @@ pub(crate) fn web_signal_connect_and_send(
         }
     });
     Ok(())
+}
+
+/// Probes a distributed signaling server's `/api/signal/v1/health` endpoint asynchronously over browser `fetch()` without blocking the UI thread.
+///
+/// # Arguments
+///
+/// - `AgentClientState` - Reactive client state updated with the decoded health snapshot or diagnostic.
+/// - `String` - Normalized signaling server base URL (`http://` or `https://`).
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) fn web_signal_probe_health_async(state: AgentClientState, server_url: String) {
+    spawn_local(async move {
+        let url: String = format!(
+            "{}{SIGNAL_HEALTH_HTTP_PATH}",
+            server_url.trim_end_matches('/')
+        );
+        let outcome: Result<SignalHealthResponse, String> =
+            match web_fetch_response(WEB_HTTP_GET, &url, &[], None, None).await {
+                Ok(resp) => {
+                    let status: u16 = resp.status();
+                    let body: String = web_response_text(&resp).await.unwrap_or_default();
+                    if !(200..300).contains(&status) {
+                        Err(format!("HTTP {status} from `{url}`: {body}"))
+                    } else {
+                        from_str::<SignalHealthResponse>(&body).map_err(|err: Error| {
+                            format!("invalid health JSON from `{url}`: {err}")
+                        })
+                    }
+                }
+                Err(err_msg) => Err(err_msg),
+            };
+        state.apply_signal_health_probe_result(&server_url, outcome);
+    });
 }

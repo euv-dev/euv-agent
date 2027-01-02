@@ -144,8 +144,10 @@ pub(crate) enum ScriptPathSeg {
 pub(crate) enum ScriptExpr {
     /// Literal JSON-compatible scalar value.
     Literal(serde_json::Value),
-    /// Variable identifier read.
+    /// Variable identifier read (unshadowed state/event/width/height fallback).
     Ident(String),
+    /// Statically resolved O(1) lexical local variable slot read.
+    Slot(u16),
     /// Array literal `[e1, e2, ...]`.
     Array(Vec<ScriptExpr>),
     /// Object literal `{ k: v, ... }`.
@@ -196,6 +198,8 @@ pub(crate) enum ScriptStmt {
     Let {
         /// Local variable name.
         name: String,
+        /// Statically resolved local slot index.
+        slot: u16,
         /// Initializer expression.
         value: ScriptExpr,
     },
@@ -203,6 +207,8 @@ pub(crate) enum ScriptStmt {
     Assign {
         /// Root variable name (`state` or a local binding).
         root: String,
+        /// Statically resolved local slot index (`None` for `state.*` writes).
+        slot: Option<u16>,
         /// Optional nested field/index path segments.
         path: Vec<ScriptPathSeg>,
         /// Assignment operator.
@@ -232,6 +238,8 @@ pub(crate) enum ScriptStmt {
     ForRange {
         /// Loop variable name.
         var: String,
+        /// Statically resolved loop variable slot index.
+        slot: u16,
         /// Inclusive start expression.
         start: ScriptExpr,
         /// Exclusive end expression.
@@ -243,6 +251,8 @@ pub(crate) enum ScriptStmt {
     ForIn {
         /// Loop variable name.
         var: String,
+        /// Statically resolved loop variable slot index.
+        slot: u16,
         /// Array expression to iterate.
         iterable: ScriptExpr,
         /// Loop body statements.

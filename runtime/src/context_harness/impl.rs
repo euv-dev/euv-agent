@@ -20,9 +20,43 @@ impl AgentInstructionsEngine {
             max_bytes: max_bytes.max(256),
             home_dir,
             loaded_by_path: BTreeMap::new(),
+            loaded_stats_by_path: BTreeMap::new(),
             seen_digests: BTreeSet::new(),
             discovered_dirs: BTreeSet::new(),
         }
+    }
+
+    /// Reads `(mtime_secs, mtime_subsec_nanos, byte_len)` from `meta` on native targets for zero-read change detection.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Metadata` - Filesystem metadata for an instruction file.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<(u64, u32, u64)>` - Modification timestamp and byte length tuple when available.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    fn stat_fingerprint(meta: &Metadata) -> Option<(u64, u32, u64)> {
+        let modified: SystemTime = meta.modified().ok()?;
+        let dur: Duration = modified.duration_since(UNIX_EPOCH).ok()?;
+        Some((dur.as_secs(), dur.subsec_nanos(), meta.len()))
+    }
+
+    /// WebAssembly stub returning `None` because host filesystem timestamps are unavailable.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Metadata` - Ignored metadata reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<(u64, u32, u64)>` - Always `None` on WebAssembly.
+    #[cfg(target_arch = "wasm32")]
+    #[must_use]
+    fn stat_fingerprint(meta: &Metadata) -> Option<(u64, u32, u64)> {
+        let _: &Metadata = meta;
+        None
     }
 
     /// Preloads global and broad-to-narrow workspace instruction files up to `cwd`, deduplicating by trimmed SHA-1 digest and dropping outermost files first when over `max_bytes`.
@@ -41,6 +75,7 @@ impl AgentInstructionsEngine {
             workspace_root,
             max_bytes,
             loaded_by_path,
+            loaded_stats_by_path,
             seen_digests,
             discovered_dirs,
             ..
@@ -92,8 +127,13 @@ impl AgentInstructionsEngine {
             let _: bool = seen_digests.remove(removed.get_trimmed_digest());
         }
         for item in staged.iter() {
-            let _: Option<LoadedInstructionFile> =
-                loaded_by_path.insert(PathBuf::from(item.get_path()), item.clone());
+            let item_path: PathBuf = PathBuf::from(item.get_path());
+            if let Ok(meta) = fs::metadata(&item_path)
+                && let Some(fp) = Self::stat_fingerprint(&meta)
+            {
+                let _: Option<(u64, u32, u64)> = loaded_stats_by_path.insert(item_path.clone(), fp);
+            }
+            let _: Option<LoadedInstructionFile> = loaded_by_path.insert(item_path, item.clone());
         }
         staged
     }
@@ -120,6 +160,7 @@ impl AgentInstructionsEngine {
         let Self {
             workspace_root,
             loaded_by_path,
+            loaded_stats_by_path,
             seen_digests,
             discovered_dirs,
             ..
@@ -127,7 +168,10 @@ impl AgentInstructionsEngine {
         let mut deltas: Vec<InstructionDelta> = Vec::new();
         let tracked_paths: Vec<PathBuf> = loaded_by_path.keys().cloned().collect();
         for tracked in tracked_paths.into_iter() {
-            if !tracked.is_file() {
+            let meta_opt: Option<Metadata> = fs::metadata(&tracked).ok();
+            let is_file: bool = meta_opt.as_ref().is_some_and(Metadata::is_file);
+            if !is_file {
+                let _: Option<(u64, u32, u64)> = loaded_stats_by_path.remove(&tracked);
                 if let Some(old) = loaded_by_path.remove(&tracked) {
                     let _: bool = seen_digests.remove(old.get_trimmed_digest());
                     deltas.push(InstructionDelta::new(
@@ -137,7 +181,20 @@ impl AgentInstructionsEngine {
                         String::new(),
                     ));
                 }
-            } else if let Ok(raw) = fs::read_to_string(&tracked) {
+                continue;
+            }
+            let current_fp: Option<(u64, u32, u64)> =
+                meta_opt.as_ref().and_then(Self::stat_fingerprint);
+            if let Some(fp) = current_fp
+                && loaded_stats_by_path.get(&tracked).copied() == Some(fp)
+            {
+                continue;
+            }
+            if let Ok(raw) = fs::read_to_string(&tracked) {
+                if let Some(fp) = current_fp {
+                    let _: Option<(u64, u32, u64)> =
+                        loaded_stats_by_path.insert(tracked.clone(), fp);
+                }
                 let trimmed: String = raw.trim().to_string();
                 let next_digest: String = sha1_hex_trimmed(&trimmed);
                 let prev_digest: String = loaded_by_path
@@ -178,6 +235,10 @@ impl AgentInstructionsEngine {
                 if loaded_by_path.contains_key(&candidate) {
                     continue;
                 }
+                let meta_fp: Option<(u64, u32, u64)> = fs::metadata(&candidate)
+                    .ok()
+                    .as_ref()
+                    .and_then(Self::stat_fingerprint);
                 let Ok(raw) = fs::read_to_string(&candidate) else {
                     continue;
                 };
@@ -188,6 +249,10 @@ impl AgentInstructionsEngine {
                 let digest: String = sha1_hex_trimmed(&trimmed);
                 if !seen_digests.insert(digest.clone()) {
                     continue;
+                }
+                if let Some(fp) = meta_fp {
+                    let _: Option<(u64, u32, u64)> =
+                        loaded_stats_by_path.insert(candidate.clone(), fp);
                 }
                 let loaded: LoadedInstructionFile = LoadedInstructionFile::new(
                     candidate.to_string_lossy().to_string(),
@@ -316,12 +381,8 @@ impl ToolResultPruner {
         let (threshold_tokens, retain_tokens): (u64, u64) =
             policy.token_budgets(model_id, context_window);
         let surface: Vec<ProjectedSurfaceMessage> = log.project_surface();
-        let surface_msgs: Vec<LlmChatMessage> = surface
-            .iter()
-            .map(|p: &ProjectedSurfaceMessage| p.get_message().clone())
-            .collect();
         let before_tokens: u64 =
-            system_tokens.saturating_add(SessionEventLog::estimate_messages_tokens(&surface_msgs));
+            system_tokens.saturating_add(SessionEventLog::estimate_surface_tokens(&surface));
         if !force_overflow && before_tokens < threshold_tokens {
             return ToolResultPruneOutcome::new(0, 0, before_tokens, true);
         }
@@ -354,9 +415,12 @@ impl ToolResultPruner {
                 pruned_count += 1;
             }
         }
-        let after_msgs: Vec<LlmChatMessage> = log.project_llm_messages();
-        let post_tokens: u64 =
-            system_tokens.saturating_add(SessionEventLog::estimate_messages_tokens(&after_msgs));
+        let post_tokens: u64 = if pruned_count == 0 {
+            before_tokens
+        } else {
+            let after_surface: Vec<ProjectedSurfaceMessage> = log.project_surface();
+            system_tokens.saturating_add(SessionEventLog::estimate_surface_tokens(&after_surface))
+        };
         ToolResultPruneOutcome::new(
             pruned_count,
             saved_tokens,
@@ -572,26 +636,17 @@ impl ContextCompactor {
             policy.token_budgets(model_id, context_window);
         let sys_tokens: u64 = SessionEventLog::estimate_messages_tokens(system_messages);
         let surface: Vec<ProjectedSurfaceMessage> = log.project_surface();
-        let surf_msgs: Vec<LlmChatMessage> = surface
-            .iter()
-            .map(|p: &ProjectedSurfaceMessage| p.get_message().clone())
-            .collect();
-        let total_tokens: u64 =
-            sys_tokens.saturating_add(SessionEventLog::estimate_messages_tokens(&surf_msgs));
+        let surface_only_tokens: u64 = SessionEventLog::estimate_surface_tokens(&surface);
+        let total_tokens: u64 = sys_tokens.saturating_add(surface_only_tokens);
         if !force_overflow && total_tokens < threshold_tokens {
             return Ok(false);
         }
-        let surface_only_tokens: u64 = SessionEventLog::estimate_messages_tokens(&surf_msgs);
         let effective_retain_tokens: u64 = retain_tokens.min(surface_only_tokens / 2).max(1);
         let Some(split_idx) = Self::find_safe_split_index(&surface, effective_retain_tokens) else {
             return Ok(false);
         };
         let prefix_slice: &[ProjectedSurfaceMessage] = &surface[..split_idx];
-        let prefix_msgs: Vec<LlmChatMessage> = prefix_slice
-            .iter()
-            .map(|p: &ProjectedSurfaceMessage| p.get_message().clone())
-            .collect();
-        let replaced_tokens: u64 = SessionEventLog::estimate_messages_tokens(&prefix_msgs);
+        let replaced_tokens: u64 = SessionEventLog::estimate_surface_tokens(prefix_slice);
         let max_attempts: usize = policy.get_max_retries().saturating_add(1);
         let mut accepted_summary: Option<String> = None;
         let mut retry_hint: Option<&str> = None;

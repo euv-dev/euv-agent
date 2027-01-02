@@ -1586,3 +1586,16 @@ fn stream_http_get_part_dir_chunked_mismatch_redirect_eof_and_proxy_errors() {
     let _: bool = srv.join().is_ok();
     let _: io::Result<()> = fs::remove_dir_all(&dir);
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn parse_stream_content_range_handles_multibyte_utf8_without_panicking() {
+    assert_eq!(
+        parse_stream_content_range("bytes 0-9/10"),
+        Some((0, Some(10)))
+    );
+    assert_eq!(parse_stream_content_range("BYTES 4-9/*"), Some((4, None)));
+    assert_eq!(parse_stream_content_range("a你好世界"), None);
+    assert_eq!(parse_stream_content_range("😀bytes 0-1/2"), None);
+    assert_eq!(parse_stream_content_range("字节 0-10/20"), None);
+}

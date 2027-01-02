@@ -65,6 +65,7 @@ use std::os::windows::{ffi::OsStrExt, process::CommandExt};
 #[cfg(not(target_arch = "wasm32"))]
 use std::{
     any::Any,
+    array::from_fn,
     ffi::{CStr, CString, NulError, OsString, c_char, c_float, c_void},
     fs::{OpenOptions, ReadDir},
     io::{BufRead, BufReader, ErrorKind, Seek, SeekFrom, Write},
@@ -76,13 +77,13 @@ use std::{
         self, Child, ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus, Output, Stdio,
     },
     ptr,
-    str::{Lines, Utf8Error, from_utf8},
+    str::{Lines, Utf8Error},
     sync::{
         Condvar, Mutex, MutexGuard, PoisonError,
         atomic::AtomicUsize,
         mpsc::{Receiver, Sender, SyncSender, channel, sync_channel},
     },
-    thread::{self, JoinHandle, Scope, available_parallelism, scope, sleep, spawn, yield_now},
+    thread::{JoinHandle, Scope, available_parallelism, scope, sleep, spawn, yield_now},
     time::{Instant, SystemTime, UNIX_EPOCH},
     vec::Drain,
 };
@@ -100,7 +101,7 @@ use std::{
     path::{Component, Components, Path, PathBuf},
     pin::Pin,
     slice,
-    str::SplitWhitespace,
+    str::{SplitWhitespace, from_utf8},
     sync::{
         Arc, OnceLock, Weak,
         atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering},
@@ -146,7 +147,7 @@ use {
         rand::{self, SystemRandom},
     },
     rustls::{
-        SignatureScheme,
+        DEFAULT_VERSIONS, SignatureScheme, SupportedProtocolVersion,
         crypto::{
             self, CryptoProvider, GetRandomFailed, KeyProvider, WebPkiSupportedAlgorithms,
             ring::{DEFAULT_CIPHER_SUITES, DEFAULT_KX_GROUPS, sign::any_supported_type},

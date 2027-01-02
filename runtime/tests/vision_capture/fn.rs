@@ -749,7 +749,7 @@ fn active_screen_share_injects_system_context_and_attaches_frame_on_user_turn() 
         VISION_MIME_JPEG,
         build_minimal_jpeg_sof0(1280, 720),
         None,
-        LiveVisionFrame::current_epoch_secs(),
+        AgentRuntimeEngine::current_epoch_secs(),
     )
     .expect("cached screen frame should build");
     engine.store_live_vision_frame(cached_screen);
@@ -807,7 +807,7 @@ fn active_screen_share_injects_system_context_and_attaches_frame_on_user_turn() 
         VISION_MIME_JPEG,
         build_minimal_jpeg_sof0(640, 480),
         None,
-        LiveVisionFrame::current_epoch_secs(),
+        AgentRuntimeEngine::current_epoch_secs(),
     )
     .expect("cached back camera frame should build");
     engine.store_live_vision_frame(cached_cam);

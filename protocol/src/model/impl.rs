@@ -97,6 +97,8 @@ impl<'de> Deserialize<'de> for ModelProviderProfile {
             Some(map) => map,
             None => Self::migrate_legacy_request_params(
                 wire_api,
+                &base_url,
+                &model_id,
                 max_tokens,
                 temperature,
                 reasoning_effort.as_deref(),
@@ -309,11 +311,47 @@ impl ModelProviderProfile {
             .unwrap_or(0)
     }
 
+    /// Returns `true` when an OpenAI Chat Completions endpoint or model identifier expects `max_completion_tokens` instead of legacy `max_tokens`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Provider endpoint base URL.
+    /// - `&str` - Upstream model identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when targeting `api.openai.com` or an OpenAI GPT-5 / `o1` / `o3` / `o4` model.
+    #[must_use]
+    pub fn prefers_max_completion_tokens(base_url: &str, model_id: &str) -> bool {
+        if base_url
+            .trim()
+            .to_ascii_lowercase()
+            .contains(OPENAI_API_HOST_MARKER)
+        {
+            return true;
+        }
+        let leaf: String = model_id
+            .trim()
+            .rsplit('/')
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        OPENAI_COMPLETION_TOKENS_MODEL_PREFIXES
+            .iter()
+            .any(|prefix: &&str| {
+                leaf.strip_prefix(*prefix).is_some_and(|rest: &str| {
+                    rest.is_empty() || rest.starts_with(['-', '.', '_', ':'])
+                })
+            })
+    }
+
     /// Migrates legacy `max_tokens`, `temperature`, and `reasoning_effort` fields into a wire-appropriate `request_params` map when loading pre-KV persisted profiles.
     ///
     /// # Arguments
     ///
     /// - `ProviderWireApi` - Profile wire protocol.
+    /// - `&str` - Provider base URL used to select modern OpenAI parameter names.
+    /// - `&str` - Upstream model identifier used to select modern OpenAI parameter names.
     /// - `Option<u32>` - Legacy maximum output tokens field.
     /// - `Option<f32>` - Legacy sampling temperature field.
     /// - `Option<&str>` - Legacy reasoning effort label.
@@ -323,6 +361,8 @@ impl ModelProviderProfile {
     /// - `BTreeMap<String, serde_json::Value>` - Migrated request parameters map.
     fn migrate_legacy_request_params(
         wire_api: ProviderWireApi,
+        base_url: &str,
+        model_id: &str,
         max_tokens: Option<u32>,
         temperature: Option<f32>,
         reasoning_effort: Option<&str>,
@@ -334,9 +374,14 @@ impl ModelProviderProfile {
             let tok_key: &str = match wire_api {
                 ProviderWireApi::OpenAiResponses => PARAM_KEY_MAX_OUTPUT_TOKENS,
                 ProviderWireApi::GeminiGenerateContent => PARAM_KEY_GEMINI_MAX_OUTPUT_TOKENS,
-                ProviderWireApi::OpenAiChat | ProviderWireApi::AnthropicMessages => {
-                    PARAM_KEY_MAX_TOKENS
+                ProviderWireApi::OpenAiChat => {
+                    if Self::prefers_max_completion_tokens(base_url, model_id) {
+                        PARAM_KEY_MAX_COMPLETION_TOKENS
+                    } else {
+                        PARAM_KEY_MAX_TOKENS
+                    }
                 }
+                ProviderWireApi::AnthropicMessages => PARAM_KEY_MAX_TOKENS,
             };
             let _: Option<serde_json::Value> =
                 params.insert(tok_key.to_string(), serde_json::Value::from(tok));

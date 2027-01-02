@@ -2279,8 +2279,11 @@ pub(crate) const SIGNAL_STATUS_CLOSED_PREFIX: &str = "Network closed: ";
 #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub(crate) const SIGNAL_STATUS_ERROR_PREFIX: &str = "Signaling error: ";
 
-/// Desktop right-edge scrollbar gutter clearance in logical pixels (`12.0px`, clearing `euv-core`'s `8.0px` overlay scrollbar strip).
-pub(crate) const DESKTOP_SCROLLBAR_GUTTER_PX: f32 = 12.0;
+/// Desktop right-edge scrollbar gutter clearance in logical pixels (`14.0px`, clearing `euv-core`'s hovered overlay scrollbar strip with comfortable breathing room).
+pub(crate) const DESKTOP_SCROLLBAR_GUTTER_PX: f32 = 14.0;
+
+/// Compact/narrow-viewport right-edge scrollbar gutter clearance in logical pixels (`12.0px`, keeping right-aligned avatars and bubbles clear of vertical overlay scrollbars).
+pub(crate) const COMPACT_SCROLLBAR_GUTTER_PX: f32 = 12.0;
 
 /// Machine-readable signaling server error code indicating an `Auth` reconnect targeted a pruned or unknown `node_id`.
 #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
@@ -2470,3 +2473,160 @@ pub(crate) const LIST_MODELS_KEY_MODEL_ID: &str = "model_id";
 
 /// Structured JSON key identifying the active model source discriminant in `ClientControlAction::ListModels`.
 pub(crate) const LIST_MODELS_KEY_KIND: &str = "kind";
+
+/// Execution target token identifying the local workspace runtime.
+pub(crate) const CC_TARGET_LOCAL: &str = "local";
+
+/// Execution target prefix routing a new thread to a paired remote PC (`remote:<pc_id>`).
+pub(crate) const CC_TARGET_REMOTE_PREFIX: &str = "remote:";
+
+/// Snapshot control operation listing active-thread snapshots.
+pub(crate) const CC_SNAP_OP_LIST: &str = "list";
+
+/// Snapshot control operation capturing a new active-thread snapshot.
+pub(crate) const CC_SNAP_OP_CREATE: &str = "create";
+
+/// Snapshot control operation restoring an active-thread snapshot.
+pub(crate) const CC_SNAP_OP_RESTORE: &str = "restore";
+
+/// Snapshot control operation deleting an active-thread snapshot.
+pub(crate) const CC_SNAP_OP_DELETE: &str = "delete";
+
+/// JSON response key carrying snapshot summary arrays.
+pub(crate) const CC_SNAP_KEY_SNAPSHOTS: &str = "snapshots";
+
+/// JSON response key carrying a single snapshot summary.
+pub(crate) const CC_SNAP_KEY_SNAPSHOT: &str = "snapshot";
+
+/// JSON response key indicating whether a new snapshot was written vs deduplicated.
+pub(crate) const CC_SNAP_KEY_CREATED: &str = "created";
+
+/// JSON response key carrying the resolved thread execution target string.
+pub(crate) const CC_SNAP_KEY_EXECUTION_TARGET: &str = "execution_target";
+
+/// JSON response key carrying the effective compaction verbatim keep ratio percentage.
+pub(crate) const CC_SNAP_KEY_KEEP_RATIO_PCT: &str = "keep_ratio_pct";
+
+/// JSON response key indicating an asynchronous background operation was started.
+pub(crate) const CC_SNAP_KEY_STARTED: &str = "started";
+
+/// JSON response key indicating whether a target artifact or peer was removed.
+pub(crate) const CC_SNAP_KEY_REMOVED: &str = "removed";
+
+/// JSON response key reporting whether live camera capture is active.
+pub(crate) const CC_SNAP_KEY_CAMERA_ACTIVE: &str = "camera_active";
+
+/// JSON response key reporting whether live screen share is active.
+pub(crate) const CC_SNAP_KEY_SCREEN_SHARE_ACTIVE: &str = "screen_share_active";
+
+/// JSON response key reporting staged composer attachment count.
+pub(crate) const CC_SNAP_KEY_ATTACHMENTS: &str = "attachments";
+
+/// JSON response key reporting attached filename.
+pub(crate) const CC_SNAP_KEY_FILENAME: &str = "filename";
+
+/// Models admin operation fetching upstream model catalogs asynchronously.
+pub(crate) const CC_MODELS_OP_FETCH: &str = "fetch_models";
+
+/// Models admin operation testing upstream provider connectivity asynchronously.
+pub(crate) const CC_MODELS_OP_TEST: &str = "test_connection";
+
+/// Voice call control operation launching asynchronous local voice model installation.
+pub(crate) const CC_VOICE_OP_INSTALL_MODEL: &str = "install_model";
+
+/// Voice call control operation deleting locally downloaded voice model weights.
+pub(crate) const CC_VOICE_OP_DELETE_MODEL: &str = "delete_model";
+
+/// Voice call control operation toggling live camera vision capture.
+pub(crate) const CC_VOICE_OP_TOGGLE_CAMERA: &str = "toggle_camera";
+
+/// Voice call control operation toggling live screen share vision capture.
+pub(crate) const CC_VOICE_OP_TOGGLE_SCREEN_SHARE: &str = "toggle_screen_share";
+
+/// Peer/A2A control operation pairing a remote PC from a pairing URI asynchronously.
+pub(crate) const CC_PEER_OP_PAIR_URI: &str = "pair_uri";
+
+/// Peer/A2A control operation removing a saved paired remote PC profile.
+pub(crate) const CC_PEER_OP_REMOVE_PEER: &str = "remove_peer";
+
+/// Session control operation retrying a failed or interrupted assistant turn.
+pub(crate) const CC_SESS_OP_RETRY: &str = "retry";
+
+/// Session control operation regenerating a previous assistant turn.
+pub(crate) const CC_SESS_OP_REGENERATE: &str = "regenerate";
+
+/// Session control operation attaching a local file to the active composer draft.
+pub(crate) const CC_SESS_OP_ATTACH_FILE: &str = "attach_file";
+
+/// Extensions control operation pinning a plugin view shortcut in the sidebar.
+pub(crate) const CC_EXT_OP_PIN_SIDEBAR: &str = "pin_sidebar";
+
+/// Extensions control operation unpinning a plugin view shortcut from the sidebar.
+pub(crate) const CC_EXT_OP_UNPIN_SIDEBAR: &str = "unpin_sidebar";
+
+/// Extensions control operation uninstalling an external dynamic plugin.
+pub(crate) const CC_EXT_OP_UNINSTALL_PLUGIN: &str = "uninstall_plugin";
+
+/// Extensions control operation installing a managed `.agents` skill from Markdown content or URL.
+pub(crate) const CC_EXT_OP_INSTALL_SKILL: &str = "install_skill";
+
+/// Extensions control operation uninstalling a managed `.agents` skill.
+pub(crate) const CC_EXT_OP_UNINSTALL_SKILL: &str = "uninstall_skill";
+
+/// Managed `.agents` skill scope keyword selecting `~/.agents/skills/`.
+pub(crate) const CC_SCOPE_GLOBAL: &str = "global";
+
+/// Managed `.agents` skill scope keyword selecting `<workspace>/.agents/skills/`.
+pub(crate) const CC_SCOPE_WORKSPACE: &str = "workspace";
+
+/// JSON response key exposing the latest asynchronous signaling health probe result.
+pub(crate) const CC_SIG_KEY_LAST_HEALTH: &str = "last_health";
+
+/// JSON response key indicating an asynchronous signaling health probe was launched.
+pub(crate) const CC_SIG_KEY_PROBING: &str = "probing";
+
+/// Status notice prefix emitted when an asynchronous signaling health probe succeeds.
+pub(crate) const SIGNAL_HEALTH_OK_PREFIX: &str = "Signaling healthy: ";
+
+/// Status notice prefix emitted when an asynchronous signaling health probe fails.
+pub(crate) const SIGNAL_HEALTH_ERR_PREFIX: &str = "Signaling health error: ";
+
+/// Error returned when a voice model operation omits `model_id`.
+pub(crate) const CC_ERR_MISSING_MODEL_ID: &str = "missing `model_id`";
+
+/// Error returned when `pair_uri` omits `uri`.
+pub(crate) const CC_ERR_MISSING_URI: &str = "missing `uri`";
+
+/// Error returned when `regenerate` has no `message_id` and no messages in the active thread.
+pub(crate) const CC_ERR_MISSING_MESSAGE_ID: &str = "missing `message_id`";
+
+/// Error returned when `peer` control omits `peer_id`.
+pub(crate) const CC_ERR_MISSING_PEER_ID: &str = "missing `peer_id`";
+
+/// Error returned when `client_snapshot` `delete` omits `selector`.
+pub(crate) const CC_ERR_MISSING_SELECTOR: &str = "missing `selector`";
+
+/// Error returned when `install_skill` omits both `content` and `url`.
+pub(crate) const CC_ERR_INSTALL_SKILL_INPUT: &str =
+    "client_extensions install_skill requires `content` or `url`";
+
+/// Error returned when remote `install_skill` by URL is invoked on WebAssembly.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const CC_ERR_INSTALL_SKILL_WASM: &str =
+    "remote skill URL download is unavailable on WebAssembly";
+
+/// Notice emitted when async signaling health probe is requested inside `guest-wasm`.
+#[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+pub(crate) const CC_NOTICE_SIGNAL_HEALTH_GUEST: &str =
+    "Signaling health probe queued (unavailable inside guest-wasm)";
+
+/// Diagnostic emitted when connecting a legacy raw TCP peer bridge on WebAssembly.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const CC_ERR_REMOTE_PEER_WASM: &str =
+    "use QR/URI pairing to connect a remote PC on WebAssembly";
+
+/// Fallback default skill slug used when local `install_skill` omits `id`.
+pub(crate) const CC_DEFAULT_SKILL_SLUG: &str = "custom-skill";
+
+/// Source URL tag recorded for locally authored skills installed via `client_extensions`.
+pub(crate) const CC_LOCAL_SKILL_SOURCE_TAG: &str = "local://client_extensions";
